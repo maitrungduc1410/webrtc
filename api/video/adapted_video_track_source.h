@@ -44,9 +44,8 @@ class RTC_EXPORT AdaptedVideoTrackSource
   // Allows derived classes to initialize `video_adapter_` with a custom
   // alignment.
   explicit AdaptedVideoTrackSource(int required_alignment);
-  // Checks the apply_rotation() flag. If the frame needs rotation, and it is a
-  // plain memory frame, it is rotated. Subclasses producing native frames must
-  // handle apply_rotation() themselves.
+  // Checks the apply_rotation() flag. If the frame needs rotation, it is
+  // converted to I420 and rotated, or dropped if the conversion fails.
   void OnFrame(const VideoFrame& frame);
   // Indication from source that a frame was dropped.
   void OnFrameDropped();

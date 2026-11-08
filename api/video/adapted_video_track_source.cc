@@ -53,12 +53,15 @@ void AdaptedVideoTrackSource::OnFrame(const VideoFrame& frame) {
      true was just added. The VideoBroadcaster enforces
      synchronization for us in this case, by not passing the frame on
      to sinks which don't want it. */
-  if (apply_rotation() && frame.rotation() != kVideoRotation_0 &&
-      buffer->type() == VideoFrameBuffer::Type::kI420) {
-    /* Apply pending rotation. */
+  if (apply_rotation() && frame.rotation() != kVideoRotation_0) {
+    scoped_refptr<I420BufferInterface> i420 = buffer->ToI420();
+    if (!i420) {
+      broadcaster_.OnDiscardedFrame();
+      return;
+    }
     VideoFrame rotated_frame(frame);
     rotated_frame.set_video_frame_buffer(
-        I420Buffer::Rotate(*buffer->GetI420(), frame.rotation()));
+        I420Buffer::Rotate(*i420, frame.rotation()));
     rotated_frame.set_rotation(kVideoRotation_0);
     broadcaster_.OnFrame(rotated_frame);
   } else {

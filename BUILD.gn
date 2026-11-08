@@ -696,6 +696,7 @@ if (rtc_include_tests && !build_with_chromium) {
       "api/units:frequency_unittest",
       "api/units:time_delta_unittest",
       "api/units:timestamp_unittest",
+      "api/video:adapted_video_track_source_unittest",
       "api/video:encoded_frame_unittest",
       "api/video:frame_buffer_unittest",
       "api/video:rtp_video_frame_assembler_unittests",
