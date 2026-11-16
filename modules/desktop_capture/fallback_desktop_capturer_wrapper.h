@@ -65,6 +65,7 @@ class FallbackDesktopCapturerWrapper final : public DesktopCapturer,
   void Start(DesktopCapturer::Callback* callback) override;
   void SetSharedMemoryFactory(
       std::unique_ptr<SharedMemoryFactory> shared_memory_factory) override;
+  void SetMaxFrameRate(uint32_t max_frame_rate) override;
   void CaptureFrame() override;
   void SetExcludedWindow(WindowId window) override;
   bool GetSourceList(SourceList* sources) override;

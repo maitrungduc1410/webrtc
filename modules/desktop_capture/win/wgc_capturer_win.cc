@@ -413,7 +413,7 @@ void WgcCapturerWin::CaptureFrame() {
   }
 
   if (!capture_session->IsCaptureStarted()) {
-    hr = capture_session->StartCapture(options_);
+    hr = capture_session->StartCapture(options_, max_frame_rate_);
     if (FAILED(hr)) {
       RTC_LOG(LS_ERROR) << "Failed to start capture: " << hr;
       ongoing_captures_.erase(capture_source_->GetSourceId());

@@ -271,6 +271,11 @@ void FallbackDesktopCapturerWrapper::SetSharedMemoryFactory(
   }
 }
 
+void FallbackDesktopCapturerWrapper::SetMaxFrameRate(uint32_t max_frame_rate) {
+  main_capturer_->SetMaxFrameRate(max_frame_rate);
+  secondary_capturer_->SetMaxFrameRate(max_frame_rate);
+}
+
 void FallbackDesktopCapturerWrapper::CaptureFrame() {
   RTC_DCHECK(callback_);
   if (main_capturer_permanent_error_) {

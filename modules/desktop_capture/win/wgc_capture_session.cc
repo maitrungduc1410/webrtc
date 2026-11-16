@@ -201,7 +201,8 @@ bool WgcCaptureSession::MayContainCursor() const {
   return cursor_enabled;
 }
 
-HRESULT WgcCaptureSession::StartCapture(const DesktopCaptureOptions& options) {
+HRESULT WgcCaptureSession::StartCapture(const DesktopCaptureOptions& options,
+                                        uint32_t max_frame_rate) {
   RTC_DCHECK_RUN_ON(&sequence_checker_);
   RTC_DCHECK(!is_capture_started_);
 
@@ -326,6 +327,26 @@ HRESULT WgcCaptureSession::StartCapture(const DesktopCaptureOptions& options) {
           &session6))) {
     session6->put_IncludeSecondaryWindows(
         options.wgc_include_secondary_windows());
+  }
+
+  if (max_frame_rate != 0) {
+    ComPtr<WGC::IGraphicsCaptureSession5> session5;
+    HRESULT interval_hr = session_.As(&session5);
+    if (SUCCEEDED(interval_hr)) {
+      constexpr int64_t kTicksPerSecond = 10'000'000;
+      const ABI::Windows::Foundation::TimeSpan requested{
+          std::max<int64_t>(1, kTicksPerSecond / max_frame_rate)};
+      ABI::Windows::Foundation::TimeSpan current{};
+      interval_hr = session5->get_MinUpdateInterval(&current);
+      // Keep the session default if it already permits the requested rate.
+      if (SUCCEEDED(interval_hr) && requested.Duration < current.Duration) {
+        interval_hr = session5->put_MinUpdateInterval(requested);
+      }
+    }
+    if (FAILED(interval_hr) && interval_hr != E_NOINTERFACE) {
+      RTC_LOG(LS_WARNING) << "Failed to configure WGC MinUpdateInterval: "
+                          << interval_hr;
+    }
   }
 
   hr = session_->StartCapture();

@@ -52,7 +52,8 @@ class WgcCaptureSession final {
 
   ~WgcCaptureSession();
 
-  HRESULT StartCapture(const DesktopCaptureOptions& options);
+  HRESULT StartCapture(const DesktopCaptureOptions& options,
+                       uint32_t max_frame_rate = 0);
 
   // Returns a frame from the local frame queue, if any are present.
   bool GetFrame(std::unique_ptr<DesktopFrame>* output_frame,

@@ -16,6 +16,7 @@
 #include <wrl/client.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 
@@ -111,6 +112,10 @@ class WgcCapturerWin : public DesktopCapturer {
   void Start(Callback* callback) override;
   void CaptureFrame() override;
 
+  void SetMaxFrameRate(uint32_t max_frame_rate) override {
+    max_frame_rate_ = max_frame_rate;
+  }
+
   // Used in WgcCapturerTests.
   bool IsSourceBeingCaptured(SourceId id);
   DesktopCapturer::SourceId SelectedSourceId() const {
@@ -200,6 +205,9 @@ class WgcCapturerWin : public DesktopCapturer {
 
   // Used to make sure that we only log the usage of fullscreen detection once.
   bool fullscreen_usage_logged_ = false;
+
+  // Rate hint for newly started WGC sessions (zero means unspecified).
+  uint32_t max_frame_rate_ = 0;
 };
 
 }  // namespace webrtc
