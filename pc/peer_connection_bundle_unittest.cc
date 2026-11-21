@@ -1056,6 +1056,114 @@ TEST_F(PeerConnectionBundleTestUnifiedPlan, AddNonBundledSection) {
   EXPECT_NE(receiver0_transport, receiver2_transport);
 }
 
+// A subsequent offer keeps the previously tagged m= section first in the
+// BUNDLE group, and its ICE credentials, when a recycled m= section precedes
+// it.
+TEST_F(PeerConnectionBundleTestUnifiedPlan,
+       ReofferKeepsBundleTagWhenFirstMediaSectionIsRecycled) {
+  auto caller = CreatePeerConnection();
+  auto callee = CreatePeerConnection();
+  caller->AddTransceiver(MediaType::VIDEO);
+  caller->AddTransceiver(MediaType::VIDEO);
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  caller->pc()->GetTransceivers()[0]->StopInternal();
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  const SessionDescription* negotiated =
+      caller->pc()->local_description()->description();
+  const ContentGroup* bundle_group =
+      negotiated->GetGroupByName(GROUP_TYPE_BUNDLE);
+  ASSERT_NE(bundle_group, nullptr);
+  ASSERT_NE(bundle_group->FirstContentName(), nullptr);
+  ASSERT_EQ(*bundle_group->FirstContentName(), "1");
+  const std::string ice_ufrag =
+      negotiated->GetTransportInfoByName("1")->description.ice_ufrag;
+  const std::string callee_ice_ufrag = callee->pc()
+                                           ->local_description()
+                                           ->description()
+                                           ->GetTransportInfoByName("1")
+                                           ->description.ice_ufrag;
+
+  caller->AddTransceiver(MediaType::VIDEO);
+  std::unique_ptr<SessionDescriptionInterface> reoffer = caller->CreateOffer();
+  ASSERT_NE(reoffer, nullptr);
+  const ContentInfos& contents = reoffer->description()->contents();
+  ASSERT_EQ(contents.size(), 2u);
+  ASSERT_NE(contents[0].mid(), "0");
+  ASSERT_FALSE(contents[0].rejected);
+  bundle_group = reoffer->description()->GetGroupByName(GROUP_TYPE_BUNDLE);
+  ASSERT_NE(bundle_group, nullptr);
+  ASSERT_NE(bundle_group->FirstContentName(), nullptr);
+  EXPECT_EQ(*bundle_group->FirstContentName(), "1");
+  for (const TransportInfo& transport_info :
+       reoffer->description()->transport_infos()) {
+    EXPECT_EQ(transport_info.description.ice_ufrag, ice_ufrag)
+        << transport_info.content_name;
+  }
+
+  ASSERT_TRUE(caller->SetLocalDescription(reoffer->Clone()));
+  ASSERT_TRUE(callee->SetRemoteDescription(std::move(reoffer)));
+  std::unique_ptr<SessionDescriptionInterface> answer =
+      callee->CreateAnswerAndSetAsLocal();
+  ASSERT_NE(answer, nullptr);
+  bundle_group = answer->description()->GetGroupByName(GROUP_TYPE_BUNDLE);
+  ASSERT_NE(bundle_group, nullptr);
+  ASSERT_NE(bundle_group->FirstContentName(), nullptr);
+  EXPECT_EQ(*bundle_group->FirstContentName(), "1");
+  for (const TransportInfo& transport_info :
+       answer->description()->transport_infos()) {
+    EXPECT_EQ(transport_info.description.ice_ufrag, callee_ice_ufrag)
+        << transport_info.content_name;
+  }
+  EXPECT_TRUE(caller->SetRemoteDescription(std::move(answer)));
+}
+
+// A subsequent offer keeps the m= section that the answer selected as the
+// tagged one first, not the one that the previous offer suggested.
+TEST_F(PeerConnectionBundleTestUnifiedPlan,
+       ReofferKeepsBundleTagThatTheAnswerSelected) {
+  RTCConfiguration config;
+  config.bundle_policy = PeerConnectionInterface::kBundlePolicyMaxCompat;
+  auto caller = CreatePeerConnection(config);
+  auto callee = CreatePeerConnection(config);
+  caller->AddTransceiver(MediaType::VIDEO);
+  caller->AddTransceiver(MediaType::VIDEO);
+  ASSERT_TRUE(callee->SetRemoteDescription(caller->CreateOfferAndSetAsLocal()));
+  std::unique_ptr<SessionDescriptionInterface> answer =
+      callee->CreateAnswerAndSetAsLocal();
+  ASSERT_NE(answer, nullptr);
+  const std::string callee_ice_ufrag =
+      answer->description()->GetTransportInfoByName("1")->description.ice_ufrag;
+  // The answer moves the suggested tagged m= section out of the group.
+  answer->description()->RemoveGroupByName(GROUP_TYPE_BUNDLE);
+  ContentGroup answer_bundle(GROUP_TYPE_BUNDLE);
+  answer_bundle.AddContentName("1");
+  answer->description()->AddGroup(answer_bundle);
+  ASSERT_TRUE(caller->SetRemoteDescription(std::move(answer)));
+
+  std::unique_ptr<SessionDescriptionInterface> reoffer = caller->CreateOffer();
+  ASSERT_NE(reoffer, nullptr);
+  const ContentGroup* bundle_group =
+      reoffer->description()->GetGroupByName(GROUP_TYPE_BUNDLE);
+  ASSERT_NE(bundle_group, nullptr);
+  ASSERT_NE(bundle_group->FirstContentName(), nullptr);
+  EXPECT_EQ(*bundle_group->FirstContentName(), "1");
+
+  ASSERT_TRUE(caller->SetLocalDescription(reoffer->Clone()));
+  ASSERT_TRUE(callee->SetRemoteDescription(std::move(reoffer)));
+  answer = callee->CreateAnswerAndSetAsLocal();
+  ASSERT_NE(answer, nullptr);
+  bundle_group = answer->description()->GetGroupByName(GROUP_TYPE_BUNDLE);
+  ASSERT_NE(bundle_group, nullptr);
+  ASSERT_NE(bundle_group->FirstContentName(), nullptr);
+  EXPECT_EQ(*bundle_group->FirstContentName(), "1");
+  for (const TransportInfo& transport_info :
+       answer->description()->transport_infos()) {
+    EXPECT_EQ(transport_info.description.ice_ufrag, callee_ice_ufrag)
+        << transport_info.content_name;
+  }
+  EXPECT_TRUE(caller->SetRemoteDescription(std::move(answer)));
+}
+
 // The answer to a re-offer that tags another m= section selects that one (RFC
 // 8843 section 7.3.1), and the bundled m= sections keep sharing one transport.
 TEST_F(PeerConnectionBundleTestUnifiedPlan, AnswerSelectsChangedBundleTag) {

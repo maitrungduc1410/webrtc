@@ -12,6 +12,7 @@
 #ifndef PC_MEDIA_OPTIONS_H_
 #define PC_MEDIA_OPTIONS_H_
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -111,6 +112,8 @@ struct MediaSessionOptions {
   // descriptions will be generated.
   std::vector<MediaDescriptionOptions> media_description_options;
   std::vector<IceParameters> pooled_ice_credentials;
+  // The tagged media section of the BUNDLE group in the most recent answer.
+  std::optional<std::string> bundle_tag;
 
   // Use the draft-ietf-mmusic-sctp-sdp-03 obsolete syntax for SCTP
   // datachannels.

@@ -878,8 +878,17 @@ MediaSessionDescriptionFactory::CreateOfferOrError(
   // parameters that need to be tweaked for BUNDLE.
   if (session_options.bundle_enabled) {
     ContentGroup offer_bundle(GROUP_TYPE_BUNDLE);
+    // Keep the tagged media section that the most recent answer selected
+    // first, so that the group keeps its transport.
+    const ContentInfo* tagged_content =
+        session_options.bundle_tag
+            ? offer->GetContentByName(*session_options.bundle_tag)
+            : nullptr;
+    if (tagged_content && !tagged_content->rejected) {
+      offer_bundle.AddContentName(tagged_content->mid());
+    }
     for (const ContentInfo& content : offer->contents()) {
-      if (content.rejected) {
+      if (content.rejected || offer_bundle.HasContentName(content.mid())) {
         continue;
       }
       // TODO(deadbeef): There are conditions that make bundling two media

@@ -5226,6 +5226,17 @@ void SdpOfferAnswerHandler::GetOptionsForOffer(
   session_options->rtcp_cname = rtcp_cname_;
   session_options->crypto_options = pc_->GetCryptoOptions();
   session_options->pooled_ice_credentials = cached_pooled_ice_credentials_;
+  const SessionDescriptionInterface* answer =
+      current_local_description() &&
+              current_local_description()->GetType() == SdpType::kAnswer
+          ? current_local_description()
+          : current_remote_description();
+  const ContentGroup* bundle_group =
+      answer ? answer->description()->GetGroupByName(GROUP_TYPE_BUNDLE)
+             : nullptr;
+  if (bundle_group && bundle_group->FirstContentName()) {
+    session_options->bundle_tag = *bundle_group->FirstContentName();
+  }
   session_options->offer_extmap_allow_mixed =
       pc_->configuration()->offer_extmap_allow_mixed;
 
