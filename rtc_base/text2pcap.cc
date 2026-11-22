@@ -13,6 +13,7 @@
 #include <span>
 #include <string>
 
+#include "rtc_base/string_encode.h"
 #include "rtc_base/strings/string_builder.h"
 #include "rtc_base/time_utils.h"
 
@@ -25,17 +26,14 @@ std::string Text2Pcap::DumpPacket(bool outbound,
   s << "\n" << (outbound ? "O " : "I ");
 
   int64_t remaining = timestamp_ms % (24 * 60 * 60 * kNumMillisecsPerSec);
-  int hours = remaining / (24 * 60 * 60 * kNumMillisecsPerSec);
+  int hours = remaining / (60 * 60 * kNumMillisecsPerSec);
   remaining = remaining % (60 * 60 * kNumMillisecsPerSec);
-  int minutes = remaining / (60 * 60 * kNumMillisecsPerSec);
+  int minutes = remaining / (60 * kNumMillisecsPerSec);
   remaining = remaining % (60 * kNumMillisecsPerSec);
   int seconds = remaining / kNumMillisecsPerSec;
   int ms = remaining % kNumMillisecsPerSec;
   s.AppendFormat("%02d:%02d:%02d.%03d", hours, minutes, seconds, ms);
-  s << " 0000";
-  for (uint8_t byte : payload) {
-    s.AppendFormat(" %02x", byte);
-  }
+  s << " 0000 " << HexEncodeWithDelimiter(payload, ' ');
   return s.Release();
 }
 
