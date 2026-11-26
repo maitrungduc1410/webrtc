@@ -10,6 +10,7 @@
 
 #include "call/adaptation/video_stream_input_state_provider.h"
 
+#include <cmath>
 #include <optional>
 
 #include "call/adaptation/encoder_settings.h"
@@ -17,13 +18,12 @@
 #include "call/adaptation/video_stream_input_state.h"
 #include "rtc_base/checks.h"
 #include "rtc_base/synchronization/mutex.h"
-#include "video/video_stream_encoder_observer.h"
+#include "system_wrappers/include/clock.h"
 
 namespace webrtc {
 
-VideoStreamInputStateProvider::VideoStreamInputStateProvider(
-    VideoStreamEncoderObserver* frame_rate_provider)
-    : frame_rate_provider_(frame_rate_provider) {}
+VideoStreamInputStateProvider::VideoStreamInputStateProvider(Clock* clock)
+    : clock_(clock), input_frame_rate_tracker_(100, 10u) {}
 
 VideoStreamInputStateProvider::~VideoStreamInputStateProvider() {}
 
@@ -36,6 +36,13 @@ void VideoStreamInputStateProvider::OnFrameSizeObserved(int frame_size_pixels) {
   RTC_DCHECK_GT(frame_size_pixels, 0);
   MutexLock lock(&mutex_);
   input_state_.set_frame_size_pixels(frame_size_pixels);
+}
+
+void VideoStreamInputStateProvider::OnIncomingFrame() {
+  MutexLock lock(&mutex_);
+  if (clock_ != nullptr) {
+    input_frame_rate_tracker_.Update(1, clock_->CurrentTime());
+  }
 }
 
 void VideoStreamInputStateProvider::OnEncoderSettingsChanged(
@@ -55,10 +62,21 @@ void VideoStreamInputStateProvider::OnEncoderSettingsChanged(
           : std::nullopt);
 }
 
-VideoStreamInputState VideoStreamInputStateProvider::InputState() {
-  // GetInputFrameRate() is thread-safe.
-  int input_fps = frame_rate_provider_->GetInputFrameRate();
+void VideoStreamInputStateProvider::SetInputFrameRateForTesting(
+    std::optional<int> fps) {
   MutexLock lock(&mutex_);
+  input_frame_rate_override_for_testing_ = fps;
+}
+
+VideoStreamInputState VideoStreamInputStateProvider::InputState() {
+  MutexLock lock(&mutex_);
+  int input_fps = 0;
+  if (input_frame_rate_override_for_testing_.has_value()) {
+    input_fps = *input_frame_rate_override_for_testing_;
+  } else if (clock_ != nullptr) {
+    input_fps = static_cast<int>(
+        std::round(input_frame_rate_tracker_.Rate(clock_->CurrentTime())));
+  }
   input_state_.set_frames_per_second(input_fps);
   return input_state_;
 }

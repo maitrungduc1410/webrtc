@@ -699,7 +699,7 @@ VideoStreamEncoderImpl::VideoStreamEncoderImpl(
                              env_.clock().TimeInMilliseconds()),
       last_frame_log_ms_(env_.clock().TimeInMilliseconds()),
       next_frame_types_(1, VideoFrameType::kVideoFrameDelta),
-      input_state_provider_(encoder_stats_observer),
+      input_state_provider_(&env_.clock()),
       video_stream_adapter_(
           std::make_unique<VideoStreamAdapter>(&input_state_provider_,
                                                encoder_stats_observer,
@@ -1775,6 +1775,7 @@ void VideoStreamEncoderImpl::OnFrame(Timestamp post_time,
     log_stats = true;
   }
 
+  input_state_provider_.OnIncomingFrame();
   encoder_stats_observer_->OnIncomingFrame(incoming_frame.width(),
                                            incoming_frame.height());
   ++captured_frame_count_;

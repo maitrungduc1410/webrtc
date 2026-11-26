@@ -96,13 +96,13 @@ class VideoSourceRestrictionsListenerForTesting
 class ResourceAdaptationProcessorTest : public ::testing::Test {
  public:
   ResourceAdaptationProcessorTest()
-      : frame_rate_provider_(),
-        input_state_provider_(&frame_rate_provider_),
+      : encoder_stats_observer_(),
+        input_state_provider_(/*clock=*/nullptr),
         resource_(FakeResource::Create("FakeResource")),
         other_resource_(FakeResource::Create("OtherFakeResource")),
         video_stream_adapter_(
             std::make_unique<VideoStreamAdapter>(&input_state_provider_,
-                                                 &frame_rate_provider_,
+                                                 &encoder_stats_observer_,
                                                  CreateTestFieldTrials())),
         processor_(std::make_unique<ResourceAdaptationProcessor>(
             video_stream_adapter_.get())) {
@@ -118,7 +118,7 @@ class ResourceAdaptationProcessorTest : public ::testing::Test {
 
   void SetInputStates(bool has_input, int fps, int frame_size) {
     input_state_provider_.OnHasInputChanged(has_input);
-    frame_rate_provider_.set_fps(fps);
+    input_state_provider_.SetInputFrameRateForTesting(fps);
     input_state_provider_.OnFrameSizeObserved(frame_size);
   }
 
@@ -145,7 +145,7 @@ class ResourceAdaptationProcessorTest : public ::testing::Test {
 
  protected:
   test::RunLoop main_thread_;
-  FakeFrameRateProvider frame_rate_provider_;
+  testing::NiceMock<MockVideoStreamEncoderObserver> encoder_stats_observer_;
   VideoStreamInputStateProvider input_state_provider_;
   scoped_refptr<FakeResource> resource_;
   scoped_refptr<FakeResource> other_resource_;
@@ -730,7 +730,7 @@ TEST_F(ResourceAdaptationProcessorTest,
   SetInputStates(true, kDefaultFrameRate, kDefaultFrameSize);
 
   bool has_reached_min_pixels = false;
-  ON_CALL(frame_rate_provider_, OnMinPixelLimitReached())
+  ON_CALL(encoder_stats_observer_, OnMinPixelLimitReached())
       .WillByDefault(testing::Assign(&has_reached_min_pixels, true));
 
   // Adapt 10 times, which should make us hit the limit.

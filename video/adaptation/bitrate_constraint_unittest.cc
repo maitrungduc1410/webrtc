@@ -20,7 +20,6 @@
 #include "api/video_codecs/video_codec.h"
 #include "api/video_codecs/video_encoder.h"
 #include "call/adaptation/encoder_settings.h"
-#include "call/adaptation/test/fake_frame_rate_provider.h"
 #include "call/adaptation/video_source_restrictions.h"
 #include "call/adaptation/video_stream_input_state_provider.h"
 #include "test/gtest.h"
@@ -92,8 +91,7 @@ VideoEncoder::EncoderInfo MakeEncoderInfo() {
 
 class BitrateConstraintTest : public ::testing::Test {
  public:
-  BitrateConstraintTest()
-      : frame_rate_provider_(), input_state_provider_(&frame_rate_provider_) {}
+  BitrateConstraintTest() : input_state_provider_(/*clock=*/nullptr) {}
 
  protected:
   void OnEncoderSettingsUpdated(int width_px,
@@ -111,7 +109,6 @@ class BitrateConstraintTest : public ::testing::Test {
     input_state_provider_.OnEncoderSettingsChanged(encoder_settings);
   }
 
-  FakeFrameRateProvider frame_rate_provider_;
   VideoStreamInputStateProvider input_state_provider_;
   BitrateConstraint bitrate_constraint_;
 };

@@ -60,13 +60,6 @@ class MockVideoStreamEncoderObserver : public VideoStreamEncoderObserver {
               (const VideoCodec&, const VideoBitrateAllocation&),
               (override));
   MOCK_METHOD(void, OnEncoderInternalScalerUpdate, (bool), (override));
-  MOCK_METHOD(int, GetInputFrameRate, (), (const, override));
-};
-
-class FakeFrameRateProvider : public MockVideoStreamEncoderObserver {
- public:
-  FakeFrameRateProvider();
-  void set_fps(int fps);
 };
 
 }  // namespace webrtc

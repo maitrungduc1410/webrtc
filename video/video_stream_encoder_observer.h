@@ -108,12 +108,6 @@ class VideoStreamEncoderObserver : public CpuOveruseMetricsObserver {
   // resolution or not. `is_scaled` is a flag indicating if the video is scaled
   // down.
   virtual void OnEncoderInternalScalerUpdate(bool is_scaled) {}
-
-  // TODO(bugs.webrtc.org/14246): VideoStreamEncoder wants to query the stats,
-  // which makes this not a pure observer. GetInputFrameRate is needed for the
-  // cpu adaptation, so can be deleted if that responsibility is moved out to a
-  // VideoStreamAdaptor class.
-  virtual int GetInputFrameRate() const = 0;
 };
 
 }  // namespace webrtc

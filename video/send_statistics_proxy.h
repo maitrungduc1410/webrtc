@@ -118,7 +118,6 @@ class SendStatisticsProxy : public VideoStreamEncoderObserver,
 
   void OnSendPacket(uint32_t ssrc, Timestamp capture_time);
 
-  int GetInputFrameRate() const override;
   int GetSendFrameRate() const;
 
  protected:

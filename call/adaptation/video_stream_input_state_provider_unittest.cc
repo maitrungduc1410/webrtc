@@ -13,20 +13,22 @@
 #include <optional>
 #include <utility>
 
+#include "api/units/time_delta.h"
+#include "api/units/timestamp.h"
 #include "api/video/video_codec_type.h"
 #include "api/video_codecs/video_codec.h"
 #include "api/video_codecs/video_encoder.h"
 #include "call/adaptation/encoder_settings.h"
-#include "call/adaptation/test/fake_frame_rate_provider.h"
 #include "call/adaptation/video_stream_input_state.h"
+#include "system_wrappers/include/clock.h"
 #include "test/gtest.h"
 #include "video/config/video_encoder_config.h"
 
 namespace webrtc {
 
 TEST(VideoStreamInputStateProviderTest, DefaultValues) {
-  FakeFrameRateProvider frame_rate_provider;
-  VideoStreamInputStateProvider input_state_provider(&frame_rate_provider);
+  SimulatedClock clock(Timestamp::Seconds(1000));
+  VideoStreamInputStateProvider input_state_provider(&clock);
   VideoStreamInputState input_state = input_state_provider.InputState();
   EXPECT_EQ(false, input_state.has_input());
   EXPECT_EQ(std::nullopt, input_state.frame_size_pixels());
@@ -38,11 +40,11 @@ TEST(VideoStreamInputStateProviderTest, DefaultValues) {
 }
 
 TEST(VideoStreamInputStateProviderTest, ValuesSet) {
-  FakeFrameRateProvider frame_rate_provider;
-  VideoStreamInputStateProvider input_state_provider(&frame_rate_provider);
+  SimulatedClock clock(Timestamp::Seconds(1000));
+  VideoStreamInputStateProvider input_state_provider(&clock);
   input_state_provider.OnHasInputChanged(true);
   input_state_provider.OnFrameSizeObserved(42);
-  frame_rate_provider.set_fps(123);
+  input_state_provider.SetInputFrameRateForTesting(123);
   VideoEncoder::EncoderInfo encoder_info;
   encoder_info.scaling_settings.min_pixels_per_frame = 1337;
   VideoEncoderConfig encoder_config;
@@ -66,10 +68,20 @@ TEST(VideoStreamInputStateProviderTest, ValuesSet) {
   EXPECT_EQ(std::nullopt, input_state.max_active_stream_pixels());
 }
 
+TEST(VideoStreamInputStateProviderTest, TracksInputFrameRate) {
+  SimulatedClock clock(Timestamp::Seconds(1000));
+  VideoStreamInputStateProvider input_state_provider(&clock);
+  for (int i = 0; i < 30; ++i) {
+    input_state_provider.OnIncomingFrame();
+    clock.AdvanceTime(TimeDelta::Seconds(1) / 30);
+  }
+  EXPECT_EQ(30, input_state_provider.InputState().frames_per_second());
+}
+
 TEST(VideoStreamInputStateProviderTest,
      MaxActiveStreamPixelsSetWhenHasScaleResolutionDownTo) {
-  FakeFrameRateProvider frame_rate_provider;
-  VideoStreamInputStateProvider input_state_provider(&frame_rate_provider);
+  SimulatedClock clock(Timestamp::Seconds(1000));
+  VideoStreamInputStateProvider input_state_provider(&clock);
   VideoEncoder::EncoderInfo encoder_info;
   VideoEncoderConfig encoder_config;
   encoder_config.codec_type = VideoCodecType::kVideoCodecVP8;

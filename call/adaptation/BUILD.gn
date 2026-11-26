@@ -47,11 +47,13 @@ rtc_library("resource_adaptation") {
     "../../rtc_base:checks",
     "../../rtc_base:logging",
     "../../rtc_base:macromagic",
+    "../../rtc_base:rate_tracker",
     "../../rtc_base:safe_conversions",
     "../../rtc_base:stringutils",
     "../../rtc_base/experiments:balanced_degradation_settings",
     "../../rtc_base/synchronization:mutex",
     "../../rtc_base/system:no_unique_address",
+    "../../system_wrappers",
     "../../video:video_stream_encoder_interface",
     "../../video/config:encoder_config",
     "//third_party/abseil-cpp/absl/algorithm:container",
@@ -133,9 +135,11 @@ if (rtc_include_tests) {
     sources = [ "video_stream_input_state_provider_unittest.cc" ]
     deps = [
       ":resource_adaptation",
-      ":resource_adaptation_test_utilities",
+      "../../api/units:time_delta",
+      "../../api/units:timestamp",
       "../../api/video:video_frame",
       "../../api/video_codecs:video_codecs_api",
+      "../../system_wrappers",
       "../../test:test_support",
       "../../video/config:encoder_config",
     ]
@@ -158,7 +162,6 @@ if (rtc_include_tests) {
     sources = [
       "test/fake_adaptation_constraint.cc",
       "test/fake_adaptation_constraint.h",
-      "test/fake_frame_rate_provider.cc",
       "test/fake_frame_rate_provider.h",
       "test/fake_resource.cc",
       "test/fake_resource.h",

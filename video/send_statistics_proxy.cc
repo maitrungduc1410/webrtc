@@ -1227,12 +1227,6 @@ void SendStatisticsProxy::OnEncoderImplementationChanged(
   }
 }
 
-int SendStatisticsProxy::GetInputFrameRate() const {
-  MutexLock lock(&mutex_);
-  return round(uma_container_->input_frame_rate_tracker_.Rate(
-      env_.clock().CurrentTime()));
-}
-
 int SendStatisticsProxy::GetSendFrameRate() const {
   MutexLock lock(&mutex_);
   return round(encoded_frame_rate_tracker_.Rate(env_.clock().CurrentTime()));

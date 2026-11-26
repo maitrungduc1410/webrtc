@@ -496,6 +496,8 @@ class VideoStreamEncoderUnderTest : public VideoStreamEncoder {
     time_controller_->AdvanceTime(TimeDelta::Zero());
   }
 
+  using VideoStreamEncoder::SetInputFrameRateForTesting;
+
   // Triggers resource usage measurements on the fake CPU resource.
   void TriggerCpuOveruse() {
     encoder_queue_ptr_->PostTask([this] {
@@ -670,29 +672,6 @@ class MockableSendStatisticsProxy : public SendStatisticsProxy {
                               VideoEncoderConfig::ContentType content_type)
       : SendStatisticsProxy(env, config, content_type) {}
 
-  VideoSendStream::Stats GetStats() override {
-    MutexLock lock(&lock_);
-    if (mock_stats_)
-      return *mock_stats_;
-    return SendStatisticsProxy::GetStats();
-  }
-
-  int GetInputFrameRate() const override {
-    MutexLock lock(&lock_);
-    if (mock_stats_)
-      return mock_stats_->input_frame_rate;
-    return SendStatisticsProxy::GetInputFrameRate();
-  }
-  void SetMockStats(const VideoSendStream::Stats& stats) {
-    MutexLock lock(&lock_);
-    mock_stats_.emplace(stats);
-  }
-
-  void ResetMockStats() {
-    MutexLock lock(&lock_);
-    mock_stats_.reset();
-  }
-
   void SetDroppedFrameCallback(std::function<void(DropReason)> callback) {
     on_frame_dropped_ = std::move(callback);
   }
@@ -704,8 +683,6 @@ class MockableSendStatisticsProxy : public SendStatisticsProxy {
       on_frame_dropped_(reason);
   }
 
-  mutable Mutex lock_;
-  std::optional<VideoSendStream::Stats> mock_stats_ RTC_GUARDED_BY(lock_);
   std::function<void(DropReason)> on_frame_dropped_;
 };
 
@@ -3607,9 +3584,7 @@ TEST_F(VideoStreamEncoderTest, TestCpuDowngrades_BalancedMode) {
     // Simulate the framerate we've been asked to adapt to.
     const int fps = std::min(kFramerateFps, last_wants.max_framerate_fps);
     const int frame_interval_ms = kNumMillisecsPerSec / fps;
-    VideoSendStream::Stats mock_stats = stats_proxy_->GetStats();
-    mock_stats.input_frame_rate = fps;
-    stats_proxy_->SetMockStats(mock_stats);
+    video_stream_encoder_->SetInputFrameRateForTesting(fps);
 
     video_source_.IncomingCapturedFrame(CreateFrame(t, kWidth, kHeight));
     sink_.WaitForEncodedFrame(t);
@@ -3626,7 +3601,6 @@ TEST_F(VideoStreamEncoderTest, TestCpuDowngrades_BalancedMode) {
                last_wants.max_framerate_fps);
 
   // Verify that we've adapted all the way down.
-  stats_proxy_->ResetMockStats();
   EXPECT_TRUE(stats_proxy_->GetStats().cpu_limited_resolution);
   EXPECT_TRUE(stats_proxy_->GetStats().cpu_limited_framerate);
   EXPECT_EQ(loop_count - 1,
@@ -3643,9 +3617,7 @@ TEST_F(VideoStreamEncoderTest, TestCpuDowngrades_BalancedMode) {
     // Simulate the framerate we've been asked to adapt to.
     const int fps = std::min(kFramerateFps, last_wants.max_framerate_fps);
     const int frame_interval_ms = kNumMillisecsPerSec / fps;
-    VideoSendStream::Stats mock_stats = stats_proxy_->GetStats();
-    mock_stats.input_frame_rate = fps;
-    stats_proxy_->SetMockStats(mock_stats);
+    video_stream_encoder_->SetInputFrameRateForTesting(fps);
 
     video_source_.IncomingCapturedFrame(CreateFrame(t, kWidth, kHeight));
     sink_.WaitForEncodedFrame(t);
@@ -3663,7 +3635,6 @@ TEST_F(VideoStreamEncoderTest, TestCpuDowngrades_BalancedMode) {
   }
 
   EXPECT_THAT(video_source_.sink_wants(), FpsMaxResolutionMax());
-  stats_proxy_->ResetMockStats();
   EXPECT_FALSE(stats_proxy_->GetStats().cpu_limited_resolution);
   EXPECT_FALSE(stats_proxy_->GetStats().cpu_limited_framerate);
   EXPECT_EQ((loop_count - 1) * 2,
@@ -3686,9 +3657,7 @@ TEST_F(VideoStreamEncoderTest,
   // Force an input frame rate to be available, or the adaptation call won't
   // know what framerate to adapt form.
   const int kInputFps = 30;
-  VideoSendStream::Stats stats = stats_proxy_->GetStats();
-  stats.input_frame_rate = kInputFps;
-  stats_proxy_->SetMockStats(stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(kInputFps);
 
   video_source_.set_adaptation_enabled(true);
   video_stream_encoder_->SetSource(&video_source_,
@@ -3829,9 +3798,7 @@ TEST_F(VideoStreamEncoderTest, SinkWantsStoredByDegradationPreference) {
   // Force an input frame rate to be available, or the adaptation call won't
   // know what framerate to adapt form.
   const int kInputFps = 30;
-  VideoSendStream::Stats stats = stats_proxy_->GetStats();
-  stats.input_frame_rate = kInputFps;
-  stats_proxy_->SetMockStats(stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(kInputFps);
 
   video_stream_encoder_->TriggerCpuOveruse();
   new_video_source.IncomingCapturedFrame(
@@ -4266,11 +4233,9 @@ TEST_F(VideoStreamEncoderTest,
 
   // Force an input frame rate to be available, or the adaptation call won't
   // know what framerate to adapt from.
-  VideoSendStream::Stats mock_stats = stats_proxy_->GetStats();
-  mock_stats.input_frame_rate = 30;
-  stats_proxy_->SetMockStats(mock_stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(30);
   video_stream_encoder_->TriggerCpuOveruse();
-  stats_proxy_->ResetMockStats();
+  video_stream_encoder_->SetInputFrameRateForTesting(std::nullopt);
   source.IncomingCapturedFrame(CreateFrame(sequence, kWidth, kHeight));
   WaitForEncodedFrame(sequence++);
 
@@ -4343,11 +4308,9 @@ TEST_F(VideoStreamEncoderTest,
 
   // Force an input frame rate to be available, or the adaptation call won't
   // know what framerate to adapt from.
-  VideoSendStream::Stats mock_stats = stats_proxy_->GetStats();
-  mock_stats.input_frame_rate = 30;
-  stats_proxy_->SetMockStats(mock_stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(30);
   video_stream_encoder_->TriggerCpuOveruse();
-  stats_proxy_->ResetMockStats();
+  video_stream_encoder_->SetInputFrameRateForTesting(std::nullopt);
 
   new_video_source.IncomingCapturedFrame(
       CreateFrame(sequence, kWidth, kHeight));
@@ -4373,9 +4336,9 @@ TEST_F(VideoStreamEncoderTest,
   EXPECT_EQ(2, stats.number_of_cpu_adapt_changes);
 
   // Try to trigger overuse. Should not succeed.
-  stats_proxy_->SetMockStats(mock_stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(30);
   video_stream_encoder_->TriggerCpuOveruse();
-  stats_proxy_->ResetMockStats();
+  video_stream_encoder_->SetInputFrameRateForTesting(std::nullopt);
 
   stats = stats_proxy_->GetStats();
   EXPECT_FALSE(stats.cpu_limited_resolution);
@@ -4952,9 +4915,7 @@ TEST_F(VideoStreamEncoderTest,
   video_stream_encoder_->OnBitrateUpdatedAndWaitForManagedResources(
       kTargetBitrate, kTargetBitrate, 0, 0, 0);
 
-  VideoSendStream::Stats stats = stats_proxy_->GetStats();
-  stats.input_frame_rate = kInputFps;
-  stats_proxy_->SetMockStats(stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(kInputFps);
 
   // Expect no scaling to begin with (preference: MAINTAIN_FRAMERATE).
   video_source_.IncomingCapturedFrame(CreateFrame(1, kWidth, kHeight));
@@ -5281,9 +5242,7 @@ TEST_F(BalancedDegradationTest, AdaptDownTwiceIfMinFpsDiffLtThreshold) {
 
   // Force input frame rate.
   const int kInputFps = 24;
-  VideoSendStream::Stats stats = stats_proxy_->GetStats();
-  stats.input_frame_rate = kInputFps;
-  stats_proxy_->SetMockStats(stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(kInputFps);
 
   InsertFrameAndWaitForEncoded();
   EXPECT_THAT(source_.sink_wants(), UnlimitedSinkWants());
@@ -5304,9 +5263,7 @@ TEST_F(BalancedDegradationTest, AdaptDownOnceIfFpsDiffGeThreshold) {
 
   // Force input frame rate.
   const int kInputFps = 25;
-  VideoSendStream::Stats stats = stats_proxy_->GetStats();
-  stats.input_frame_rate = kInputFps;
-  stats_proxy_->SetMockStats(stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(kInputFps);
 
   InsertFrameAndWaitForEncoded();
   EXPECT_THAT(source_.sink_wants(), UnlimitedSinkWants());
@@ -6521,9 +6478,7 @@ TEST_F(VideoStreamEncoderTest, OveruseDetectorUpdatedOnReconfigureAndAdaption) {
       kFramerate);
 
   // Trigger overuse, max framerate should be reduced.
-  VideoSendStream::Stats stats = stats_proxy_->GetStats();
-  stats.input_frame_rate = kFramerate;
-  stats_proxy_->SetMockStats(stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(kFramerate);
   video_stream_encoder_->TriggerCpuOveruse();
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
   int adapted_framerate =
@@ -6532,9 +6487,7 @@ TEST_F(VideoStreamEncoderTest, OveruseDetectorUpdatedOnReconfigureAndAdaption) {
 
   // Trigger underuse, max framerate should go back to codec configured fps.
   // Set extra low fps, to make sure it's actually reset, not just incremented.
-  stats = stats_proxy_->GetStats();
-  stats.input_frame_rate = adapted_framerate / 2;
-  stats_proxy_->SetMockStats(stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(adapted_framerate / 2);
   video_stream_encoder_->TriggerCpuUnderuse();
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
   EXPECT_EQ(
@@ -6572,9 +6525,7 @@ TEST_F(VideoStreamEncoderTest,
       kLowFramerate);
 
   // Trigger overuse, max framerate should be reduced.
-  VideoSendStream::Stats stats = stats_proxy_->GetStats();
-  stats.input_frame_rate = kLowFramerate;
-  stats_proxy_->SetMockStats(stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(kLowFramerate);
   video_stream_encoder_->TriggerCpuOveruse();
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
   int adapted_framerate =
@@ -6594,9 +6545,7 @@ TEST_F(VideoStreamEncoderTest,
       adapted_framerate);
 
   // Trigger underuse, max framerate should go back to codec configured fps.
-  stats = stats_proxy_->GetStats();
-  stats.input_frame_rate = adapted_framerate;
-  stats_proxy_->SetMockStats(stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(adapted_framerate);
   video_stream_encoder_->TriggerCpuUnderuse();
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
   EXPECT_EQ(
@@ -6633,9 +6582,7 @@ TEST_F(VideoStreamEncoderTest,
       kFramerate);
 
   // Trigger overuse, max framerate should be reduced.
-  VideoSendStream::Stats stats = stats_proxy_->GetStats();
-  stats.input_frame_rate = kFramerate;
-  stats_proxy_->SetMockStats(stats);
+  video_stream_encoder_->SetInputFrameRateForTesting(kFramerate);
   video_stream_encoder_->TriggerCpuOveruse();
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
   int adapted_framerate =
