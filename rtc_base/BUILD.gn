@@ -1306,7 +1306,6 @@ rtc_library("network") {
     "../api/environment",
     "../api/task_queue:pending_task_safety_flag",
     "../api/units:time_delta",
-    "experiments:field_trial_parser",
     "system:rtc_export",
     "//third_party/abseil-cpp/absl/algorithm:container",
     "//third_party/abseil-cpp/absl/base:nullability",

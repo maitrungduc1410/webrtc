@@ -54,7 +54,6 @@
 #if defined(WEBRTC_WIN)
 #include <iphlpapi.h>
 
-#include "rtc_base/experiments/field_trial_parser.h"
 #include "rtc_base/string_utils.h"
 #include "rtc_base/win32.h"
 #else
@@ -204,21 +203,6 @@ bool ShouldAdapterChangeTriggerNetworkChange(AdapterType old_type,
     return false;
   return true;
 }
-
-#if defined(WEBRTC_WIN)
-bool IpAddressAttributesEnabled(const FieldTrialsView* field_trials) {
-  // Field trial key reserved in bugs.webrtc.org/14334
-  if (field_trials &&
-      field_trials->IsEnabled("WebRTC-IPv6NetworkResolutionFixes")) {
-    FieldTrialParameter<bool> ip_address_attributes_enabled(
-        "IpAddressAttributesEnabled", false);
-    ParseFieldTrial({&ip_address_attributes_enabled},
-                    field_trials->Lookup("WebRTC-IPv6NetworkResolutionFixes"));
-    return ip_address_attributes_enabled;
-  }
-  return false;
-}
-#endif  // WEBRTC_WIN
 
 }  // namespace
 
@@ -858,26 +842,10 @@ bool BasicNetworkManager::CreateNetworks(
                 reinterpret_cast<sockaddr_in6*>(address->Address.lpSockaddr);
             scope_id = v6_addr->sin6_scope_id;
 
-            // From http://technet.microsoft.com/en-us/ff568768(v=vs.60).aspx,
-            // the way to identify a temporary IPv6 Address is to check if
-            // PrefixOrigin is equal to IpPrefixOriginRouterAdvertisement and
-            // SuffixOrigin equal to IpSuffixOriginRandom.
-            int ip_address_attributes = IPV6_ADDRESS_FLAG_NONE;
-            if (IpAddressAttributesEnabled(&env_.field_trials())) {
-              if (address->PrefixOrigin == IpPrefixOriginRouterAdvertisement &&
-                  address->SuffixOrigin == IpSuffixOriginRandom) {
-                ip_address_attributes |= IPV6_ADDRESS_FLAG_TEMPORARY;
-              }
-              if (address->PreferredLifetime == 0) {
-                ip_address_attributes |= IPV6_ADDRESS_FLAG_DEPRECATED;
-              }
-            }
-            if (IsIgnoredIPv6(allow_mac_based_ipv6_,
-                              InterfaceAddress(v6_addr->sin6_addr,
-                                               ip_address_attributes))) {
+            ip = IPAddress(v6_addr->sin6_addr);
+            if (IsIgnoredIPv6(allow_mac_based_ipv6_, InterfaceAddress(ip))) {
               continue;
             }
-            ip = InterfaceAddress(v6_addr->sin6_addr, ip_address_attributes);
             break;
           }
           default: {
