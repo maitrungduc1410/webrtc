@@ -800,20 +800,6 @@ static void JNI_PeerConnection_RemoveLocalStreamFromOwned(JNIEnv*,
   RTC_ALLOW_PLAN_B_DEPRECATION_END();
 }
 
-static jni_zero::ScopedJavaLocalRef<jobject> JNI_PeerConnection_CreateSender(
-    JNIEnv* jni,
-    const jni_zero::JavaRef<jobject>& j_pc,
-    const jni_zero::JavaRef<jstring>& j_kind,
-    const jni_zero::JavaRef<jstring>& j_stream_id) {
-  std::string kind = JavaToNativeString(jni, j_kind);
-  std::string stream_id = JavaToNativeString(jni, j_stream_id);
-  RTC_ALLOW_PLAN_B_DEPRECATION_BEGIN();
-  scoped_refptr<RtpSenderInterface> sender =
-      ExtractNativePC(jni, j_pc)->CreateSender(kind, stream_id);
-  RTC_ALLOW_PLAN_B_DEPRECATION_END();
-  return NativeToJavaRtpSender(jni, sender);
-}
-
 static jni_zero::ScopedJavaLocalRef<jobject> JNI_PeerConnection_GetSenders(
     JNIEnv* jni,
     const jni_zero::JavaRef<jobject>& j_pc) {
