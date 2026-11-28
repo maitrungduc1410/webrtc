@@ -1099,6 +1099,8 @@ if (rtc_include_tests) {
       ":vp9_uncompressed_header_parser_unittest",
       "codecs/av1:av1_svc_config_unittest",
       "codecs/av1:dav1d_decoder_unittest",
+      "rate_control:buffer_level_rate_controller_unittest",
+      "rate_control:scene_analyzer_unittest",
       "svc:reference_buffer_manager_unittest",
       "svc:scalability_mode_util_unittest",
       "svc:scalability_structure_full_svc_unittest",

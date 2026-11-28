@@ -198,6 +198,8 @@ video_coding_tests_resources = [
   "foreman_480x272.yuv",
   "foreman_cif.yuv",
   "photo_1850_1110.yuv",
+  "presentation_1850_1110.yuv",
+  "web_screenshot_1850_1110.yuv",
 ]
 if (!is_android) {
   video_coding_tests_resources += [

@@ -309,6 +309,43 @@ rtc_source_set("video_encoder_interface") {
   ]
 }
 
+rtc_source_set("video_rate_controller") {
+  visibility = [ "*" ]
+  sources = [ "video_rate_controller.h" ]
+
+  deps = [
+    ":video_encoder_interface",
+    "../units:data_rate",
+    "../units:data_size",
+    "../units:time_delta",
+    "../video:video_frame",
+    "//third_party/abseil-cpp/absl/base:nullability",
+  ]
+}
+
+rtc_source_set("buffer_level_rate_controller_config") {
+  visibility = [ "*" ]
+  sources = [ "buffer_level_rate_controller_config.h" ]
+
+  deps = [ "../units:time_delta" ]
+}
+
+rtc_library("buffer_level_rate_controller_factory") {
+  visibility = [ "*" ]
+  sources = [
+    "buffer_level_rate_controller_factory.cc",
+    "buffer_level_rate_controller_factory.h",
+  ]
+
+  deps = [
+    ":buffer_level_rate_controller_config",
+    ":video_rate_controller",
+    "../../modules/video_coding/rate_control:buffer_level_rate_controller",
+    "../../rtc_base/system:rtc_export",
+    "//third_party/abseil-cpp/absl/base:nullability",
+  ]
+}
+
 rtc_library("video_encoder_factory_interface") {
   visibility = [ "*" ]
   sources = [
