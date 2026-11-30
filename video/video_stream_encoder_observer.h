@@ -69,12 +69,18 @@ class VideoStreamEncoderObserver : public CpuOveruseMetricsObserver {
 
   ~VideoStreamEncoderObserver() override = default;
 
-  virtual void OnIncomingFrame(int width, int height) = 0;
+  // `post_time` is the local Clock time sampled when the frame arrived at
+  // VideoStreamEncoder (in the same Clock domain used for stats rate tracking).
+  virtual void OnIncomingFrame(int width, int height, Timestamp post_time) = 0;
 
   // TODO(bugs.webrtc.org/8504): Merge into one callback per encoded frame.
   using CpuOveruseMetricsObserver::OnEncodedFrameTimeMeasured;
+  // `post_time` is the local Clock time sampled when OnSendEncodedImage is
+  // reported (unlike EncodedImage's capture/timing fields, which may be unset
+  // or in a different clock domain).
   virtual void OnSendEncodedImage(const EncodedImage& encoded_image,
-                                  const CodecSpecificInfo* codec_info) = 0;
+                                  const CodecSpecificInfo* codec_info,
+                                  Timestamp post_time) = 0;
 
   virtual void OnEncoderImplementationChanged(
       EncoderImplementation implementation) = 0;

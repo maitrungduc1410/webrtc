@@ -72,13 +72,14 @@ class SendStatisticsProxy : public VideoStreamEncoderObserver,
   void SetStats(const VideoSendStream::Stats& stats);
 
   void OnSendEncodedImage(const EncodedImage& encoded_image,
-                          const CodecSpecificInfo* codec_info) override;
+                          const CodecSpecificInfo* codec_info,
+                          Timestamp post_time) override;
 
   void OnEncoderImplementationChanged(
       EncoderImplementation implementation) override;
 
   // Used to update incoming frame rate.
-  void OnIncomingFrame(int width, int height) override;
+  void OnIncomingFrame(int width, int height, Timestamp post_time) override;
 
   // Dropped frame stats.
   void OnFrameDropped(DropReason reason, Timestamp time) override;
@@ -312,7 +313,8 @@ class SendStatisticsProxy : public VideoStreamEncoderObserver,
 
   void UpdateEncoderFallbackStats(const CodecSpecificInfo* codec_info,
                                   int pixels,
-                                  int simulcast_index)
+                                  int simulcast_index,
+                                  Timestamp post_time)
       RTC_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
   void UpdateFallbackDisabledStats(const CodecSpecificInfo* codec_info,
                                    int pixels,
@@ -373,7 +375,8 @@ class SendStatisticsProxy : public VideoStreamEncoderObserver,
     void InitializeBitrateCounters(const VideoSendStream::Stats& stats);
 
     bool InsertEncodedFrame(const EncodedImage& encoded_frame,
-                            int simulcast_idx);
+                            int simulcast_idx,
+                            Timestamp post_time);
     void RemoveOld(int64_t now_ms);
 
     void LogPsnrValues(const PsnrCounters& psnr_counters,

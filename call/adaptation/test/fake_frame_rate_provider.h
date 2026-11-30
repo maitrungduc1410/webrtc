@@ -28,10 +28,10 @@ namespace webrtc {
 class MockVideoStreamEncoderObserver : public VideoStreamEncoderObserver {
  public:
   MOCK_METHOD(void, OnEncodedFrameTimeMeasured, (int, int), (override));
-  MOCK_METHOD(void, OnIncomingFrame, (int, int), (override));
+  MOCK_METHOD(void, OnIncomingFrame, (int, int, Timestamp), (override));
   MOCK_METHOD(void,
               OnSendEncodedImage,
-              (const EncodedImage&, const CodecSpecificInfo*),
+              (const EncodedImage&, const CodecSpecificInfo*, Timestamp),
               (override));
   MOCK_METHOD(void,
               OnEncoderImplementationChanged,

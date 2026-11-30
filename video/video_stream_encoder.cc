@@ -1777,7 +1777,8 @@ void VideoStreamEncoderImpl::OnFrame(Timestamp post_time,
 
   input_state_provider_.OnIncomingFrame();
   encoder_stats_observer_->OnIncomingFrame(incoming_frame.width(),
-                                           incoming_frame.height());
+                                           incoming_frame.height(),
+                                           env_.clock().CurrentTime());
   ++captured_frame_count_;
   bool cwnd_frame_drop =
       cwnd_frame_drop_interval_ &&
@@ -2491,10 +2492,16 @@ EncodedImageCallback::Result VideoStreamEncoderImpl::OnEncodedImage(
         }
       }));
 
-  // Encoded is called on whatever thread the real encoder implementation run
+  // Encoded is called on whatever thread the real encoder implementation runs
   // on. In the case of hardware encoders, there might be several encoders
-  // running in parallel on different threads.
-  encoder_stats_observer_->OnSendEncodedImage(image_copy, codec_specific_info);
+  // running in parallel on different threads. Serialize sampling the clock with
+  // reporting OnSendEncodedImage so the observer receives monotonic `post_time`
+  // values (required by RateTracker and fallback stats timers).
+  {
+    MutexLock lock(&encoded_image_stats_mutex_);
+    encoder_stats_observer_->OnSendEncodedImage(image_copy, codec_specific_info,
+                                                env_.clock().CurrentTime());
+  }
 
   std::unique_ptr<CodecSpecificInfo> codec_specific_info_copy;
   if (codec_specific_info && frame_instrumentation_generator_) {

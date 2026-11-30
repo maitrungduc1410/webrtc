@@ -339,6 +339,10 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
       encoder_selector_;
 
   VideoStreamEncoderObserver* const encoder_stats_observer_;
+  // Serializes sampling `env_.clock().CurrentTime()` with reporting
+  // `OnSendEncodedImage()` across concurrent hardware encoder callback threads
+  // so `SendStatisticsProxy` receives monotonic `post_time` values.
+  Mutex encoded_image_stats_mutex_;
   // Adapter that avoids public inheritance of the cadence adapter's callback
   // interface.
   CadenceCallback cadence_callback_{*this};

@@ -357,8 +357,9 @@ void SendStatisticsProxy::UmaSamplesContainer::LogPsnrValues(
 
 bool SendStatisticsProxy::UmaSamplesContainer::InsertEncodedFrame(
     const EncodedImage& encoded_frame,
-    int simulcast_idx) {
-  int64_t now_ms = clock_->TimeInMilliseconds();
+    int simulcast_idx,
+    Timestamp post_time) {
+  int64_t now_ms = post_time.ms();
   RemoveOld(now_ms);
   if (encoded_frames_.size() > kMaxEncodedFrameMapSize) {
     encoded_frames_.clear();
@@ -1007,7 +1008,8 @@ void SendStatisticsProxy::OnSetEncoderTargetRate(uint32_t bitrate_bps) {
 void SendStatisticsProxy::UpdateEncoderFallbackStats(
     const CodecSpecificInfo* codec_info,
     int pixels,
-    int simulcast_index) {
+    int simulcast_index,
+    Timestamp post_time) {
   UpdateFallbackDisabledStats(codec_info, pixels, simulcast_index);
 
   if (!fallback_max_pixels_ || !uma_container_->fallback_info_.is_possible) {
@@ -1021,7 +1023,7 @@ void SendStatisticsProxy::UpdateEncoderFallbackStats(
 
   FallbackEncoderInfo* fallback_info = &uma_container_->fallback_info_;
 
-  const int64_t now_ms = env_.clock().TimeInMilliseconds();
+  const int64_t now_ms = post_time.ms();
   bool is_active = fallback_info->is_active;
   if (encoder_changed_) {
     // Implementation changed.
@@ -1086,15 +1088,15 @@ void SendStatisticsProxy::OnMinPixelLimitReached() {
 
 void SendStatisticsProxy::OnSendEncodedImage(
     const EncodedImage& encoded_image,
-    const CodecSpecificInfo* codec_info) {
+    const CodecSpecificInfo* codec_info,
+    Timestamp post_time) {
   int simulcast_idx = encoded_image.SimulcastIndex().value_or(0);
   MutexLock lock(&mutex_);
-  Timestamp now = env_.clock().CurrentTime();
   ++stats_.frames_encoded;
   if (codec_info) {
     UpdateEncoderFallbackStats(
         codec_info, encoded_image._encodedWidth * encoded_image._encodedHeight,
-        simulcast_idx);
+        simulcast_idx, post_time);
   }
 
   if (static_cast<size_t>(simulcast_idx) >= rtp_config_.ssrcs.size()) {
@@ -1125,7 +1127,7 @@ void SendStatisticsProxy::OnSendEncodedImage(
   if (!stats->width || !stats->height || is_top_spatial_layer) {
     stats->width = encoded_image._encodedWidth;
     stats->height = encoded_image._encodedHeight;
-    track.resolution_update = now;
+    track.resolution_update = post_time;
   }
 
   uma_container_->key_frame_counter_.Add(encoded_image.IsKey());
@@ -1186,16 +1188,17 @@ void SendStatisticsProxy::OnSendEncodedImage(
     }
   }
 
-  media_byte_rate_tracker_.Update(encoded_image.size(), now);
+  media_byte_rate_tracker_.Update(encoded_image.size(), post_time);
 
-  if (uma_container_->InsertEncodedFrame(encoded_image, simulcast_idx)) {
+  if (uma_container_->InsertEncodedFrame(encoded_image, simulcast_idx,
+                                         post_time)) {
     // First frame seen with this timestamp, track overall fps.
-    encoded_frame_rate_tracker_.Update(1, now);
+    encoded_frame_rate_tracker_.Update(1, post_time);
   }
   // is_top_spatial_layer pertains only to SVC, will always be true for
   // simulcast.
   if (is_top_spatial_layer) {
-    track.encoded_frame_rate.Update(1, now);
+    track.encoded_frame_rate.Update(1, post_time);
   }
 
   std::optional<int> downscales =
@@ -1232,10 +1235,11 @@ int SendStatisticsProxy::GetSendFrameRate() const {
   return round(encoded_frame_rate_tracker_.Rate(env_.clock().CurrentTime()));
 }
 
-void SendStatisticsProxy::OnIncomingFrame(int width, int height) {
+void SendStatisticsProxy::OnIncomingFrame(int width,
+                                          int height,
+                                          Timestamp post_time) {
   MutexLock lock(&mutex_);
-  Timestamp now = env_.clock().CurrentTime();
-  uma_container_->input_frame_rate_tracker_.Update(1, now);
+  uma_container_->input_frame_rate_tracker_.Update(1, post_time);
   uma_container_->input_fps_counter_.Add(1);
   uma_container_->input_width_counter_.Add(width);
   uma_container_->input_height_counter_.Add(height);
@@ -1247,7 +1251,7 @@ void SendStatisticsProxy::OnIncomingFrame(int width, int height) {
   if (encoded_frame_rate_tracker_.TotalSampleCount() == 0) {
     // Set start time now instead of when first key frame is encoded to avoid a
     // too high initial estimate.
-    encoded_frame_rate_tracker_.Update(0, now);
+    encoded_frame_rate_tracker_.Update(0, post_time);
   }
 }
 

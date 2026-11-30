@@ -391,7 +391,8 @@ TEST_F(SendStatisticsProxyTest, OnSendEncodedImageIncreasesFramesEncoded) {
   CodecSpecificInfo codec_info;
   EXPECT_EQ(0u, statistics_proxy_->GetStats().frames_encoded);
   for (uint32_t i = 1; i <= 3; ++i) {
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     EXPECT_EQ(i, statistics_proxy_->GetStats().frames_encoded);
   }
 }
@@ -403,10 +404,12 @@ TEST_F(SendStatisticsProxyTest, OnSendEncodedImageIncreasesQpSum) {
   EXPECT_EQ(std::nullopt,
             statistics_proxy_->GetStats().substreams[ssrc].qp_sum);
   encoded_image.qp_ = 3;
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
   EXPECT_EQ(3u, statistics_proxy_->GetStats().substreams[ssrc].qp_sum);
   encoded_image.qp_ = 127;
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
   EXPECT_EQ(130u, statistics_proxy_->GetStats().substreams[ssrc].qp_sum);
 }
 
@@ -417,7 +420,8 @@ TEST_F(SendStatisticsProxyTest, OnSendEncodedImageWithoutQpQpSumWontExist) {
   encoded_image.qp_ = -1;
   EXPECT_EQ(std::nullopt,
             statistics_proxy_->GetStats().substreams[ssrc].qp_sum);
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
   EXPECT_EQ(std::nullopt,
             statistics_proxy_->GetStats().substreams[ssrc].qp_sum);
 }
@@ -436,14 +440,16 @@ TEST_F(SendStatisticsProxyTest,
             statistics_proxy_->GetStats().substreams[ssrc1].scalability_mode);
   encoded_image.SetSimulcastIndex(0);
   codec_info.scalability_mode = layer0_mode;
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
   EXPECT_THAT(statistics_proxy_->GetStats().substreams[ssrc0].scalability_mode,
               layer0_mode);
   EXPECT_EQ(std::nullopt,
             statistics_proxy_->GetStats().substreams[ssrc1].scalability_mode);
   encoded_image.SetSimulcastIndex(1);
   codec_info.scalability_mode = layer1_mode;
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
   EXPECT_THAT(statistics_proxy_->GetStats().substreams[ssrc0].scalability_mode,
               layer0_mode);
   EXPECT_THAT(statistics_proxy_->GetStats().substreams[ssrc1].scalability_mode,
@@ -456,12 +462,14 @@ TEST_F(SendStatisticsProxyTest, EncodeFrameRateInSubStream) {
 
   // First frame
   EncodedImage encoded_image;
-  statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                        fake_clock_.CurrentTime());
   fake_clock_.AdvanceTimeMilliseconds(kInterframeDelayMs);
   // Second frame
   encoded_image.SetRtpTimestamp(encoded_image.RtpTimestamp() +
                                 90 * kInterframeDelayMs);
-  statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                        fake_clock_.CurrentTime());
   fake_clock_.AdvanceTimeMilliseconds(kInterframeDelayMs);
 
   auto stats = statistics_proxy_->GetStats();
@@ -478,9 +486,11 @@ TEST_F(SendStatisticsProxyTest, EncodeFrameRateInSubStreamsVp8Simulcast) {
     encoded_image.SetRtpTimestamp(encoded_image.RtpTimestamp() +
                                   90 * kInterframeDelayMs);
     encoded_image.SetSimulcastIndex(0);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     encoded_image.SetSimulcastIndex(1);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     fake_clock_.AdvanceTimeMilliseconds(kInterframeDelayMs);
   }
 
@@ -494,7 +504,8 @@ TEST_F(SendStatisticsProxyTest, EncodeFrameRateInSubStreamsVp8Simulcast) {
     encoded_image.SetRtpTimestamp(encoded_image.RtpTimestamp() +
                                   90 * kInterframeDelayMs);
     encoded_image.SetSimulcastIndex(0);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     fake_clock_.AdvanceTimeMilliseconds(kInterframeDelayMs);
   }
 
@@ -508,9 +519,11 @@ TEST_F(SendStatisticsProxyTest, EncodeFrameRateInSubStreamsVp8Simulcast) {
     encoded_image.SetRtpTimestamp(encoded_image.RtpTimestamp() +
                                   90 * kInterframeDelayMs);
     encoded_image.SetSimulcastIndex(0);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     encoded_image.SetSimulcastIndex(1);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     fake_clock_.AdvanceTimeMilliseconds(kInterframeDelayMs);
   }
 
@@ -531,10 +544,12 @@ TEST_F(SendStatisticsProxyTest, EncodeFrameRateInSubStreamsVp9Svc) {
                                   90 * kInterframeDelayMs);
     encoded_image.SetSpatialIndex(0);
     codec_info.end_of_picture = false;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     encoded_image.SetSpatialIndex(1);
     codec_info.end_of_picture = true;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     fake_clock_.AdvanceTimeMilliseconds(kInterframeDelayMs);
   }
 
@@ -1612,7 +1627,8 @@ TEST_F(SendStatisticsProxyTest,
 
 TEST_F(SendStatisticsProxyTest, SwitchContentTypeUpdatesHistograms) {
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i)
-    statistics_proxy_->OnIncomingFrame(kWidth, kHeight);
+    statistics_proxy_->OnIncomingFrame(kWidth, kHeight,
+                                       fake_clock_.CurrentTime());
 
   // No switch, stats should not be updated.
   VideoEncoderConfig config;
@@ -1628,7 +1644,8 @@ TEST_F(SendStatisticsProxyTest, SwitchContentTypeUpdatesHistograms) {
 
 TEST_F(SendStatisticsProxyTest, InputResolutionHistogramsAreUpdated) {
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i)
-    statistics_proxy_->OnIncomingFrame(kWidth, kHeight);
+    statistics_proxy_->OnIncomingFrame(kWidth, kHeight,
+                                       fake_clock_.CurrentTime());
 
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(1, metrics::NumSamples("WebRTC.Video.InputWidthInPixels"));
@@ -1652,7 +1669,8 @@ TEST_F(SendStatisticsProxyTest, SentResolutionHistogramsAreUpdated) {
     fake_clock_.AdvanceTimeMilliseconds(1000 / kFps);
     encoded_image.SetRtpTimestamp(encoded_image.RtpTimestamp() +
                                   90 * 1000 / kFps);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
   }
   SetUp();  // Reset stats proxy also causes histograms to be reported.
   EXPECT_METRIC_EQ(0, metrics::NumSamples("WebRTC.Video.SentWidthInPixels"));
@@ -1666,10 +1684,12 @@ TEST_F(SendStatisticsProxyTest, SentResolutionHistogramsAreUpdated) {
                                   90 * 1000 / kFps);
     encoded_image._encodedWidth = kWidth;
     encoded_image._encodedHeight = kHeight;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
     encoded_image._encodedWidth = kWidth / 2;
     encoded_image._encodedHeight = kHeight / 2;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
   }
 
   statistics_proxy_.reset();
@@ -1687,7 +1707,8 @@ TEST_F(SendStatisticsProxyTest, InputFpsHistogramIsUpdated) {
   int frames = kMinPeriodicSamples * kFpsPeriodicIntervalMs * kFps / 1000;
   for (int i = 0; i <= frames; ++i) {
     fake_clock_.AdvanceTimeMilliseconds(1000 / kFps);
-    statistics_proxy_->OnIncomingFrame(kWidth, kHeight);
+    statistics_proxy_->OnIncomingFrame(kWidth, kHeight,
+                                       fake_clock_.CurrentTime());
   }
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(1, metrics::NumSamples("WebRTC.Video.InputFramesPerSecond"));
@@ -1703,9 +1724,11 @@ TEST_F(SendStatisticsProxyTest, SentFpsHistogramIsUpdated) {
   for (int i = 0; i < frames; ++i) {
     fake_clock_.AdvanceTimeMilliseconds(1000 / kFps);
     encoded_image.SetRtpTimestamp(encoded_image.RtpTimestamp() + 1);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
     // Frame with same timestamp should not be counted.
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
   }
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(1, metrics::NumSamples("WebRTC.Video.SentFramesPerSecond"));
@@ -1720,7 +1743,8 @@ TEST_F(SendStatisticsProxyTest, InputFpsHistogramExcludesSuspendedTime) {
   int frames = kMinPeriodicSamples * kFpsPeriodicIntervalMs * kFps / 1000;
   for (int i = 0; i < frames; ++i) {
     fake_clock_.AdvanceTimeMilliseconds(1000 / kFps);
-    statistics_proxy_->OnIncomingFrame(kWidth, kHeight);
+    statistics_proxy_->OnIncomingFrame(kWidth, kHeight,
+                                       fake_clock_.CurrentTime());
   }
   // Suspend.
   statistics_proxy_->OnSuspendChange(true);
@@ -1728,7 +1752,8 @@ TEST_F(SendStatisticsProxyTest, InputFpsHistogramExcludesSuspendedTime) {
 
   for (int i = 0; i < frames; ++i) {
     fake_clock_.AdvanceTimeMilliseconds(1000 / kFps);
-    statistics_proxy_->OnIncomingFrame(kWidth, kHeight);
+    statistics_proxy_->OnIncomingFrame(kWidth, kHeight,
+                                       fake_clock_.CurrentTime());
   }
   // Suspended time interval should not affect the framerate.
   statistics_proxy_.reset();
@@ -1746,7 +1771,8 @@ TEST_F(SendStatisticsProxyTest, SentFpsHistogramExcludesSuspendedTime) {
   for (int i = 0; i < frames; ++i) {
     fake_clock_.AdvanceTimeMilliseconds(1000 / kFps);
     encoded_image.SetRtpTimestamp(i + 1);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
   }
   // Suspend.
   statistics_proxy_->OnSuspendChange(true);
@@ -1755,7 +1781,8 @@ TEST_F(SendStatisticsProxyTest, SentFpsHistogramExcludesSuspendedTime) {
   for (int i = 0; i < frames; ++i) {
     fake_clock_.AdvanceTimeMilliseconds(1000 / kFps);
     encoded_image.SetRtpTimestamp(i + 1);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
   }
   // Suspended time interval should not affect the framerate.
   statistics_proxy_.reset();
@@ -1769,7 +1796,8 @@ TEST_F(SendStatisticsProxyTest, CpuLimitedHistogramNotUpdatedWhenDisabled) {
                                               kResolutionScalingDisabled);
 
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i)
-    statistics_proxy_->OnIncomingFrame(kWidth, kHeight);
+    statistics_proxy_->OnIncomingFrame(kWidth, kHeight,
+                                       fake_clock_.CurrentTime());
 
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(
@@ -1783,14 +1811,16 @@ TEST_F(SendStatisticsProxyTest, CpuLimitedHistogramUpdated) {
   statistics_proxy_->UpdateAdaptationSettings(kScalingEnabled, kScalingEnabled);
 
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i)
-    statistics_proxy_->OnIncomingFrame(kWidth, kHeight);
+    statistics_proxy_->OnIncomingFrame(kWidth, kHeight,
+                                       fake_clock_.CurrentTime());
 
   cpu_counts.resolution_adaptations = 1;
   statistics_proxy_->OnAdaptationChanged(VideoAdaptationReason::kCpu,
                                          cpu_counts, quality_counts);
 
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i)
-    statistics_proxy_->OnIncomingFrame(kWidth, kHeight);
+    statistics_proxy_->OnIncomingFrame(kWidth, kHeight,
+                                       fake_clock_.CurrentTime());
 
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(
@@ -1939,10 +1969,12 @@ TEST_F(SendStatisticsProxyTest, VerifyQpHistogramStats_Vp8) {
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i) {
     encoded_image.SetSimulcastIndex(0);
     encoded_image.qp_ = kQpIdx0;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     encoded_image.SetSimulcastIndex(1);
     encoded_image.qp_ = kQpIdx1;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
   }
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(1, metrics::NumSamples("WebRTC.Video.Encoded.Qp.Vp8.S0"));
@@ -1966,7 +1998,8 @@ TEST_F(SendStatisticsProxyTest, VerifyQpHistogramStats_Vp8OneSsrc) {
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i) {
     encoded_image.SetSimulcastIndex(0);
     encoded_image.qp_ = kQpIdx0;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
   }
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(1, metrics::NumSamples("WebRTC.Video.Encoded.Qp.Vp8"));
@@ -1983,10 +2016,12 @@ TEST_F(SendStatisticsProxyTest, VerifyQpHistogramStats_Vp9Svc) {
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i) {
     encoded_image.qp_ = kQpIdx0;
     encoded_image.SetSpatialIndex(0);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     encoded_image.qp_ = kQpIdx1;
     encoded_image.SetSpatialIndex(1);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
   }
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(1, metrics::NumSamples("WebRTC.Video.Encoded.Qp.Vp9.S0"));
@@ -2010,7 +2045,8 @@ TEST_F(SendStatisticsProxyTest, VerifyQpHistogramStats_Vp9OneSpatialLayer) {
 
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i) {
     encoded_image.qp_ = kQpIdx0;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
   }
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(1, metrics::NumSamples("WebRTC.Video.Encoded.Qp.Vp9"));
@@ -2026,10 +2062,12 @@ TEST_F(SendStatisticsProxyTest, VerifyQpHistogramStats_H264) {
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i) {
     encoded_image.SetSimulcastIndex(0);
     encoded_image.qp_ = kQpIdx0;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     encoded_image.SetSimulcastIndex(1);
     encoded_image.qp_ = kQpIdx1;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
   }
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(1, metrics::NumSamples("WebRTC.Video.Encoded.Qp.H264.S0"));
@@ -2048,10 +2086,12 @@ TEST_F(SendStatisticsProxyTest, VerifyQpHistogramStats_Av1) {
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i) {
     encoded_image.SetSpatialIndex(0);
     encoded_image.qp_ = kQpIdx0;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     encoded_image.SetSpatialIndex(1);
     encoded_image.qp_ = kQpIdx1;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
   }
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(1, metrics::NumSamples("WebRTC.Video.Encoded.Qp.Av1.S0"));
@@ -2070,10 +2110,12 @@ TEST_F(SendStatisticsProxyTest, VerifyQpHistogramStats_H265) {
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i) {
     encoded_image.SetSimulcastIndex(0);
     encoded_image.qp_ = kQpIdx0;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
     encoded_image.SetSimulcastIndex(1);
     encoded_image.qp_ = kQpIdx1;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                          fake_clock_.CurrentTime());
   }
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(1, metrics::NumSamples("WebRTC.Video.Encoded.Qp.H265.S0"));
@@ -2108,7 +2150,8 @@ TEST_F(SendStatisticsProxyTest,
     fake_clock_.AdvanceTimeMilliseconds(1000 / kFps);
     encoded_image.SetRtpTimestamp(encoded_image.RtpTimestamp() +
                                   (kRtpClockRateHz / kFps));
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
   }
 
   // Histograms are updated when the statistics_proxy_ is deleted.
@@ -2146,10 +2189,12 @@ TEST_F(SendStatisticsProxyTest,
                                   (kRtpClockRateHz / kFps));
     encoded_image._encodedWidth = kWidth;
     encoded_image._encodedHeight = kHeight;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
     encoded_image._encodedWidth = kWidth / 2;
     encoded_image._encodedHeight = kHeight / 2;
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
   }
 
   // Histograms are updated when the statistics_proxy_ is deleted.
@@ -2191,7 +2236,8 @@ TEST_F(SendStatisticsProxyTest,
     fake_clock_.AdvanceTimeMilliseconds(1000 / kFps);
     encoded_image.SetRtpTimestamp(encoded_image.RtpTimestamp() +
                                   (kRtpClockRateHz / kFps));
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
   }
 
   // Histograms are updated when the statistics_proxy_ is deleted.
@@ -2216,7 +2262,8 @@ TEST_F(SendStatisticsProxyTest,
   EncodedImage encoded_image;
   encoded_image.SetSimulcastIndex(0);
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i)
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &kDefaultCodecInfo);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &kDefaultCodecInfo,
+                                          fake_clock_.CurrentTime());
 
   // Histograms are updated when the statistics_proxy_ is deleted.
   statistics_proxy_.reset();
@@ -2232,7 +2279,8 @@ TEST_F(SendStatisticsProxyTest,
   EncodedImage encoded_image;
   encoded_image.SetSimulcastIndex(0);
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i)
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &kDefaultCodecInfo);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &kDefaultCodecInfo,
+                                          fake_clock_.CurrentTime());
 
   // Histograms are updated when the statistics_proxy_ is deleted.
   statistics_proxy_.reset();
@@ -2257,7 +2305,8 @@ TEST_F(SendStatisticsProxyTest,
   EncodedImage encoded_image;
   encoded_image.SetSimulcastIndex(0);
   for (int i = 0; i < SendStatisticsProxy::kMinRequiredMetricsSamples; ++i)
-    statistics_proxy_->OnSendEncodedImage(encoded_image, &kDefaultCodecInfo);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, &kDefaultCodecInfo,
+                                          fake_clock_.CurrentTime());
   // Histograms are updated when the statistics_proxy_ is deleted.
   statistics_proxy_.reset();
   EXPECT_METRIC_EQ(
@@ -2302,14 +2351,16 @@ TEST_F(SendStatisticsProxyTest, GetStatsReportsBandwidthLimitedResolution) {
                                               kFramerateScalingDisabled);
   statistics_proxy_->OnAdaptationChanged(VideoAdaptationReason::kQuality,
                                          cpu_counts, quality_counts);
-  statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                        fake_clock_.CurrentTime());
   EXPECT_TRUE(statistics_proxy_->GetStats().bw_limited_resolution);
 
   // Adapt up.
   quality_counts.resolution_adaptations = 0;
   statistics_proxy_->OnAdaptationChanged(VideoAdaptationReason::kQuality,
                                          cpu_counts, quality_counts);
-  statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                        fake_clock_.CurrentTime());
   EXPECT_FALSE(statistics_proxy_->GetStats().bw_limited_resolution);
 
   // Bw disabled one layer.
@@ -2386,9 +2437,11 @@ TEST_F(SendStatisticsProxyTest, EncodedResolutionTimesOut) {
   CodecSpecificInfo codec_info;
   codec_info.codecType = kVideoCodecVP8;
 
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
   encoded_image.SetSimulcastIndex(1);
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
 
   VideoSendStream::Stats stats = statistics_proxy_->GetStats();
   EXPECT_EQ(kEncodedWidth, stats.substreams[config_.rtp.ssrcs[0]].width);
@@ -2414,7 +2467,8 @@ TEST_F(SendStatisticsProxyTest, EncodedResolutionTimesOut) {
 
   // Report stats for second SSRC to make sure it's not outdated along with the
   // first SSRC.
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
 
   // Forward 1 ms, reach timeout, substream 0 should have no resolution
   // reported, but substream 1 should.
@@ -2437,9 +2491,11 @@ TEST_F(SendStatisticsProxyTest, ClearsResolutionFromInactiveSsrcs) {
   CodecSpecificInfo codec_info;
   codec_info.codecType = kVideoCodecVP8;
 
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
   encoded_image.SetSimulcastIndex(1);
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
 
   statistics_proxy_->OnInactiveSsrc(config_.rtp.ssrcs[1]);
   VideoSendStream::Stats stats = statistics_proxy_->GetStats();
@@ -2905,7 +2961,8 @@ TEST_F(SendStatisticsProxyTest, Vp9SvcLowSpatialLayerDoesNotUpdateResolution) {
 
   // For first picture, it is expected that low layer updates resolution.
   codec_info.end_of_picture = false;
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
   VideoSendStream::Stats stats = statistics_proxy_->GetStats();
   EXPECT_EQ(kEncodedWidth, stats.substreams[config_.rtp.ssrcs[0]].width);
   EXPECT_EQ(kEncodedHeight, stats.substreams[config_.rtp.ssrcs[0]].height);
@@ -2914,7 +2971,8 @@ TEST_F(SendStatisticsProxyTest, Vp9SvcLowSpatialLayerDoesNotUpdateResolution) {
   encoded_image._encodedWidth = kEncodedWidth * 2;
   encoded_image._encodedHeight = kEncodedHeight * 2;
   codec_info.end_of_picture = true;
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
   stats = statistics_proxy_->GetStats();
   EXPECT_EQ(kEncodedWidth * 2, stats.substreams[config_.rtp.ssrcs[0]].width);
   EXPECT_EQ(kEncodedHeight * 2, stats.substreams[config_.rtp.ssrcs[0]].height);
@@ -2923,7 +2981,8 @@ TEST_F(SendStatisticsProxyTest, Vp9SvcLowSpatialLayerDoesNotUpdateResolution) {
   encoded_image._encodedWidth = kEncodedWidth;
   encoded_image._encodedHeight = kEncodedHeight;
   codec_info.end_of_picture = false;
-  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info);
+  statistics_proxy_->OnSendEncodedImage(encoded_image, &codec_info,
+                                        fake_clock_.CurrentTime());
   stats = statistics_proxy_->GetStats();
   EXPECT_EQ(kEncodedWidth * 2, stats.substreams[config_.rtp.ssrcs[0]].width);
   EXPECT_EQ(kEncodedHeight * 2, stats.substreams[config_.rtp.ssrcs[0]].height);
@@ -2949,14 +3008,17 @@ class ForcedFallbackTest : public SendStatisticsProxyTest {
 
     // First frame is not updating stats, insert initial frame.
     if (statistics_proxy_->GetStats().frames_encoded == 0) {
-      statistics_proxy_->OnSendEncodedImage(encoded_image_, &codec_info_);
+      statistics_proxy_->OnSendEncodedImage(encoded_image_, &codec_info_,
+                                            fake_clock_.CurrentTime());
     }
     for (int i = 0; i < num_frames; ++i) {
-      statistics_proxy_->OnSendEncodedImage(encoded_image_, &codec_info_);
+      statistics_proxy_->OnSendEncodedImage(encoded_image_, &codec_info_,
+                                            fake_clock_.CurrentTime());
       fake_clock_.AdvanceTimeMilliseconds(interval_ms);
     }
     // Add frame to include last time interval.
-    statistics_proxy_->OnSendEncodedImage(encoded_image_, &codec_info_);
+    statistics_proxy_->OnSendEncodedImage(encoded_image_, &codec_info_,
+                                          fake_clock_.CurrentTime());
   }
 
   EncodedImage encoded_image_;
@@ -3170,7 +3232,8 @@ TEST_F(SendStatisticsProxyTest, PsnrHistogramsRealtimeVideoSingleStream) {
     EncodedImage encoded_image;
     encoded_image.SetRtpTimestamp(i);
     encoded_image.set_psnr(EncodedImage::Psnr{.y = 40, .u = 41, .v = 42});
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
   }
 
   // Verify internal stats first
@@ -3198,13 +3261,15 @@ TEST_F(SendStatisticsProxyTest, PsnrHistogramsRealtimeVideoSimulcast) {
     encoded_image.SetRtpTimestamp(i * 3000);
     encoded_image.SetSimulcastIndex(0);
     encoded_image.set_psnr(EncodedImage::Psnr{.y = 40, .u = 41, .v = 42});
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
 
     EncodedImage encoded_image_s1;
     encoded_image_s1.SetRtpTimestamp(i * 3000);
     encoded_image_s1.SetSimulcastIndex(1);
     encoded_image_s1.set_psnr(EncodedImage::Psnr{.y = 50, .u = 51, .v = 52});
-    statistics_proxy_->OnSendEncodedImage(encoded_image_s1, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image_s1, nullptr,
+                                          fake_clock_.CurrentTime());
     fake_clock_.AdvanceTimeMilliseconds(33);
   }
 
@@ -3245,7 +3310,8 @@ TEST_F(SendStatisticsProxyTest, PsnrHistogramsScreenshare) {
     EncodedImage encoded_image;
     encoded_image.SetRtpTimestamp(i * 3000);
     encoded_image.set_psnr(EncodedImage::Psnr{.y = 40, .u = 41, .v = 42});
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
     fake_clock_.AdvanceTimeMilliseconds(33);
   }
 
@@ -3281,7 +3347,8 @@ TEST_F(SendStatisticsProxyTest,
   auto encode_frame = [&] {
     rtp_timestamp += 3000;
     encoded_image.SetRtpTimestamp(rtp_timestamp);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
   };
 
   EXPECT_EQ(QualityLimitationReason::kNone,
@@ -3332,7 +3399,8 @@ TEST_F(SendStatisticsProxyTest,
   auto encode_frame = [&] {
     rtp_timestamp += 3000;
     encoded_image.SetRtpTimestamp(rtp_timestamp);
-    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          fake_clock_.CurrentTime());
   };
 
   EXPECT_EQ(QualityLimitationReason::kNone,
@@ -3429,6 +3497,34 @@ TEST_F(SendStatisticsProxyTest,
   statistics_proxy_->OnBitrateAllocationUpdated(codec, allocation);
   EXPECT_EQ(QualityLimitationReason::kNone,
             statistics_proxy_->GetStats().quality_limitation_reason);
+}
+
+TEST_F(SendStatisticsProxyTest, OnIncomingFrameUsesProvidedTimestamp) {
+  const Timestamp start = fake_clock_.CurrentTime();
+  // Advance the clock ahead of the frame timestamps to simulate delayed
+  // delivery (e.g., queued on worker_queue_).
+  fake_clock_.AdvanceTime(TimeDelta::Seconds(1));
+  for (int i = 0; i < 10; ++i) {
+    statistics_proxy_->OnIncomingFrame(640, 480,
+                                       start + TimeDelta::Millis(i * 100));
+  }
+  EXPECT_EQ(10.0, statistics_proxy_->GetStats().input_frame_rate);
+}
+
+TEST_F(SendStatisticsProxyTest, OnSendEncodedImageUsesProvidedTimestamp) {
+  const Timestamp start = fake_clock_.CurrentTime();
+  // Advance the clock ahead of the frame timestamps to simulate delayed
+  // delivery (e.g., queued on worker_queue_).
+  fake_clock_.AdvanceTime(TimeDelta::Seconds(1));
+  EncodedImage encoded_image;
+  encoded_image.SetSimulcastIndex(0);
+  for (int i = 0; i < 10; ++i) {
+    encoded_image.SetRtpTimestamp(i + 1);
+    statistics_proxy_->OnSendEncodedImage(encoded_image, nullptr,
+                                          start + TimeDelta::Millis(i * 100));
+  }
+  EXPECT_EQ(10, statistics_proxy_->GetSendFrameRate());
+  EXPECT_EQ(10, statistics_proxy_->GetStats().encode_frame_rate);
 }
 
 }  // namespace webrtc
