@@ -158,6 +158,34 @@ in subsequent code, or if failing the check would make later tests irrelevant
 This is also recommended by the
 [GoogleTest primer](https://google.github.io/googletest/primer.html#assertions).
 
+### Use `ASSERT_THAT(..., SizeIs())` before indexing
+
+Check the size of a container in the test body with `ASSERT_THAT` and
+`SizeIs()`, then index directly. `ASSERT_` stops the test before an out-of-range
+access, so no defensive fallback is needed. Don't check sizes inside helper
+lambdas.
+
+```cpp {.bad}
+auto ice_role = [](PeerConnectionIntegrationWrapper* peer) -> std::string {
+  auto transports = peer->NewGetStats()->GetStatsOfType<RTCTransportStats>();
+  EXPECT_EQ(transports.size(), 1u);
+  return transports.empty() ? "" : transports[0]->ice_role.value_or("");
+};
+EXPECT_EQ(ice_role(caller()), "controlling");
+```
+
+```cpp {.good}
+using ::testing::SizeIs;
+
+auto transports =
+    caller()->NewGetStats()->GetStatsOfType<RTCTransportStats>();
+ASSERT_THAT(transports, SizeIs(1));
+EXPECT_EQ(transports[0]->ice_role, "controlling");
+```
+
+If all elements are checked anyway, prefer a single
+`EXPECT_THAT(transports, ElementsAre(...))`.
+
 ### Avoid expectations in helper functions
 
 Helper functions in tests that contain expectations (`EXPECT_`/`ASSERT_`) are
