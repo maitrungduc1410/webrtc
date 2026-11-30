@@ -20,6 +20,7 @@ rtc_library("video_stream_encoder_interface") {
     "../api:scoped_refptr",
     "../api/adaptation:resource_adaptation_api",
     "../api/units:data_rate",
+    "../api/units:timestamp",
     "../api/video:video_adaptation",
     "../api/video:video_bitrate_allocation",
     "../api/video:video_frame",

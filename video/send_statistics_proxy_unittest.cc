@@ -3294,19 +3294,22 @@ TEST_F(SendStatisticsProxyTest,
   }
   for (int i = 0; i < 18; ++i) {
     statistics_proxy_->OnFrameDropped(
-        VideoStreamEncoderObserver::DropReason::kEncoder);
+        VideoStreamEncoderObserver::DropReason::kEncoder,
+        fake_clock_.CurrentTime());
   }
   fake_clock_.AdvanceTimeMilliseconds(100);
 
   // 19 dropped / (80 encoded + 19 dropped) = 19 / 99 (~19.2%) < 20%.
   statistics_proxy_->OnFrameDropped(
-      VideoStreamEncoderObserver::DropReason::kEncoder);
+      VideoStreamEncoderObserver::DropReason::kEncoder,
+      fake_clock_.CurrentTime());
   EXPECT_EQ(QualityLimitationReason::kNone,
             statistics_proxy_->GetStats().quality_limitation_reason);
 
   // 20 dropped / (80 encoded + 20 dropped) = 20 / 100 (20.0%) >= 20%.
   statistics_proxy_->OnFrameDropped(
-      VideoStreamEncoderObserver::DropReason::kEncoder);
+      VideoStreamEncoderObserver::DropReason::kEncoder,
+      fake_clock_.CurrentTime());
   EXPECT_EQ(QualityLimitationReason::kBandwidth,
             statistics_proxy_->GetStats().quality_limitation_reason);
 
@@ -3342,19 +3345,22 @@ TEST_F(SendStatisticsProxyTest,
   }
   for (int i = 0; i < 18; ++i) {
     statistics_proxy_->OnFrameDropped(
-        VideoStreamEncoderObserver::DropReason::kMediaOptimization);
+        VideoStreamEncoderObserver::DropReason::kMediaOptimization,
+        fake_clock_.CurrentTime());
   }
   fake_clock_.AdvanceTimeMilliseconds(100);
 
   // 19 dropped / (80 encoded + 19 dropped) = 19 / 99 (~19.2%) < 20%.
   statistics_proxy_->OnFrameDropped(
-      VideoStreamEncoderObserver::DropReason::kMediaOptimization);
+      VideoStreamEncoderObserver::DropReason::kMediaOptimization,
+      fake_clock_.CurrentTime());
   EXPECT_EQ(QualityLimitationReason::kNone,
             statistics_proxy_->GetStats().quality_limitation_reason);
 
   // 20 dropped / (80 encoded + 20 dropped) = 20 / 100 (20.0%) >= 20%.
   statistics_proxy_->OnFrameDropped(
-      VideoStreamEncoderObserver::DropReason::kMediaOptimization);
+      VideoStreamEncoderObserver::DropReason::kMediaOptimization,
+      fake_clock_.CurrentTime());
   EXPECT_EQ(QualityLimitationReason::kBandwidth,
             statistics_proxy_->GetStats().quality_limitation_reason);
 
@@ -3377,9 +3383,9 @@ TEST_F(SendStatisticsProxyTest,
         VideoStreamEncoderObserver::DropReason::kBadTimestamp,
         VideoStreamEncoderObserver::DropReason::kEncoderQueue,
         VideoStreamEncoderObserver::DropReason::kCongestionWindow}) {
-    statistics_proxy_->OnFrameDropped(reason);
+    statistics_proxy_->OnFrameDropped(reason, fake_clock_.CurrentTime());
     fake_clock_.AdvanceTimeMilliseconds(100);
-    statistics_proxy_->OnFrameDropped(reason);
+    statistics_proxy_->OnFrameDropped(reason, fake_clock_.CurrentTime());
     EXPECT_EQ(QualityLimitationReason::kNone,
               statistics_proxy_->GetStats().quality_limitation_reason);
   }
@@ -3403,9 +3409,9 @@ TEST_F(SendStatisticsProxyTest,
   for (auto reason :
        {VideoStreamEncoderObserver::DropReason::kEncoder,
         VideoStreamEncoderObserver::DropReason::kMediaOptimization}) {
-    statistics_proxy_->OnFrameDropped(reason);
+    statistics_proxy_->OnFrameDropped(reason, fake_clock_.CurrentTime());
     fake_clock_.AdvanceTimeMilliseconds(100);
-    statistics_proxy_->OnFrameDropped(reason);
+    statistics_proxy_->OnFrameDropped(reason, fake_clock_.CurrentTime());
     EXPECT_EQ(QualityLimitationReason::kNone,
               statistics_proxy_->GetStats().quality_limitation_reason);
   }

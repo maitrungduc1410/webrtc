@@ -1251,9 +1251,8 @@ void SendStatisticsProxy::OnIncomingFrame(int width, int height) {
   }
 }
 
-void SendStatisticsProxy::OnFrameDropped(DropReason reason) {
+void SendStatisticsProxy::OnFrameDropped(DropReason reason, Timestamp time) {
   MutexLock lock(&mutex_);
-  Timestamp now = env_.clock().CurrentTime();
   switch (reason) {
     case DropReason::kSource:
       ++stats_.frames_dropped_by_capturer;
@@ -1266,11 +1265,11 @@ void SendStatisticsProxy::OnFrameDropped(DropReason reason) {
       break;
     case DropReason::kEncoder:
       ++stats_.frames_dropped_by_encoder;
-      dropped_due_to_bandwidth_rate_tracker_.Update(1, now);
+      dropped_due_to_bandwidth_rate_tracker_.Update(1, time);
       break;
     case DropReason::kMediaOptimization:
       ++stats_.frames_dropped_by_rate_limiter;
-      dropped_due_to_bandwidth_rate_tracker_.Update(1, now);
+      dropped_due_to_bandwidth_rate_tracker_.Update(1, time);
       break;
     case DropReason::kCongestionWindow:
       ++stats_.frames_dropped_by_congestion_window;

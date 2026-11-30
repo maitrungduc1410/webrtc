@@ -1820,7 +1820,8 @@ void VideoStreamEncoderImpl::OnFrame(Timestamp post_time,
 
 void VideoStreamEncoderImpl::OnDiscardedFrame() {
   encoder_stats_observer_->OnFrameDropped(
-      VideoStreamEncoderObserver::DropReason::kSource);
+      VideoStreamEncoderObserver::DropReason::kSource,
+      env_.clock().CurrentTime());
 }
 
 bool VideoStreamEncoderImpl::EncoderPaused() const {
@@ -2576,7 +2577,8 @@ void VideoStreamEncoderImpl::OnFrameDropped(uint32_t rtp_timestamp,
           frame_instrumentation_generator_->OnFrameReleased(rtp_timestamp);
         }
         encoder_stats_observer_->OnFrameDropped(
-            VideoStreamEncoderObserver::DropReason::kEncoder);
+            VideoStreamEncoderObserver::DropReason::kEncoder,
+            env_.clock().CurrentTime());
       }));
 }
 
@@ -2834,7 +2836,7 @@ void VideoStreamEncoderImpl::ProcessDroppedFrame(
   accumulated_update_rect_.Union(frame.update_rect());
   accumulated_update_rect_is_valid_ &= frame.has_update_rect();
   stream_resource_manager_.OnFrameDropped(reason);
-  encoder_stats_observer_->OnFrameDropped(reason);
+  encoder_stats_observer_->OnFrameDropped(reason, env_.clock().CurrentTime());
   if (reason == VideoStreamEncoderObserver::DropReason::kMediaOptimization &&
       bitrate_adjuster_) {
     bitrate_adjuster_->OnFrameDropped();

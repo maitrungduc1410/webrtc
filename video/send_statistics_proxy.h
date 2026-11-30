@@ -81,7 +81,7 @@ class SendStatisticsProxy : public VideoStreamEncoderObserver,
   void OnIncomingFrame(int width, int height) override;
 
   // Dropped frame stats.
-  void OnFrameDropped(DropReason) override;
+  void OnFrameDropped(DropReason reason, Timestamp time) override;
 
   // Adaptation stats.
   void OnAdaptationChanged(

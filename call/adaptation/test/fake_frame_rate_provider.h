@@ -13,6 +13,7 @@
 
 #include <vector>
 
+#include "api/units/timestamp.h"
 #include "api/video/video_adaptation_counters.h"
 #include "api/video/video_adaptation_reason.h"
 #include "api/video/video_bitrate_allocation.h"
@@ -36,7 +37,7 @@ class MockVideoStreamEncoderObserver : public VideoStreamEncoderObserver {
               OnEncoderImplementationChanged,
               (EncoderImplementation),
               (override));
-  MOCK_METHOD(void, OnFrameDropped, (DropReason), (override));
+  MOCK_METHOD(void, OnFrameDropped, (DropReason, Timestamp), (override));
   MOCK_METHOD(void,
               OnEncoderReconfigured,
               (const VideoEncoderConfig&, const std::vector<VideoStream>&),

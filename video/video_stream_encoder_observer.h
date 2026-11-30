@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "api/units/timestamp.h"
 #include "api/video/video_adaptation_counters.h"
 #include "api/video/video_adaptation_reason.h"
 #include "api/video/video_bitrate_allocation.h"
@@ -78,7 +79,7 @@ class VideoStreamEncoderObserver : public CpuOveruseMetricsObserver {
   virtual void OnEncoderImplementationChanged(
       EncoderImplementation implementation) = 0;
 
-  virtual void OnFrameDropped(DropReason reason) = 0;
+  virtual void OnFrameDropped(DropReason reason, Timestamp time) = 0;
 
   // Used to indicate change in content type, which may require a change in
   // how stats are collected and set the configured preferred media bitrate.

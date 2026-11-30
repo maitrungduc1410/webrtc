@@ -675,8 +675,8 @@ class MockableSendStatisticsProxy : public SendStatisticsProxy {
   }
 
  private:
-  void OnFrameDropped(DropReason reason) override {
-    SendStatisticsProxy::OnFrameDropped(reason);
+  void OnFrameDropped(DropReason reason, Timestamp time) override {
+    SendStatisticsProxy::OnFrameDropped(reason, time);
     if (on_frame_dropped_)
       on_frame_dropped_(reason);
   }
