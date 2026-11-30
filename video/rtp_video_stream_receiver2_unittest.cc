@@ -210,23 +210,6 @@ RtpPacketReceived CreateGenericKeyFramePacket(
   return rtp_packet;
 }
 
-// Returns a packet whose payload is the Sframe `descriptor` followed by
-// `ciphertext`. The marker bit is set on the last packet of the frame.
-RtpPacketReceived CreateSframePacket(uint16_t sequence_number,
-                                     const SframeDescriptor& descriptor,
-                                     std::span<const uint8_t> ciphertext) {
-  std::vector<uint8_t> payload = {BuildSframeDescriptorByte(
-      descriptor.start, descriptor.end, descriptor.encryption_level)};
-  payload.insert(payload.end(), ciphertext.begin(), ciphertext.end());
-
-  RtpPacketReceived rtp_packet;
-  rtp_packet.SetPayloadType(kPayloadType);
-  rtp_packet.SetSequenceNumber(sequence_number);
-  rtp_packet.SetMarker(descriptor.end);
-  rtp_packet.SetPayload(payload);
-  return rtp_packet;
-}
-
 // Returns a decryptor whose ciphertext is the plaintext itself.
 scoped_refptr<NiceMock<MockSframeMediaDecryptor>> CreatePassThroughDecryptor() {
   scoped_refptr<NiceMock<MockSframeMediaDecryptor>> decryptor =
@@ -342,6 +325,47 @@ class RtpVideoStreamReceiver2Test : public ::testing::Test,
     return config;
   }
 
+  // Returns a packet whose payload is the Sframe `descriptor` followed by
+  // `ciphertext`. The marker bit is set on the last packet of the frame. The
+  // dependency descriptor makes each frame a key frame, which attaches the
+  // structure to its first packet.
+  RtpPacketReceived CreateSframePacket(uint16_t sequence_number,
+                                       const SframeDescriptor& descriptor,
+                                       std::span<const uint8_t> ciphertext) {
+    if (descriptor.start) {
+      ++sframe_frame_number_;
+    }
+
+    FrameDependencyStructure structure;
+    structure.num_decode_targets = 1;
+    structure.templates = {FrameDependencyTemplate().Dtis("S")};
+    DependencyDescriptor dependency_descriptor;
+    dependency_descriptor.first_packet_in_frame = descriptor.start;
+    dependency_descriptor.last_packet_in_frame = descriptor.end;
+    dependency_descriptor.frame_number = sframe_frame_number_;
+    dependency_descriptor.frame_dependencies = structure.templates[0];
+    if (descriptor.start) {
+      dependency_descriptor.attached_structure =
+          std::make_unique<FrameDependencyStructure>(structure);
+    }
+
+    std::vector<uint8_t> payload = {BuildSframeDescriptorByte(
+        descriptor.start, descriptor.end, descriptor.encryption_level)};
+    payload.insert(payload.end(), ciphertext.begin(), ciphertext.end());
+
+    RtpHeaderExtensionMap extension_map;
+    extension_map.Register<RtpDependencyDescriptorExtension>(
+        RtpHeaderExtensionId(7));
+    RtpPacketReceived rtp_packet(&extension_map);
+    EXPECT_TRUE(rtp_packet.SetExtension<RtpDependencyDescriptorExtension>(
+        structure, dependency_descriptor));
+    rtp_packet.SetPayloadType(kPayloadType);
+    rtp_packet.SetSequenceNumber(sequence_number);
+    rtp_packet.SetMarker(descriptor.end);
+    rtp_packet.SetPayload(payload);
+    return rtp_packet;
+  }
+
   GlobalSimulatedTimeController time_controller_;
   MockRtcEventLog log_;
   Environment env_;
@@ -356,6 +380,7 @@ class RtpVideoStreamReceiver2Test : public ::testing::Test,
   std::unique_ptr<ReceiveStatistics> rtp_receive_statistics_;
   std::unique_ptr<RtpVideoStreamReceiver2> rtp_video_stream_receiver_;
   RtpPacketSinkInterface* test_packet_sink_ = nullptr;
+  int sframe_frame_number_ = 0;
 };
 
 TEST_F(RtpVideoStreamReceiver2Test, CacheColorSpaceFromLastPacketOfKeyframe) {
@@ -879,6 +904,60 @@ TEST_F(RtpVideoStreamReceiver2Test,
 }
 
 TEST_F(RtpVideoStreamReceiver2Test,
+       DecryptsPerPacketSframeMediaWithoutDependencyDescriptor) {
+  scoped_refptr<NiceMock<MockSframeMediaDecryptor>> decryptor =
+      CreatePassThroughDecryptor();
+  rtp_video_stream_receiver_->StartReceive();
+  rtp_video_stream_receiver_->UpdateSframeOptions(
+      RequiredSframeOptions(decryptor));
+
+  // The generic payload header tells the depacketizer that it is a key frame.
+  RtpPacketReceived rtp_packet;
+  rtp_packet.SetPayloadType(kPayloadType);
+  rtp_packet.SetSequenceNumber(1);
+  rtp_packet.SetMarker(true);
+  rtp_packet.SetPayload(std::vector<uint8_t>{
+      BuildSframeDescriptorByte(/*start=*/true, /*end=*/true,
+                                SframeEncryptionLevel::kPacket),
+      0x03, 1, 2, 3});
+  const uint8_t kBitstream[] = {1, 2, 3};
+  mock_on_complete_frame_callback_.AppendExpectedBitstream(kBitstream);
+  EXPECT_CALL(mock_on_complete_frame_callback_, DoOnCompleteFrame);
+
+  rtp_video_stream_receiver_->OnRtpPacket(rtp_packet);
+}
+
+TEST_F(RtpVideoStreamReceiver2Test,
+       ReportsPerPacketSframeFrameWithoutDependencyDescriptorAsDeltaFrame) {
+  scoped_refptr<NiceMock<MockSframeMediaDecryptor>> decryptor =
+      CreatePassThroughDecryptor();
+  std::vector<bool> reported_key_frames;
+  rtp_video_stream_receiver_->StartReceive();
+  rtp_video_stream_receiver_->UpdateSframeOptions(RequiredSframeOptions(
+      decryptor, [&reported_key_frames](SframeDecryptError error) {
+        reported_key_frames.push_back(
+            static_cast<const TransformableVideoFrameInterface&>(*error.frame)
+                .IsKeyFrame());
+      }));
+
+  // Only the encrypted generic payload header tells that it is a key frame.
+  RtpPacketReceived rtp_packet;
+  rtp_packet.SetPayloadType(kPayloadType);
+  rtp_packet.SetSequenceNumber(1);
+  rtp_packet.SetMarker(true);
+  rtp_packet.SetPayload(std::vector<uint8_t>{
+      BuildSframeDescriptorByte(/*start=*/true, /*end=*/true,
+                                SframeEncryptionLevel::kPacket),
+      0x03, 1, 2, 3});
+  EXPECT_CALL(*decryptor, Decrypt)
+      .WillOnce(Return(SframeDecryptFailure::Authentication()));
+
+  rtp_video_stream_receiver_->OnRtpPacket(rtp_packet);
+
+  EXPECT_THAT(reported_key_frames, ElementsAre(false));
+}
+
+TEST_F(RtpVideoStreamReceiver2Test,
        DropsPerPacketSframeFrameWhenAnyPacketFailsToDecrypt) {
   scoped_refptr<NiceMock<MockSframeMediaDecryptor>> decryptor =
       CreatePassThroughDecryptor();
@@ -944,40 +1023,22 @@ TEST_F(RtpVideoStreamReceiver2Test,
                 .IsKeyFrame());
       }));
 
-  // Only the first packet of the key frame tells that it is a key frame.
-  RtpHeaderExtensionMap extension_map;
-  extension_map.Register<RtpGenericFrameDescriptorExtension00>(
-      RtpHeaderExtensionId(5));
-  auto create_packet = [&](uint16_t sequence_number, bool start, bool end,
-                           std::span<const uint8_t> ciphertext) {
-    RtpGenericFrameDescriptor generic_descriptor;
-    generic_descriptor.SetFirstPacketInSubFrame(start);
-    generic_descriptor.SetLastPacketInSubFrame(end);
-    if (start) {
-      generic_descriptor.SetFrameId(100);
-    }
-    RtpPacketReceived rtp_packet(&extension_map);
-    EXPECT_TRUE(rtp_packet.SetExtension<RtpGenericFrameDescriptorExtension00>(
-        generic_descriptor));
-    rtp_packet.SetPayloadType(kPayloadType);
-    rtp_packet.SetSequenceNumber(sequence_number);
-    rtp_packet.SetMarker(end);
-    std::vector<uint8_t> payload = {
-        BuildSframeDescriptorByte(start, end, SframeEncryptionLevel::kPacket)};
-    payload.insert(payload.end(), ciphertext.begin(), ciphertext.end());
-    rtp_packet.SetPayload(payload);
-    return rtp_packet;
-  };
+  // Only the first packet of the key frame attaches the structure to its
+  // dependency descriptor.
   const uint8_t kFirstPayload[] = {0x03, 1, 2};
   const uint8_t kLastPayload[] = {0x01, 3, 4};
   EXPECT_CALL(*decryptor, Decrypt)
       .WillOnce(DoDefault())
       .WillOnce(Return(SframeDecryptFailure::Authentication()));
 
-  rtp_video_stream_receiver_->OnRtpPacket(create_packet(
-      /*sequence_number=*/1, /*start=*/true, /*end=*/false, kFirstPayload));
-  rtp_video_stream_receiver_->OnRtpPacket(create_packet(
-      /*sequence_number=*/2, /*start=*/false, /*end=*/true, kLastPayload));
+  rtp_video_stream_receiver_->OnRtpPacket(CreateSframePacket(
+      /*sequence_number=*/1,
+      {.start = true, .encryption_level = SframeEncryptionLevel::kPacket},
+      kFirstPayload));
+  rtp_video_stream_receiver_->OnRtpPacket(CreateSframePacket(
+      /*sequence_number=*/2,
+      {.end = true, .encryption_level = SframeEncryptionLevel::kPacket},
+      kLastPayload));
 
   EXPECT_THAT(reported_key_frames, ElementsAre(true));
 }

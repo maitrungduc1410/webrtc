@@ -1533,23 +1533,11 @@ bool RtpVideoStreamReceiver2::StartsKeyFrame(
   // A key frame attaches the structure to its dependency descriptor. Without
   // the stream's structure, only a descriptor with an attached structure is
   // parsed.
-  if (rtp_packet.HasExtension<RtpDependencyDescriptorExtension>()) {
-    DependencyDescriptor dependency_descriptor;
-    return rtp_packet.GetExtension<RtpDependencyDescriptorExtension>(
-               /*structure=*/nullptr, &dependency_descriptor) &&
-           dependency_descriptor.first_packet_in_frame &&
-           dependency_descriptor.attached_structure != nullptr;
-  }
-
-  // A key frame has no dependencies in its generic frame descriptor.
-  RtpGenericFrameDescriptor generic_frame_descriptor;
-  if (rtp_packet.GetExtension<RtpGenericFrameDescriptorExtension00>(
-          &generic_frame_descriptor)) {
-    return generic_frame_descriptor.FirstPacketInSubFrame() &&
-           generic_frame_descriptor.FrameDependenciesDiffs().empty();
-  }
-
-  return false;
+  DependencyDescriptor dependency_descriptor;
+  return rtp_packet.GetExtension<RtpDependencyDescriptorExtension>(
+             /*structure=*/nullptr, &dependency_descriptor) &&
+         dependency_descriptor.first_packet_in_frame &&
+         dependency_descriptor.attached_structure != nullptr;
 }
 
 void RtpVideoStreamReceiver2::RequestKeyFrameForDroppedSframeFrame() {

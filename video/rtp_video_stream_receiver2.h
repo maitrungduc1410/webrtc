@@ -345,7 +345,7 @@ class RtpVideoStreamReceiver2 : public RecoveredPacketReceiver,
   void InsertPerPacketSframeFrame(SFramePacketBuffer::AssembledFrame frame)
       RTC_RUN_ON(network_queue_);
   // Returns whether `rtp_packet` starts a key frame according to its dependency
-  // descriptor or its generic frame descriptor.
+  // descriptor. Returns false for a packet without one.
   bool StartsKeyFrame(const RtpPacketReceived& rtp_packet) const
       RTC_RUN_ON(network_queue_);
   // Requests a key frame after a per-packet Sframe frame has been dropped, at
