@@ -16,6 +16,7 @@
 #include <optional>
 #include <span>
 #include <utility>
+#include <vector>
 
 #include "absl/functional/any_invocable.h"
 #include "api/audio/audio_frame.h"
@@ -461,6 +462,45 @@ TEST_F(AudioChannelTest, OpusInbandFecEnabledUponRtcpPacketLossReport) {
   EXPECT_GT(
       audio_channel_->GetIngressStatistics().neteq_stats.fec_packets_received,
       0ULL);
+}
+
+TEST_F(AudioChannelTest, IngressStatisticsIncludesPacketsDiscarded) {
+  std::vector<uint8_t> first_packet;
+  auto loop_rtp = [&](std::span<const uint8_t> packet, Unused) {
+    if (first_packet.empty()) {
+      first_packet.assign(packet.begin(), packet.end());
+    }
+    audio_channel_->ReceivedRTPPacket(packet);
+    return true;
+  };
+  EXPECT_CALL(transport_, SendRtp).WillRepeatedly(loop_rtp);
+
+  AudioSender* audio_sender = audio_channel_->GetAudioSender();
+  audio_sender->SendAudioData(GetAudioFrame(0));
+  audio_sender->SendAudioData(GetAudioFrame(1));
+
+  AudioFrame audio_frame;
+  audio_mixer_->Mix(/*number_of_channels=*/1, &audio_frame);
+  audio_mixer_->Mix(/*number_of_channels=*/1, &audio_frame);
+
+  EXPECT_EQ(
+      audio_channel_->GetIngressStatistics().neteq_stats.packets_discarded,
+      0ULL);
+
+  // Send and play out a subsequent packet so NetEq advances past the first.
+  audio_sender->SendAudioData(GetAudioFrame(2));
+  audio_sender->SendAudioData(GetAudioFrame(3));
+  audio_mixer_->Mix(/*number_of_channels=*/1, &audio_frame);
+  audio_mixer_->Mix(/*number_of_channels=*/1, &audio_frame);
+
+  // Re-deliver the first packet late so NetEq discards it.
+  ASSERT_FALSE(first_packet.empty());
+  audio_channel_->ReceivedRTPPacket(first_packet);
+  audio_mixer_->Mix(/*number_of_channels=*/1, &audio_frame);
+
+  EXPECT_EQ(
+      audio_channel_->GetIngressStatistics().neteq_stats.packets_discarded,
+      1ULL);
 }
 
 }  // namespace

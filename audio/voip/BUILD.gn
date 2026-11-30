@@ -51,7 +51,6 @@ rtc_library("audio_channel") {
     "../../api/environment",
     "../../api/voip:voip_api",
     "../../call:audio_sender_interface",
-    "../../modules/audio_coding:audio_coding_module_typedefs",
     "../../modules/rtp_rtcp",
     "../../modules/rtp_rtcp:rtp_rtcp_format",
     "../../rtc_base:checks",
@@ -66,6 +65,7 @@ rtc_library("audio_ingress") {
   deps = [
     "..:audio",
     "../../api:field_trials_view",
+    "../../api:rtp_headers",
     "../../api:scoped_refptr",
     "../../api/audio:audio_mixer_api",
     "../../api/audio_codecs:audio_codecs_api",
@@ -75,7 +75,6 @@ rtc_library("audio_ingress") {
     "../../api/units:time_delta",
     "../../api/voip:voip_api",
     "../../modules/audio_coding",
-    "../../modules/audio_coding:audio_coding_module_typedefs",
     "../../modules/rtp_rtcp",
     "../../modules/rtp_rtcp:rtp_rtcp_format",
     "../../rtc_base:checks",

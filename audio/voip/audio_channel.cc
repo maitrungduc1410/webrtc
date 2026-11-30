@@ -23,7 +23,6 @@
 #include "api/voip/voip_statistics.h"
 #include "audio/voip/audio_egress.h"
 #include "audio/voip/audio_ingress.h"
-#include "modules/audio_coding/include/audio_coding_module_typedefs.h"
 #include "modules/rtp_rtcp/include/receive_statistics.h"
 #include "modules/rtp_rtcp/include/report_block_data.h"
 #include "modules/rtp_rtcp/include/rtp_rtcp_defines.h"
@@ -142,30 +141,7 @@ void AudioChannel::StopPlay() {
 
 IngressStatistics AudioChannel::GetIngressStatistics() {
   IngressStatistics ingress_stats;
-  NetworkStatistics stats = ingress_.GetNetworkStatistics();
-  ingress_stats.neteq_stats.total_samples_received = stats.totalSamplesReceived;
-  ingress_stats.neteq_stats.concealed_samples = stats.concealedSamples;
-  ingress_stats.neteq_stats.concealment_events = stats.concealmentEvents;
-  ingress_stats.neteq_stats.jitter_buffer_delay_ms = stats.jitterBufferDelayMs;
-  ingress_stats.neteq_stats.jitter_buffer_emitted_count =
-      stats.jitterBufferEmittedCount;
-  ingress_stats.neteq_stats.jitter_buffer_target_delay_ms =
-      stats.jitterBufferTargetDelayMs;
-  ingress_stats.neteq_stats.inserted_samples_for_deceleration =
-      stats.insertedSamplesForDeceleration;
-  ingress_stats.neteq_stats.removed_samples_for_acceleration =
-      stats.removedSamplesForAcceleration;
-  ingress_stats.neteq_stats.silent_concealed_samples =
-      stats.silentConcealedSamples;
-  ingress_stats.neteq_stats.fec_packets_received = stats.fecPacketsReceived;
-  ingress_stats.neteq_stats.fec_packets_discarded = stats.fecPacketsDiscarded;
-  ingress_stats.neteq_stats.delayed_packet_outage_samples =
-      stats.delayedPacketOutageSamples;
-  ingress_stats.neteq_stats.relative_packet_arrival_delay_ms =
-      stats.relativePacketArrivalDelayMs;
-  ingress_stats.neteq_stats.interruption_count = stats.interruptionCount;
-  ingress_stats.neteq_stats.total_interruption_duration_ms =
-      stats.totalInterruptionDurationMs;
+  ingress_stats.neteq_stats = ingress_.GetNetEqLifetimeStatistics();
   ingress_stats.total_duration = ingress_.GetOutputTotalDuration();
   return ingress_stats;
 }

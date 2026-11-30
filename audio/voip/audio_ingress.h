@@ -28,8 +28,6 @@
 #include "api/voip/voip_statistics.h"
 #include "audio/audio_level.h"
 #include "modules/audio_coding/acm2/acm_resampler.h"
-#include "modules/audio_coding/include/audio_coding_module.h"
-#include "modules/audio_coding/include/audio_coding_module_typedefs.h"
 #include "modules/rtp_rtcp/include/receive_statistics.h"
 #include "modules/rtp_rtcp/include/remote_ntp_time_estimator.h"
 #include "modules/rtp_rtcp/source/rtp_rtcp_interface.h"
@@ -87,7 +85,7 @@ class AudioIngress : public AudioMixer::Source {
     return output_audio_level_.TotalDuration();
   }
 
-  NetworkStatistics GetNetworkStatistics() const;
+  NetEqLifetimeStatistics GetNetEqLifetimeStatistics() const;
 
   ChannelStatistics GetChannelStatistics();
 

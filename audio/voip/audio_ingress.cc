@@ -25,12 +25,11 @@
 #include "api/field_trials_view.h"
 #include "api/neteq/default_neteq_factory.h"
 #include "api/neteq/neteq.h"
+#include "api/rtp_headers.h"
 #include "api/scoped_refptr.h"
 #include "api/units/time_delta.h"
 #include "api/voip/voip_statistics.h"
 #include "audio/utility/audio_frame_operations.h"
-#include "modules/audio_coding/include/audio_coding_module.h"
-#include "modules/audio_coding/include/audio_coding_module_typedefs.h"
 #include "modules/rtp_rtcp/include/receive_statistics.h"
 #include "modules/rtp_rtcp/include/report_block_data.h"
 #include "modules/rtp_rtcp/include/rtp_rtcp_defines.h"
@@ -272,56 +271,9 @@ void AudioIngress::ReceivedRTCPPacket(std::span<const uint8_t> rtcp_packet) {
   }
 }
 
-NetworkStatistics AudioIngress::GetNetworkStatistics() const {
-  NetworkStatistics stats;
-  stats.currentExpandRate = 0;
-  stats.currentSpeechExpandRate = 0;
-  stats.currentPreemptiveRate = 0;
-  stats.currentAccelerateRate = 0;
-  stats.currentSecondaryDecodedRate = 0;
-  stats.currentSecondaryDiscardedRate = 0;
-  stats.meanWaitingTimeMs = -1;
-  stats.maxWaitingTimeMs = 1;
-
+NetEqLifetimeStatistics AudioIngress::GetNetEqLifetimeStatistics() const {
   MutexLock lock(&neteq_mutex_);
-  NetEqNetworkStatistics neteq_stat = neteq_->CurrentNetworkStatistics();
-  stats.currentBufferSize = neteq_stat.current_buffer_size_ms;
-  stats.preferredBufferSize = neteq_stat.preferred_buffer_size_ms;
-  stats.jitterPeaksFound = neteq_stat.jitter_peaks_found ? true : false;
-
-  NetEqLifetimeStatistics neteq_lifetime_stat = neteq_->GetLifetimeStatistics();
-  stats.totalSamplesReceived = neteq_lifetime_stat.total_samples_received;
-  stats.concealedSamples = neteq_lifetime_stat.concealed_samples;
-  stats.silentConcealedSamples = neteq_lifetime_stat.silent_concealed_samples;
-  stats.concealmentEvents = neteq_lifetime_stat.concealment_events;
-  stats.jitterBufferDelayMs = neteq_lifetime_stat.jitter_buffer_delay_ms;
-  stats.jitterBufferTargetDelayMs =
-      neteq_lifetime_stat.jitter_buffer_target_delay_ms;
-  stats.jitterBufferMinimumDelayMs =
-      neteq_lifetime_stat.jitter_buffer_minimum_delay_ms;
-  stats.jitterBufferEmittedCount =
-      neteq_lifetime_stat.jitter_buffer_emitted_count;
-  stats.delayedPacketOutageSamples =
-      neteq_lifetime_stat.delayed_packet_outage_samples;
-  stats.relativePacketArrivalDelayMs =
-      neteq_lifetime_stat.relative_packet_arrival_delay_ms;
-  stats.interruptionCount = neteq_lifetime_stat.interruption_count;
-  stats.totalInterruptionDurationMs =
-      neteq_lifetime_stat.total_interruption_duration_ms;
-  stats.insertedSamplesForDeceleration =
-      neteq_lifetime_stat.inserted_samples_for_deceleration;
-  stats.removedSamplesForAcceleration =
-      neteq_lifetime_stat.removed_samples_for_acceleration;
-  stats.fecPacketsReceived = neteq_lifetime_stat.fec_packets_received;
-  stats.fecPacketsDiscarded = neteq_lifetime_stat.fec_packets_discarded;
-  stats.totalProcessingDelayUs = neteq_lifetime_stat.total_processing_delay_us;
-  stats.packetsDiscarded = neteq_lifetime_stat.packets_discarded;
-
-  NetEqOperationsAndState neteq_operations_and_state =
-      neteq_->GetOperationsAndState();
-  stats.packetBufferFlushes = neteq_operations_and_state.packet_buffer_flushes;
-
-  return stats;
+  return neteq_->GetLifetimeStatistics();
 }
 
 ChannelStatistics AudioIngress::GetChannelStatistics() {
