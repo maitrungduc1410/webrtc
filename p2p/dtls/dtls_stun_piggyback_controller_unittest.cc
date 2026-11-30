@@ -644,4 +644,49 @@ TEST_F(DtlsStunPiggybackControllerTest, DuplicateAck) {
                              ComputeDtlsPacketHash(dtls_flight1)}));
 }
 
+TEST_F(DtlsStunPiggybackControllerTest,
+       DisableClearsStateWithoutInvokingCallback) {
+  EXPECT_CALL(*this, ServerCompleteCallback).Times(0);
+
+  server_.CapturePacket(dtls_flight1);
+  server_.Flush();
+  SendClientToServerEmbedded(dtls_flight1, STUN_BINDING_REQUEST);
+  ASSERT_EQ(server_.state(), State::CONFIRMED);
+  ASSERT_NE(server_.GetDataToPiggyback(STUN_BINDING_RESPONSE), std::nullopt);
+  ASSERT_NE(server_.GetAckToPiggyback(STUN_BINDING_RESPONSE), std::nullopt);
+
+  server_.Disable();
+
+  EXPECT_EQ(server_.state(), State::OFF);
+  EXPECT_EQ(server_.GetDataToPiggyback(STUN_BINDING_RESPONSE), std::nullopt);
+  EXPECT_EQ(server_.GetAckToPiggyback(STUN_BINDING_RESPONSE), std::nullopt);
+  EXPECT_TRUE(server_.GetPending().empty());
+
+  // A subsequent SetDtlsFailed() must remain a no-op without invoking the
+  // completion callback.
+  server_.SetDtlsFailed();
+  EXPECT_EQ(server_.state(), State::OFF);
+}
+
+TEST_F(DtlsStunPiggybackControllerTest, SetDtlsFailedAfterCompleteIsNoOp) {
+  SendClientToServerEmbedded(dtls_flight1, STUN_BINDING_REQUEST);
+  SendServerToClientEmbedded(dtls_flight2, STUN_BINDING_RESPONSE);
+  SendClientToServerEmbedded(dtls_flight3, STUN_BINDING_REQUEST);
+  SendServerToClientEmbedded(dtls_flight4, STUN_BINDING_RESPONSE);
+
+  EXPECT_CALL(*this, ClientCompleteCallback).Times(1);
+  SendServerToClientEmbedded(empty, STUN_BINDING_REQUEST);
+  EXPECT_CALL(*this, ServerCompleteCallback).Times(1);
+  SendClientToServerEmbedded(empty, STUN_BINDING_RESPONSE);
+  ASSERT_EQ(client_.state(), State::COMPLETE);
+  ASSERT_EQ(server_.state(), State::COMPLETE);
+
+  // Calling SetDtlsFailed() after COMPLETE must not invoke the single-shot
+  // completion callback a second time.
+  client_.SetDtlsFailed();
+  server_.SetDtlsFailed();
+  EXPECT_EQ(client_.state(), State::COMPLETE);
+  EXPECT_EQ(server_.state(), State::COMPLETE);
+}
+
 }  // namespace webrtc

@@ -305,6 +305,15 @@ class DtlsTransportInternalImpl : public DtlsTransportInternal {
   void set_dtls_state(DtlsTransportState state);
 
   void CompleteDtlsInStun(bool success);
+  // Aborts DTLS-in-STUN without firing the completion callback and marks it
+  // complete so a restarted handshake waits for ICE.
+  void DisableDtlsInStun();
+  // Detaches DTLS-in-STUN callbacks and marks piggybacking complete.
+  void StopDtlsInStun();
+  bool IsDtlsInStunActive() const {
+    return dtls_in_stun_configured_ && dtls_in_stun_negotiated_ &&
+           !dtls_in_stun_complete_;
+  }
   void SetPiggybackDtlsDataCallback(
       absl::AnyInvocable<void(PacketTransportInternal* transport,
                               const ReceivedIpPacket& packet)> callback);

@@ -2991,5 +2991,224 @@ TEST_F(DtlsTransportInternalImplTest,
                   .empty());
 }
 
+// Verifies that changing the remote fingerprint while DTLS-in-STUN piggybacking
+// is mid-flight disables the piggyback controller cleanly, clears
+// `dtls_in_stun_negotiated_` so DTLS waits for ICE writability to the new peer,
+// and completes a clean handshake with the new peer.
+TEST_F(DtlsTransportInternalImplTest,
+       FingerprintChangeDisablesInProgressDtlsInStunAndConnectsToNewPeer) {
+  if (!SSLStreamAdapter::IsBoringSsl()) {
+    GTEST_SKIP() << "DTLS-in-STUN requires BoringSSL.";
+  }
+  const Environment enabled_env = CreateTestEnvironment(
+      {.field_trials =
+           "WebRTC-InvalidateRemoteIceOnDtlsFingerprintChange/Enabled/",
+       .time = &time_controller_});
+  const IceParameters peer2_ice("ufr2", "pwd222222222222222222222", false);
+  const IceParameters peer3_ice("ufr3", "pwd333333333333333333333", false);
+
+  PrepareDtls(KT_DEFAULT);
+  client1_.SetupTransports(enabled_env, ICEROLE_CONTROLLING,
+                           /*rtt_estimate=*/true, /*dtls_in_stun=*/true);
+  client2_.SetupTransports(enabled_env, ICEROLE_CONTROLLED,
+                           /*rtt_estimate=*/true, /*dtls_in_stun=*/true);
+  client1_.dtls_transport()->MaybeStartDtlsInStun();
+  client1_.dtls_transport()->SetDtlsRole(SSL_CLIENT);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(),
+                               client2_.certificate(), peer2_ice);
+  client2_.dtls_transport()->MaybeStartDtlsInStun();
+  client2_.dtls_transport()->SetDtlsRole(SSL_SERVER);
+  SetRemoteFingerprintFromCert(client2_.dtls_transport(),
+                               client1_.certificate());
+
+  // Exchange STUN binding requests carrying piggybacked DTLS flights without
+  // making ICE writable yet, confirming DTLS-in-STUN is mid-flight.
+  ASSERT_TRUE(client1_.ConnectIceTransport(&client2_));
+  ASSERT_TRUE(client1_.SendIcePing());
+  ASSERT_TRUE(WaitUntil([&] {
+    return client2_.fake_ice_transport()->GetCountOfReceivedStunMessages(
+               STUN_BINDING_REQUEST) == 1;
+  }));
+  ASSERT_TRUE(client2_.SendIcePing());
+  ASSERT_TRUE(WaitUntil(
+      [&] { return client1_.dtls_transport()->GetStunDataCount() > 0; }));
+  ASSERT_TRUE(client1_.dtls_transport()->IsDtlsPiggybackSupportedByPeer());
+  ASSERT_FALSE(client1_.fake_ice_transport()->writable());
+
+  client1_.fake_ice_transport()->set_on_invalidate_remote_ice_parameters(
+      [&](const IceParameters&) {
+        client1_.fake_ice_transport()->SetDestinationNotWritable(nullptr);
+        client1_.fake_ice_transport()->set_drop_non_stun_unless_writable(false);
+      });
+
+  DtlsTestClient client3("P3");
+  client3.CreateCertificate(KT_DEFAULT);
+  client3.SetupTransports(enabled_env, ICEROLE_CONTROLLED);
+  client3.dtls_transport()->SetDtlsRole(SSL_SERVER);
+  SetRemoteFingerprintFromCert(client3.dtls_transport(),
+                               client1_.certificate());
+
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(), client3.certificate(),
+                               peer3_ice);
+
+  EXPECT_FALSE(client1_.dtls_transport()->IsDtlsPiggybackSupportedByPeer());
+  EXPECT_FALSE(client1_.dtls_transport()->WasDtlsCompletedByPiggybacking());
+  // `dtls_in_stun_negotiated_` was cleared, so DTLS waits in kNew until ICE to
+  // client3 becomes writable.
+  EXPECT_EQ(client1_.dtls_transport()->dtls_state(), DtlsTransportState::kNew);
+
+  ASSERT_TRUE(client1_.Connect(&client3, false));
+  EXPECT_TRUE(WaitUntil([&] {
+    return client1_.dtls_transport()->writable() &&
+           client3.dtls_transport()->writable();
+  }));
+}
+
+// Verifies that after disabling DTLS-in-STUN on a fingerprint change, calling
+// MaybeStartDtlsInStun() again while ICE is still unwritable (e.g., on a
+// follow-up answer or renegotiation with `sped`/`goog-sped-v1`) keeps DTLS in
+// kNew instead of starting early without a piggyback controller and dropping
+// the initial ClientHello.
+TEST_F(DtlsTransportInternalImplTest,
+       FingerprintChangeIgnoresSubsequentMaybeStartDtlsInStun) {
+  if (!SSLStreamAdapter::IsBoringSsl()) {
+    GTEST_SKIP() << "DTLS-in-STUN requires BoringSSL.";
+  }
+  const Environment enabled_env = CreateTestEnvironment(
+      {.field_trials =
+           "WebRTC-InvalidateRemoteIceOnDtlsFingerprintChange/Enabled/",
+       .time = &time_controller_});
+  const IceParameters peer2_ice("ufr2", "pwd222222222222222222222", false);
+  const IceParameters peer3_ice("ufr3", "pwd333333333333333333333", false);
+
+  PrepareDtls(KT_DEFAULT);
+  client1_.set_async_delay(10);
+  client1_.SetupTransports(enabled_env, ICEROLE_CONTROLLING,
+                           /*rtt_estimate=*/false, /*dtls_in_stun=*/true);
+  client2_.SetupTransports(enabled_env, ICEROLE_CONTROLLED,
+                           /*rtt_estimate=*/false, /*dtls_in_stun=*/true);
+  client1_.dtls_transport()->MaybeStartDtlsInStun();
+  client1_.dtls_transport()->SetDtlsRole(SSL_CLIENT);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(),
+                               client2_.certificate(), peer2_ice);
+  client2_.dtls_transport()->MaybeStartDtlsInStun();
+  client2_.dtls_transport()->SetDtlsRole(SSL_SERVER);
+  SetRemoteFingerprintFromCert(client2_.dtls_transport(),
+                               client1_.certificate());
+
+  ASSERT_TRUE(client1_.ConnectIceTransport(&client2_));
+  ASSERT_TRUE(client1_.SendIcePing());
+  ASSERT_TRUE(WaitUntil([&] {
+    return client2_.fake_ice_transport()->GetCountOfReceivedStunMessages(
+               STUN_BINDING_REQUEST) == 1;
+  }));
+  ASSERT_TRUE(client2_.SendIcePing());
+  ASSERT_TRUE(WaitUntil(
+      [&] { return client1_.dtls_transport()->GetStunDataCount() > 0; }));
+  ASSERT_TRUE(client1_.dtls_transport()->IsDtlsPiggybackSupportedByPeer());
+  ASSERT_FALSE(client1_.fake_ice_transport()->writable());
+
+  client1_.fake_ice_transport()->set_on_invalidate_remote_ice_parameters(
+      [&](const IceParameters&) {
+        client1_.fake_ice_transport()->SetDestinationNotWritable(nullptr);
+        client1_.fake_ice_transport()->set_drop_non_stun_unless_writable(false);
+      });
+
+  DtlsTestClient client3("P3");
+  client3.CreateCertificate(KT_DEFAULT);
+  client3.set_async_delay(10);
+  client3.SetupTransports(enabled_env, ICEROLE_CONTROLLED);
+  client3.dtls_transport()->SetDtlsRole(SSL_SERVER);
+  SetRemoteFingerprintFromCert(client3.dtls_transport(),
+                               client1_.certificate());
+
+  // First switch to client3 (e.g., PRANSWER(peer2)) disables DTLS-in-STUN.
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(), client3.certificate(),
+                               peer3_ice);
+  ASSERT_EQ(client1_.dtls_transport()->dtls_state(), DtlsTransportState::kNew);
+
+  // Follow-up negotiation (e.g., ANSWER(peer2) with `sped`/`goog-sped-v1`)
+  // before ICE to client3 is writable must not restart DTLS-in-STUN or start
+  // DTLS early.
+  client1_.dtls_transport()->MaybeStartDtlsInStun();
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(), client3.certificate(),
+                               peer3_ice);
+  EXPECT_EQ(client1_.dtls_transport()->dtls_state(), DtlsTransportState::kNew);
+
+  // Once ICE becomes writable, DTLS should connect cleanly without dropping
+  // the initial ClientHello.
+  ASSERT_TRUE(client1_.Connect(&client3, false));
+  EXPECT_TRUE(WaitUntil([&] {
+    return client1_.dtls_transport()->writable() &&
+           client3.dtls_transport()->writable();
+  }));
+  EXPECT_EQ(client1_.dtls_transport()->GetRetransmissionCount(), 0);
+}
+
+// Verifies that after disabling in-progress DTLS-in-STUN on a fingerprint
+// change, a subsequent DTLS failure (e.g. certificate fingerprint mismatch with
+// the new peer) transitions to kFailed cleanly without invoking
+// DtlsStunPiggybackController's completion callback.
+TEST_F(DtlsTransportInternalImplTest,
+       FingerprintChangeAfterDtlsInStunDisableHandlesSubsequentDtlsFailure) {
+  if (!SSLStreamAdapter::IsBoringSsl()) {
+    GTEST_SKIP() << "DTLS-in-STUN requires BoringSSL.";
+  }
+  const Environment enabled_env = CreateTestEnvironment(
+      {.field_trials =
+           "WebRTC-InvalidateRemoteIceOnDtlsFingerprintChange/Enabled/",
+       .time = &time_controller_});
+  const IceParameters peer2_ice("ufr2", "pwd222222222222222222222", false);
+  const IceParameters peer3_ice("ufr3", "pwd333333333333333333333", false);
+
+  PrepareDtls(KT_DEFAULT);
+  client1_.SetupTransports(enabled_env, ICEROLE_CONTROLLING,
+                           /*rtt_estimate=*/true, /*dtls_in_stun=*/true);
+  client2_.SetupTransports(enabled_env, ICEROLE_CONTROLLED,
+                           /*rtt_estimate=*/true, /*dtls_in_stun=*/true);
+  client1_.dtls_transport()->MaybeStartDtlsInStun();
+  client1_.dtls_transport()->SetDtlsRole(SSL_CLIENT);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(),
+                               client2_.certificate(), peer2_ice);
+  client2_.dtls_transport()->MaybeStartDtlsInStun();
+  client2_.dtls_transport()->SetDtlsRole(SSL_SERVER);
+  SetRemoteFingerprintFromCert(client2_.dtls_transport(),
+                               client1_.certificate());
+
+  ASSERT_TRUE(client1_.ConnectIceTransport(&client2_));
+  ASSERT_TRUE(client1_.SendIcePing());
+  ASSERT_TRUE(WaitUntil([&] {
+    return client2_.fake_ice_transport()->GetCountOfReceivedStunMessages(
+               STUN_BINDING_REQUEST) == 1;
+  }));
+  ASSERT_TRUE(client2_.SendIcePing());
+  ASSERT_TRUE(WaitUntil(
+      [&] { return client1_.dtls_transport()->GetStunDataCount() > 0; }));
+  ASSERT_TRUE(client1_.dtls_transport()->IsDtlsPiggybackSupportedByPeer());
+
+  client1_.fake_ice_transport()->set_on_invalidate_remote_ice_parameters(
+      [&](const IceParameters&) {
+        client1_.fake_ice_transport()->SetDestinationNotWritable(nullptr);
+        client1_.fake_ice_transport()->set_drop_non_stun_unless_writable(false);
+      });
+
+  DtlsTestClient client3("P3");
+  client3.CreateCertificate(KT_DEFAULT);
+  client3.SetupTransports(enabled_env, ICEROLE_CONTROLLED);
+  client3.dtls_transport()->SetDtlsRole(SSL_SERVER);
+  SetRemoteFingerprintFromCert(client3.dtls_transport(),
+                               client1_.certificate());
+
+  // Configure client1 with a corrupted digest for client3 so the second
+  // handshake fails verification and enters DtlsTransportState::kFailed.
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(), client3.certificate(),
+                               /*modify_digest=*/true, peer3_ice);
+  ASSERT_TRUE(client1_.Connect(&client3, false));
+  EXPECT_TRUE(WaitUntil([&] {
+    return client1_.dtls_transport()->dtls_state() ==
+           DtlsTransportState::kFailed;
+  }));
+}
+
 }  // namespace
 }  // namespace webrtc

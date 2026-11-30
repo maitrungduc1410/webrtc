@@ -83,13 +83,21 @@ void DtlsStunPiggybackController::ApplicationPacketReceived(
 void DtlsStunPiggybackController::SetDtlsFailed() {
   RTC_DCHECK_RUN_ON(&sequence_checker_);
 
-  if (state_ == State::TENTATIVE || state_ == State::CONFIRMED ||
-      state_ == State::PENDING) {
-    RTC_LOG(LS_INFO)
-        << "DTLS-STUN piggybacking DTLS failed during negotiation.";
+  if (state_ == State::OFF || state_ == State::COMPLETE) {
+    return;
   }
+  RTC_LOG(LS_INFO) << "DTLS-STUN piggybacking DTLS failed during negotiation.";
   state_ = State::OFF;
   CallCompleteCallback(/*success=*/false);
+}
+
+void DtlsStunPiggybackController::Disable() {
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
+
+  state_ = State::OFF;
+  writing_packets_ = false;
+  pending_packets_.clear();
+  handshake_messages_received_.clear();
 }
 
 void DtlsStunPiggybackController::CapturePacket(std::span<const uint8_t> data) {

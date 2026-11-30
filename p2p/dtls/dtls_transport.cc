@@ -295,7 +295,19 @@ DtlsTransportInternalImpl::~DtlsTransportInternalImpl() {
 
 void DtlsTransportInternalImpl::CompleteDtlsInStun(bool success) {
   RTC_LOG(LS_INFO) << "DTLS-STUN piggyback complete with success=" << success;
+  StopDtlsInStun();
+}
 
+void DtlsTransportInternalImpl::DisableDtlsInStun() {
+  dtls_in_stun_negotiated_ = false;
+  if (!dtls_in_stun_configured_) {
+    return;
+  }
+  dtls_stun_piggyback_controller_.Disable();
+  StopDtlsInStun();
+}
+
+void DtlsTransportInternalImpl::StopDtlsInStun() {
   dtls_in_stun_complete_ = true;
   if (downward_) {
     downward_->SetDtlsStunPiggybackController(nullptr);
@@ -517,6 +529,10 @@ bool DtlsTransportInternalImpl::SetRemoteFingerprint(
       set_writable(false);
     }
     if (invalidate_remote_ice_on_dtls_fingerprint_change_) {
+      // Stop any in-progress DTLS-in-STUN piggybacking without invoking the
+      // failure callback so stale handshake flights are not replayed and the
+      // new handshake waits for ICE writability to the new peer.
+      DisableDtlsInStun();
       // Drop any cached early ClientHello from the previous peer so stale
       // handshake flights cannot interfere with the new handshake.
       cached_client_hello_.clear();
@@ -758,7 +774,7 @@ int DtlsTransportInternalImpl::SendPacket(
 
 void DtlsTransportInternalImpl::MaybeStartDtlsInStun() {
   RTC_DCHECK_RUN_ON(&thread_checker_);
-  if (dtls_in_stun_negotiated_) {
+  if (dtls_in_stun_negotiated_ || dtls_in_stun_complete_) {
     return;
   }
   dtls_in_stun_negotiated_ = true;
@@ -1128,51 +1144,54 @@ void DtlsTransportInternalImpl::OnNetworkRouteChanged(
 }
 
 void DtlsTransportInternalImpl::MaybeStartDtls() {
-  //  When adding the DTLS handshake in STUN we want to call StartSSL even
-  //  before the ICE transport is ready.
-  if (dtls_ && (ice_transport()->writable() ||
-                (dtls_in_stun_configured_ && dtls_in_stun_negotiated_))) {
-    ConfigureHandshakeTimeout();
+  if (!dtls_) {
+    return;
+  }
+  // When adding the DTLS handshake in STUN we want to call StartSSL even
+  // before the ICE transport is ready.
+  if (!ice_transport()->writable() && !IsDtlsInStunActive()) {
+    return;
+  }
 
-    RTC_LOG(LS_INFO)
-        << ToString()
-        << ": DtlsTransportInternalImpl: Start DTLS handshake active="
-        << IsDtlsActive()
-        << " role=" << (*dtls_role_ == SSL_SERVER ? "server" : "client");
-    if (dtls_->StartSSL()) {
-      // This should never fail:
-      // Because we are operating in a nonblocking mode and all
-      // incoming packets come in via OnReadPacket(), which rejects
-      // packets in this state, the incoming queue must be empty. We
-      // ignore write errors, thus any errors must be because of
-      // configuration and therefore are our fault.
-      RTC_LOG(LS_ERROR) << ToString() << ": Couldn't start DTLS handshake";
-      RTC_DCHECK_NOTREACHED() << "StartSSL failed.";
-      set_dtls_state(DtlsTransportState::kFailed);
-      return;
-    }
-    set_dtls_state(DtlsTransportState::kConnecting);
-    // Now that the handshake has started, we can process a cached ClientHello
-    // (if one exists).
-    if (!cached_client_hello_.empty()) {
-      if (*dtls_role_ == SSL_SERVER) {
-        int size = cached_client_hello_.size();
-        RTC_LOG(LS_INFO) << ToString() << ": Handling #" << size
-                         << " cached DTLS ClientHello packet(s).";
-        for (int i = 0; i < size; i++) {
-          if (!HandleDtlsPacket(cached_client_hello_.GetNext())) {
-            RTC_LOG(LS_ERROR)
-                << ToString() << ": Failed to handle DTLS packet.";
-            break;
-          }
+  ConfigureHandshakeTimeout();
+
+  RTC_LOG(LS_INFO)
+      << ToString()
+      << ": DtlsTransportInternalImpl: Start DTLS handshake active="
+      << IsDtlsActive()
+      << " role=" << (*dtls_role_ == SSL_SERVER ? "server" : "client");
+  if (dtls_->StartSSL()) {
+    // This should never fail:
+    // Because we are operating in a nonblocking mode and all
+    // incoming packets come in via OnReadPacket(), which rejects
+    // packets in this state, the incoming queue must be empty. We
+    // ignore write errors, thus any errors must be because of
+    // configuration and therefore are our fault.
+    RTC_LOG(LS_ERROR) << ToString() << ": Couldn't start DTLS handshake";
+    RTC_DCHECK_NOTREACHED() << "StartSSL failed.";
+    set_dtls_state(DtlsTransportState::kFailed);
+    return;
+  }
+  set_dtls_state(DtlsTransportState::kConnecting);
+  // Now that the handshake has started, we can process a cached ClientHello
+  // (if one exists).
+  if (!cached_client_hello_.empty()) {
+    if (*dtls_role_ == SSL_SERVER) {
+      int size = cached_client_hello_.size();
+      RTC_LOG(LS_INFO) << ToString() << ": Handling #" << size
+                       << " cached DTLS ClientHello packet(s).";
+      for (int i = 0; i < size; i++) {
+        if (!HandleDtlsPacket(cached_client_hello_.GetNext())) {
+          RTC_LOG(LS_ERROR) << ToString() << ": Failed to handle DTLS packet.";
+          break;
         }
-      } else {
-        RTC_LOG(LS_WARNING) << ToString()
-                            << ": Discarding cached DTLS ClientHello packet "
-                               "because we don't have the server role.";
       }
-      cached_client_hello_.clear();
+    } else {
+      RTC_LOG(LS_WARNING) << ToString()
+                          << ": Discarding cached DTLS ClientHello packet "
+                             "because we don't have the server role.";
     }
+    cached_client_hello_.clear();
   }
 }
 
@@ -1287,10 +1306,10 @@ void DtlsTransportInternalImpl::ConfigureHandshakeTimeout() {
     RTC_LOG(LS_INFO) << ToString() << ": configuring DTLS handshake timeout "
                      << initial_timeout_ms << "ms based on ICE RTT " << *rtt_ms;
     dtls_->SetInitialRetransmissionTimeout(initial_timeout_ms);
-  } else if (dtls_in_stun_configured_ && dtls_in_stun_negotiated_) {
+  } else if (IsDtlsInStunActive()) {
     // Configure a very high timeout to effectively disable the DTLS timeout
     // and avoid fragmented resends. This is ok since DTLS-in-STUN caches
-    // the handshake pacets and resends them using the pacing of ICE.
+    // the handshake packets and resends them using the pacing of ICE.
     RTC_LOG(LS_INFO) << ToString() << ": configuring DTLS handshake timeout "
                      << kDisabledHandshakeTimeoutMs << "ms for DTLS-in-STUN";
     dtls_->SetInitialRetransmissionTimeout(kDisabledHandshakeTimeoutMs);

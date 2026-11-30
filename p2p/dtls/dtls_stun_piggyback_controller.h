@@ -77,6 +77,10 @@ class DtlsStunPiggybackController {
   // Called by DtlsTransport when DTLS failed.
   void SetDtlsFailed();
 
+  // Disables piggybacking and clears buffered packets without logging failure
+  // or invoking `piggyback_complete_callback_`.
+  void Disable();
+
   // Intercepts DTLS packets which should go into the STUN packets during the
   // handshake.
   void CapturePacket(std::span<const uint8_t> data);
