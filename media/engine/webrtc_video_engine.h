@@ -579,7 +579,7 @@ class WebRtcVideoReceiveChannel : public MediaChannelUtil,
   // incoming video frames and attempt to decrypt them before forwarding the
   // result.
   void SetFrameDecryptor(
-      uint32_t ssrc,
+      std::optional<uint32_t> ssrc,
       scoped_refptr<FrameDecryptorInterface> frame_decryptor) override;
   void SetRecordableEncodedFrameCallback(
       uint32_t ssrc,

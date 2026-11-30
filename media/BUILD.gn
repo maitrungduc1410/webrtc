@@ -1078,6 +1078,7 @@ if (rtc_include_tests) {
           "../api:audio_options_api",
           "../api:call_api",
           "../api:make_ref_counted",
+          "../api:mock_frame_decryptor",
           "../api:mock_frame_transformer",
           "../api:payload_type",
           "../api:priority",

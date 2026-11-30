@@ -2711,16 +2711,23 @@ std::optional<int> WebRtcVoiceReceiveChannel::GetBaseMinimumPlayoutDelayMs(
 }
 
 void WebRtcVoiceReceiveChannel::SetFrameDecryptor(
-    uint32_t ssrc,
+    std::optional<uint32_t> ssrc,
     scoped_refptr<FrameDecryptorInterface> frame_decryptor) {
   RTC_DCHECK_RUN_ON(network_thread_);
-  auto matching_stream = recv_streams_.find(ssrc);
-  if (matching_stream != recv_streams_.end()) {
-    matching_stream->second->SetFrameDecryptor(frame_decryptor);
+  if (!ssrc.has_value()) {
+    // Handle unsignaled frame decryptors.
+    unsignaled_frame_decryptor_ = frame_decryptor;
+    for (uint32_t unsignaled_ssrc : unsignaled_recv_ssrcs_) {
+      auto it = recv_streams_.find(unsignaled_ssrc);
+      if (it != recv_streams_.end()) {
+        it->second->SetFrameDecryptor(frame_decryptor);
+      }
+    }
+    return;
   }
-  // Handle unsignaled frame decryptors.
-  if (ssrc == 0) {
-    unsignaled_frame_decryptor_ = std::move(frame_decryptor);
+  auto matching_stream = recv_streams_.find(*ssrc);
+  if (matching_stream != recv_streams_.end()) {
+    matching_stream->second->SetFrameDecryptor(std::move(frame_decryptor));
   }
 }
 

@@ -3551,12 +3551,15 @@ void WebRtcVideoReceiveChannel::SetInterface(
 }
 
 void WebRtcVideoReceiveChannel::SetFrameDecryptor(
-    uint32_t ssrc,
+    std::optional<uint32_t> ssrc,
     scoped_refptr<FrameDecryptorInterface> frame_decryptor) {
   RTC_DCHECK_RUN_ON(&thread_checker_);
-  auto matching_stream = receive_streams_.find(ssrc);
+  if (!ssrc.has_value()) {
+    return;
+  }
+  auto matching_stream = receive_streams_.find(*ssrc);
   if (matching_stream != receive_streams_.end()) {
-    matching_stream->second->SetFrameDecryptor(frame_decryptor);
+    matching_stream->second->SetFrameDecryptor(std::move(frame_decryptor));
   }
 }
 

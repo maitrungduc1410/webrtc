@@ -201,7 +201,7 @@ class RtpReceiveChannelHelper : public Base, public MediaChannelUtil {
     num_network_route_changes_ = changes;
   }
 
-  void SetFrameDecryptor(uint32_t /* ssrc */,
+  void SetFrameDecryptor(std::optional<uint32_t> /* ssrc */,
                          scoped_refptr<FrameDecryptorInterface>
                          /* frame_decryptor */) override {}
 

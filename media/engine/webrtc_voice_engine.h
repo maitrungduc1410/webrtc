@@ -416,7 +416,7 @@ class WebRtcVoiceReceiveChannel final
   // incoming audio payloads and attempt to decrypt them before forwarding the
   // result.
   void SetFrameDecryptor(
-      uint32_t ssrc,
+      std::optional<uint32_t> ssrc,
       scoped_refptr<FrameDecryptorInterface> frame_decryptor) override;
 
   void EnableSframe() override;

@@ -46,6 +46,7 @@
 #include "api/rtp_parameters.h"
 #include "api/scoped_refptr.h"
 #include "api/sframe/sframe_types.h"
+#include "api/test/mock_frame_decryptor.h"
 #include "api/test/mock_frame_transformer.h"
 #include "api/transport/bitrate_settings.h"
 #include "api/units/timestamp.h"
@@ -3378,6 +3379,33 @@ TEST_P(WebRtcVoiceEngineTestFake,
   DeliverPacket(packet);
   EXPECT_EQ(GetRecvStreamConfig(7011).frame_transformer,
             unsignaled_transformer);
+}
+
+TEST_P(WebRtcVoiceEngineTestFake,
+       SetFrameDecryptorSeparatesZeroSsrcFromUnsignaled) {
+  ASSERT_TRUE(SetupChannel());
+  ASSERT_TRUE(AddRecvStream(0));
+
+  DeliverPacket(kPcmuFrame);
+  ASSERT_EQ(call_.GetAudioReceiveStreams().size(), 2u);
+
+  auto signaled_decryptor =
+      make_ref_counted<::testing::NiceMock<MockFrameDecryptor>>();
+  receive_channel_->SetFrameDecryptor(0u, signaled_decryptor);
+  EXPECT_EQ(GetRecvStreamConfig(0).frame_decryptor, signaled_decryptor);
+  EXPECT_EQ(GetRecvStreamConfig(1).frame_decryptor, nullptr);
+
+  auto unsignaled_decryptor =
+      make_ref_counted<::testing::NiceMock<MockFrameDecryptor>>();
+  receive_channel_->SetFrameDecryptor(std::nullopt, unsignaled_decryptor);
+  EXPECT_EQ(GetRecvStreamConfig(0).frame_decryptor, signaled_decryptor);
+  EXPECT_EQ(GetRecvStreamConfig(1).frame_decryptor, unsignaled_decryptor);
+
+  uint8_t packet[sizeof(kPcmuFrame)];
+  memcpy(packet, kPcmuFrame, sizeof(kPcmuFrame));
+  SetBE32(std::span<uint8_t>(packet).subspan(8, 4), 7011);
+  DeliverPacket(packet);
+  EXPECT_EQ(GetRecvStreamConfig(7011).frame_decryptor, unsignaled_decryptor);
 }
 
 TEST_P(WebRtcVoiceEngineTestFake, TestAddRecvStreamFailWithSameSsrc) {

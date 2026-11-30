@@ -115,7 +115,7 @@ class MockVoiceMediaReceiveChannelInterface
   MOCK_METHOD(std::vector<uint32_t>, GetUnsignaledSsrcs, (), (const, override));
   MOCK_METHOD(void,
               SetFrameDecryptor,
-              (uint32_t ssrc,
+              (std::optional<uint32_t> ssrc,
                scoped_refptr<FrameDecryptorInterface> frame_decryptor),
               (override));
   MOCK_METHOD(void,

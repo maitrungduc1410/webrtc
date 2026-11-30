@@ -316,11 +316,10 @@ class MediaReceiveChannelInterface {
   // Gets the current unsignaled receive stream's SSRC, if there is one.
   virtual std::optional<uint32_t> GetUnsignaledSsrc() const = 0;
   virtual std::vector<uint32_t> GetUnsignaledSsrcs() const = 0;
-  // Set the frame decryptor to use on all incoming frames. This is optional.
-  // This pointers lifetimes is managed by the set of RtpReceivers it is
-  // attached to.
+  // Set the frame decryptor to use on incoming frames for `ssrc`, or for
+  // unsignaled streams when `ssrc` is std::nullopt.
   virtual void SetFrameDecryptor(
-      uint32_t ssrc,
+      std::optional<uint32_t> ssrc,
       scoped_refptr<FrameDecryptorInterface> frame_decryptor) = 0;
 
   // Sets the depacketizer-to-decoder frame transformer for `ssrc`. If `ssrc`
