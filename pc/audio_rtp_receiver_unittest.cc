@@ -62,7 +62,8 @@ class AudioRtpReceiverTest : public ::testing::Test {
             /*enable_sframe_at_owner=*/nullptr)) {
     worker_thread_->Start();
     EXPECT_CALL(receive_channel_, SetRawAudioSink(kSsrc, _));
-    EXPECT_CALL(receive_channel_, SetBaseMinimumPlayoutDelayMs(kSsrc, _));
+    EXPECT_CALL(receive_channel_,
+                SetBaseMinimumPlayoutDelayMs(std::make_optional(kSsrc), _));
   }
 
   ~AudioRtpReceiverTest() override {
@@ -208,7 +209,8 @@ TEST(AudioRtpReceiver, PropagatesPacketInfosToTrackSink) {
           [&](uint32_t /* ssrc */, std::unique_ptr<AudioSinkInterface> sink) {
             audio_sink = std::move(sink);
           });
-  EXPECT_CALL(receive_channel, SetBaseMinimumPlayoutDelayMs(kSsrc, _));
+  EXPECT_CALL(receive_channel,
+              SetBaseMinimumPlayoutDelayMs(std::make_optional(kSsrc), _));
 
   class TestTrackSink : public AudioTrackSinkInterface {
    public:

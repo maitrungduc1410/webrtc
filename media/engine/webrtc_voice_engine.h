@@ -427,8 +427,10 @@ class WebRtcVoiceReceiveChannel final
   // Applies the new volume to current and future unsignaled streams.
   bool SetDefaultOutputVolume(double volume) override;
 
-  bool SetBaseMinimumPlayoutDelayMs(uint32_t ssrc, int delay_ms) override;
-  std::optional<int> GetBaseMinimumPlayoutDelayMs(uint32_t ssrc) const override;
+  bool SetBaseMinimumPlayoutDelayMs(std::optional<uint32_t> ssrc,
+                                    int delay_ms) override;
+  std::optional<int> GetBaseMinimumPlayoutDelayMs(
+      std::optional<uint32_t> ssrc) const override;
 
   void OnPacketReceived(RtpPacketReceived packet) override;
   bool GetStats(VoiceMediaReceiveInfo* info,

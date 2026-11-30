@@ -3602,14 +3602,15 @@ TEST_P(WebRtcVoiceEngineTestFake,
       receive_channel_->GetBaseMinimumPlayoutDelayMs(kSsrcY).has_value());
 
   // Check that default value for unsignaled streams is 0.
-  EXPECT_EQ(
-      0, receive_channel_->GetBaseMinimumPlayoutDelayMs(kSsrc0).value_or(-1));
+  EXPECT_EQ(0, receive_channel_->GetBaseMinimumPlayoutDelayMs(std::nullopt)
+                   .value_or(-1));
 
   // Should remember the delay 100 which will be set on new unsignaled streams,
   // and also set the delay to 100 on existing unsignaled streams.
-  EXPECT_TRUE(receive_channel_->SetBaseMinimumPlayoutDelayMs(kSsrc0, 100));
-  EXPECT_EQ(
-      100, receive_channel_->GetBaseMinimumPlayoutDelayMs(kSsrc0).value_or(-1));
+  EXPECT_TRUE(
+      receive_channel_->SetBaseMinimumPlayoutDelayMs(std::nullopt, 100));
+  EXPECT_EQ(100, receive_channel_->GetBaseMinimumPlayoutDelayMs(std::nullopt)
+                     .value_or(-1));
   // Check that it doesn't provide default values for unknown ssrc.
   EXPECT_FALSE(
       receive_channel_->GetBaseMinimumPlayoutDelayMs(kSsrcY).has_value());
@@ -3622,8 +3623,9 @@ TEST_P(WebRtcVoiceEngineTestFake,
   EXPECT_EQ(
       100, receive_channel_->GetBaseMinimumPlayoutDelayMs(kSsrcX).value_or(-1));
 
-  // Setting delay with SSRC=0 should affect all unsignaled streams.
-  EXPECT_TRUE(receive_channel_->SetBaseMinimumPlayoutDelayMs(kSsrc0, 300));
+  // Setting delay with std::nullopt should affect all unsignaled streams.
+  EXPECT_TRUE(
+      receive_channel_->SetBaseMinimumPlayoutDelayMs(std::nullopt, 300));
   if (kMaxUnsignaledRecvStreams > 1) {
     EXPECT_EQ(
         300,
@@ -3641,11 +3643,24 @@ TEST_P(WebRtcVoiceEngineTestFake,
   }
   EXPECT_EQ(
       400, receive_channel_->GetBaseMinimumPlayoutDelayMs(kSsrcX).value_or(-1));
-  EXPECT_EQ(
-      300, receive_channel_->GetBaseMinimumPlayoutDelayMs(kSsrc0).value_or(-1));
+  EXPECT_EQ(300, receive_channel_->GetBaseMinimumPlayoutDelayMs(std::nullopt)
+                     .value_or(-1));
   // Check that it doesn't provide default values for unknown ssrc.
   EXPECT_FALSE(
       receive_channel_->GetBaseMinimumPlayoutDelayMs(kSsrcY).has_value());
+}
+
+TEST_P(WebRtcVoiceEngineTestFake, BaseMinimumPlayoutDelayMsZeroSsrc) {
+  EXPECT_TRUE(SetupChannel());
+  EXPECT_FALSE(receive_channel_->SetBaseMinimumPlayoutDelayMs(kSsrc0, 200));
+  EXPECT_FALSE(
+      receive_channel_->GetBaseMinimumPlayoutDelayMs(kSsrc0).has_value());
+
+  EXPECT_TRUE(AddRecvStream(kSsrc0));
+  EXPECT_TRUE(receive_channel_->SetBaseMinimumPlayoutDelayMs(kSsrc0, 250));
+  EXPECT_EQ(250, receive_channel_->GetBaseMinimumPlayoutDelayMs(kSsrc0));
+  // Default unsignaled delay remains independent of signaled SSRC 0.
+  EXPECT_EQ(0, receive_channel_->GetBaseMinimumPlayoutDelayMs(std::nullopt));
 }
 
 TEST_P(WebRtcVoiceEngineTestFake, SetsSyncGroupFromStreamId) {

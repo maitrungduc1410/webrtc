@@ -242,8 +242,7 @@ void AudioRtpReceiver::GetRestartFunctionForMediaChannel_n(
   media_channel_configured_ = true;
   source_->Start(voice_channel, signaled_ssrc_);
   if (signaled_ssrc_) {
-    voice_channel->SetBaseMinimumPlayoutDelayMs(*signaled_ssrc_,
-                                                delay_.GetMs());
+    voice_channel->SetBaseMinimumPlayoutDelayMs(signaled_ssrc_, delay_.GetMs());
   }
 
   Reconfigure(track_enabled, volume);
@@ -333,8 +332,7 @@ void AudioRtpReceiver::SetJitterBufferMinimumDelay(
   delay_.Set(delay_seconds);
   VoiceMediaReceiveChannelInterface* voice_channel = voice_media_channel();
   if (voice_channel && signaled_ssrc_) {
-    voice_channel->SetBaseMinimumPlayoutDelayMs(*signaled_ssrc_,
-                                                delay_.GetMs());
+    voice_channel->SetBaseMinimumPlayoutDelayMs(signaled_ssrc_, delay_.GetMs());
   }
 }
 

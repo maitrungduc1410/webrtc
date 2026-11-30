@@ -329,14 +329,18 @@ class MediaReceiveChannelInterface {
       scoped_refptr<FrameTransformerInterface> frame_transformer) = 0;
 
   // Set base minimum delay of the receive stream with specified ssrc.
+  // If `ssrc` is std::nullopt, applies to active and future unsignaled streams.
   // Base minimum delay sets lower bound on minimum delay value which
   // determines minimum delay until audio playout.
   // Returns false if there is no stream with given ssrc.
-  virtual bool SetBaseMinimumPlayoutDelayMs(uint32_t ssrc, int delay_ms) = 0;
+  virtual bool SetBaseMinimumPlayoutDelayMs(std::optional<uint32_t> ssrc,
+                                            int delay_ms) = 0;
 
   // Returns current value of base minimum delay in milliseconds.
+  // If `ssrc` is std::nullopt, returns the default delay for unsignaled
+  // streams.
   virtual std::optional<int> GetBaseMinimumPlayoutDelayMs(
-      uint32_t ssrc) const = 0;
+      std::optional<uint32_t> ssrc) const = 0;
 
   // Marks the channel as requiring Sframe decryption. Cannot be undone.
   virtual void EnableSframe() = 0;

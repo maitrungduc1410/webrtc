@@ -3529,10 +3529,8 @@ void WebRtcVideoReceiveChannel::ReCreateDefaultReceiveStream(
     RTC_LOG(LS_WARNING) << "Could not create default receive stream.";
   }
 
-  // SSRC 0 returns default_recv_base_minimum_delay_ms.
-  const int unsignaled_ssrc = 0;
   int default_recv_base_minimum_delay_ms =
-      GetBaseMinimumPlayoutDelayMs(unsignaled_ssrc).value_or(0);
+      GetBaseMinimumPlayoutDelayMs(std::nullopt).value_or(0);
   // Set base minimum delay if it was set before for the default receive
   // stream.
   SetBaseMinimumPlayoutDelayMs(ssrc, default_recv_base_minimum_delay_ms);
@@ -3586,25 +3584,20 @@ void WebRtcVideoReceiveChannel::SetSframeDecryptionConfig(
   }
 }
 
-bool WebRtcVideoReceiveChannel::SetBaseMinimumPlayoutDelayMs(uint32_t ssrc,
-                                                             int delay_ms) {
+bool WebRtcVideoReceiveChannel::SetBaseMinimumPlayoutDelayMs(
+    std::optional<uint32_t> ssrc,
+    int delay_ms) {
   RTC_DCHECK_RUN_ON(&thread_checker_);
-  std::optional<uint32_t> default_ssrc = GetUnsignaledSsrc();
-
-  // SSRC of 0 represents the default receive stream.
-  if (ssrc == 0) {
+  if (!ssrc.has_value()) {
     default_recv_base_minimum_delay_ms_ = delay_ms;
+    std::optional<uint32_t> default_ssrc = GetUnsignaledSsrc();
+    if (!default_ssrc.has_value()) {
+      return true;
+    }
+    ssrc = default_ssrc;
   }
 
-  if (ssrc == 0 && !default_ssrc) {
-    return true;
-  }
-
-  if (ssrc == 0 && default_ssrc) {
-    ssrc = default_ssrc.value();
-  }
-
-  auto stream = receive_streams_.find(ssrc);
+  auto stream = receive_streams_.find(*ssrc);
   if (stream != receive_streams_.end()) {
     stream->second->SetBaseMinimumPlayoutDelayMs(delay_ms);
     return true;
@@ -3615,14 +3608,13 @@ bool WebRtcVideoReceiveChannel::SetBaseMinimumPlayoutDelayMs(uint32_t ssrc,
 }
 
 std::optional<int> WebRtcVideoReceiveChannel::GetBaseMinimumPlayoutDelayMs(
-    uint32_t ssrc) const {
+    std::optional<uint32_t> ssrc) const {
   RTC_DCHECK_RUN_ON(&thread_checker_);
-  // SSRC of 0 represents the default receive stream.
-  if (ssrc == 0) {
+  if (!ssrc.has_value()) {
     return default_recv_base_minimum_delay_ms_;
   }
 
-  auto stream = receive_streams_.find(ssrc);
+  auto stream = receive_streams_.find(*ssrc);
   if (stream != receive_streams_.end()) {
     return stream->second->GetBaseMinimumPlayoutDelayMs();
   } else {

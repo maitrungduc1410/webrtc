@@ -7599,9 +7599,12 @@ TEST_F(WebRtcVideoChannelTest, BaseMinimumPlayoutDelayMsUnsignaledRecvStream) {
   std::optional<int> delay_ms;
   const FakeVideoReceiveStream* recv_stream;
 
-  // Set default stream with SSRC 0
-  EXPECT_TRUE(receive_channel_->SetBaseMinimumPlayoutDelayMs(0, 200));
-  EXPECT_EQ(200, receive_channel_->GetBaseMinimumPlayoutDelayMs(0).value_or(0));
+  // Set default stream with std::nullopt.
+  EXPECT_TRUE(
+      receive_channel_->SetBaseMinimumPlayoutDelayMs(std::nullopt, 200));
+  EXPECT_EQ(
+      200,
+      receive_channel_->GetBaseMinimumPlayoutDelayMs(std::nullopt).value_or(0));
 
   // Spawn an unsignaled stream by sending a packet, it should inherit
   // default delay 200.
@@ -7615,15 +7618,31 @@ TEST_F(WebRtcVideoChannelTest, BaseMinimumPlayoutDelayMsUnsignaledRecvStream) {
       receive_channel_->GetBaseMinimumPlayoutDelayMs(kIncomingUnsignalledSsrc);
   EXPECT_EQ(200, delay_ms.value_or(0));
 
-  // Check that now if we change delay for SSRC 0 it will change delay for the
-  // default receiving stream as well.
-  EXPECT_TRUE(receive_channel_->SetBaseMinimumPlayoutDelayMs(0, 300));
-  EXPECT_EQ(300, receive_channel_->GetBaseMinimumPlayoutDelayMs(0).value_or(0));
+  // Check that now if we change delay for std::nullopt it will change delay for
+  // the default receiving stream as well.
+  EXPECT_TRUE(
+      receive_channel_->SetBaseMinimumPlayoutDelayMs(std::nullopt, 300));
+  EXPECT_EQ(
+      300,
+      receive_channel_->GetBaseMinimumPlayoutDelayMs(std::nullopt).value_or(0));
   delay_ms =
       receive_channel_->GetBaseMinimumPlayoutDelayMs(kIncomingUnsignalledSsrc);
   EXPECT_EQ(300, delay_ms.value_or(0));
   recv_stream = fake_call_->GetVideoReceiveStream(kIncomingUnsignalledSsrc);
   EXPECT_EQ(recv_stream->base_mininum_playout_delay_ms(), 300);
+}
+
+TEST_F(WebRtcVideoChannelTest, BaseMinimumPlayoutDelayMsZeroSsrc) {
+  EXPECT_FALSE(receive_channel_->SetBaseMinimumPlayoutDelayMs(0u, 200));
+  EXPECT_FALSE(receive_channel_->GetBaseMinimumPlayoutDelayMs(0u).has_value());
+
+  FakeVideoReceiveStream* recv_stream =
+      AddRecvStream(StreamParams::CreateLegacy(0));
+  ASSERT_NE(recv_stream, nullptr);
+  EXPECT_TRUE(receive_channel_->SetBaseMinimumPlayoutDelayMs(0u, 250));
+  EXPECT_EQ(250, recv_stream->base_mininum_playout_delay_ms());
+  EXPECT_EQ(250, receive_channel_->GetBaseMinimumPlayoutDelayMs(0u));
+  EXPECT_EQ(0, receive_channel_->GetBaseMinimumPlayoutDelayMs(std::nullopt));
 }
 
 void WebRtcVideoChannelTest::TestReceiveUnsignaledSsrcPacket(

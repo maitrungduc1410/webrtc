@@ -170,8 +170,7 @@ void VideoRtpReceiver::GetRestartFunctionForMediaChannel_n(
       video_channel->SetFrameDecryptor(*signaled_ssrc_, frame_decryptor_);
     }
 
-    video_channel->SetBaseMinimumPlayoutDelayMs(*signaled_ssrc_,
-                                                delay_.GetMs());
+    video_channel->SetBaseMinimumPlayoutDelayMs(signaled_ssrc_, delay_.GetMs());
   }
 }
 
@@ -253,8 +252,7 @@ void VideoRtpReceiver::SetJitterBufferMinimumDelay(
   delay_.Set(delay_seconds);
   VideoMediaReceiveChannelInterface* video_channel = video_media_channel();
   if (video_channel && signaled_ssrc_) {
-    video_channel->SetBaseMinimumPlayoutDelayMs(*signaled_ssrc_,
-                                                delay_.GetMs());
+    video_channel->SetBaseMinimumPlayoutDelayMs(signaled_ssrc_, delay_.GetMs());
   }
 }
 

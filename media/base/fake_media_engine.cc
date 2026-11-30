@@ -155,18 +155,22 @@ bool FakeVoiceMediaReceiveChannel::GetOutputVolume(uint32_t ssrc,
   *volume = output_scalings_[ssrc];
   return true;
 }
-bool FakeVoiceMediaReceiveChannel::SetBaseMinimumPlayoutDelayMs(uint32_t ssrc,
-                                                                int delay_ms) {
-  if (output_delays_.find(ssrc) == output_delays_.end()) {
+bool FakeVoiceMediaReceiveChannel::SetBaseMinimumPlayoutDelayMs(
+    std::optional<uint32_t> ssrc,
+    int delay_ms) {
+  if (!ssrc.has_value() || output_delays_.find(*ssrc) == output_delays_.end()) {
     return false;
   } else {
-    output_delays_[ssrc] = delay_ms;
+    output_delays_[*ssrc] = delay_ms;
     return true;
   }
 }
 std::optional<int> FakeVoiceMediaReceiveChannel::GetBaseMinimumPlayoutDelayMs(
-    uint32_t ssrc) const {
-  const auto it = output_delays_.find(ssrc);
+    std::optional<uint32_t> ssrc) const {
+  if (!ssrc.has_value()) {
+    return std::nullopt;
+  }
+  const auto it = output_delays_.find(*ssrc);
   if (it != output_delays_.end()) {
     return it->second;
   }
@@ -532,18 +536,22 @@ bool FakeVideoMediaReceiveChannel::RemoveRecvStream(uint32_t ssrc) {
   output_delays_.erase(ssrc);
   return true;
 }
-bool FakeVideoMediaReceiveChannel::SetBaseMinimumPlayoutDelayMs(uint32_t ssrc,
-                                                                int delay_ms) {
-  if (output_delays_.find(ssrc) == output_delays_.end()) {
+bool FakeVideoMediaReceiveChannel::SetBaseMinimumPlayoutDelayMs(
+    std::optional<uint32_t> ssrc,
+    int delay_ms) {
+  if (!ssrc.has_value() || output_delays_.find(*ssrc) == output_delays_.end()) {
     return false;
   } else {
-    output_delays_[ssrc] = delay_ms;
+    output_delays_[*ssrc] = delay_ms;
     return true;
   }
 }
 std::optional<int> FakeVideoMediaReceiveChannel::GetBaseMinimumPlayoutDelayMs(
-    uint32_t ssrc) const {
-  const auto it = output_delays_.find(ssrc);
+    std::optional<uint32_t> ssrc) const {
+  if (!ssrc.has_value()) {
+    return std::nullopt;
+  }
+  const auto it = output_delays_.find(*ssrc);
   if (it != output_delays_.end()) {
     return it->second;
   }

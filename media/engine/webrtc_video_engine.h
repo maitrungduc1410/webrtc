@@ -570,9 +570,11 @@ class WebRtcVideoReceiveChannel : public MediaChannelUtil,
   absl::AnyInvocable<std::optional<VideoMediaReceiveInfo>()> GetStatsTask()
       override;
   void OnPacketReceived(RtpPacketReceived packet) override;
-  bool SetBaseMinimumPlayoutDelayMs(uint32_t ssrc, int delay_ms) override;
+  bool SetBaseMinimumPlayoutDelayMs(std::optional<uint32_t> ssrc,
+                                    int delay_ms) override;
 
-  std::optional<int> GetBaseMinimumPlayoutDelayMs(uint32_t ssrc) const override;
+  std::optional<int> GetBaseMinimumPlayoutDelayMs(
+      std::optional<uint32_t> ssrc) const override;
 
   // E2E Encrypted Video Frame API
   // Set a frame decryptor to a particular ssrc that will intercept all

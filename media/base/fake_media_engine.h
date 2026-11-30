@@ -485,8 +485,10 @@ class FakeVoiceMediaReceiveChannel
 
   bool GetOutputVolume(uint32_t ssrc, double* volume);
 
-  bool SetBaseMinimumPlayoutDelayMs(uint32_t ssrc, int delay_ms) override;
-  std::optional<int> GetBaseMinimumPlayoutDelayMs(uint32_t ssrc) const override;
+  bool SetBaseMinimumPlayoutDelayMs(std::optional<uint32_t> ssrc,
+                                    int delay_ms) override;
+  std::optional<int> GetBaseMinimumPlayoutDelayMs(
+      std::optional<uint32_t> ssrc) const override;
 
   bool GetStats(VoiceMediaReceiveInfo* info,
                 bool get_and_clear_legacy_stats) override;
@@ -661,8 +663,10 @@ class FakeVideoMediaReceiveChannel
   bool AddRecvStream(const StreamParams& sp) override;
   bool RemoveRecvStream(uint32_t ssrc) override;
 
-  bool SetBaseMinimumPlayoutDelayMs(uint32_t ssrc, int delay_ms) override;
-  std::optional<int> GetBaseMinimumPlayoutDelayMs(uint32_t ssrc) const override;
+  bool SetBaseMinimumPlayoutDelayMs(std::optional<uint32_t> ssrc,
+                                    int delay_ms) override;
+  std::optional<int> GetBaseMinimumPlayoutDelayMs(
+      std::optional<uint32_t> ssrc) const override;
 
   void SetRecordableEncodedFrameCallback(
       uint32_t ssrc,

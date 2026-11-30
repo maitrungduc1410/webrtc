@@ -125,11 +125,11 @@ class MockVoiceMediaReceiveChannelInterface
               (override));
   MOCK_METHOD(bool,
               SetBaseMinimumPlayoutDelayMs,
-              (uint32_t ssrc, int delay_ms),
+              (std::optional<uint32_t> ssrc, int delay_ms),
               (override));
   MOCK_METHOD(std::optional<int>,
               GetBaseMinimumPlayoutDelayMs,
-              (uint32_t ssrc),
+              (std::optional<uint32_t> ssrc),
               (const, override));
 };
 

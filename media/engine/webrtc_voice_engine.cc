@@ -2671,14 +2671,16 @@ bool WebRtcVoiceReceiveChannel::SetDefaultOutputVolume(double volume) {
   return true;
 }
 
-bool WebRtcVoiceReceiveChannel::SetBaseMinimumPlayoutDelayMs(uint32_t ssrc,
-                                                             int delay_ms) {
+bool WebRtcVoiceReceiveChannel::SetBaseMinimumPlayoutDelayMs(
+    std::optional<uint32_t> ssrc,
+    int delay_ms) {
   RTC_DCHECK_RUN_ON(network_thread_);
-  std::vector<uint32_t> ssrcs(1, ssrc);
-  // SSRC of 0 represents the default receive stream.
-  if (ssrc == 0) {
+  std::vector<uint32_t> ssrcs;
+  if (!ssrc.has_value()) {
     default_recv_base_minimum_delay_ms_ = delay_ms;
     ssrcs = unsignaled_recv_ssrcs_;
+  } else {
+    ssrcs.push_back(*ssrc);
   }
   for (uint32_t recv_ssrc : ssrcs) {
     const auto it = recv_streams_.find(recv_ssrc);
@@ -2695,14 +2697,13 @@ bool WebRtcVoiceReceiveChannel::SetBaseMinimumPlayoutDelayMs(uint32_t ssrc,
 }
 
 std::optional<int> WebRtcVoiceReceiveChannel::GetBaseMinimumPlayoutDelayMs(
-    uint32_t ssrc) const {
+    std::optional<uint32_t> ssrc) const {
   RTC_DCHECK_RUN_ON(network_thread_);
-  // SSRC of 0 represents the default receive stream.
-  if (ssrc == 0) {
+  if (!ssrc.has_value()) {
     return default_recv_base_minimum_delay_ms_;
   }
 
-  const auto it = recv_streams_.find(ssrc);
+  const auto it = recv_streams_.find(*ssrc);
 
   if (it != recv_streams_.end()) {
     return it->second->GetBaseMinimumPlayoutDelayMs();
