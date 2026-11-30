@@ -343,6 +343,35 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
       {.timeout = kMaxWaitForFrames}));
 }
 
+TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
+       IceRoleIsControlledAfterImplicitRollbackOfInitialOffer) {
+  RTCConfiguration config;
+  config.sdp_semantics = SdpSemantics::kUnifiedPlan;
+  config.enable_implicit_rollback = true;
+  ASSERT_TRUE(CreatePeerConnectionWrappersWithConfig(config, config));
+  ConnectFakeSignaling();
+  caller()->AddAudioVideoTracks();
+  callee()->AddAudioVideoTracks();
+  // Without candidates no checks run, so no role conflict can fix the roles.
+  SetSignalIceCandidates(false);
+
+  auto observer = make_ref_counted<MockSetSessionDescriptionObserver>();
+  callee()->pc()->SetLocalDescription(observer.get(),
+                                      callee()->CreateOfferAndWait().release());
+  EXPECT_TRUE(WaitUntil([&] { return observer->called(); }));
+  caller()->CreateAndSetAndSignalOffer();  // Implicit rollback on the callee.
+  ASSERT_TRUE(WaitUntil([&] { return SignalingStateStable(); }));
+
+  auto caller_transports =
+      caller()->NewGetStats()->GetStatsOfType<RTCTransportStats>();
+  ASSERT_THAT(caller_transports, SizeIs(1));
+  EXPECT_EQ(caller_transports[0]->ice_role, "controlling");
+  auto callee_transports =
+      callee()->NewGetStats()->GetStatsOfType<RTCTransportStats>();
+  ASSERT_THAT(callee_transports, SizeIs(1));
+  EXPECT_EQ(callee_transports[0]->ice_role, "controlled");
+}
+
 TEST_P(PeerConnectionIntegrationTest, RtpSenderObserverOnFirstPacketSent) {
   ASSERT_TRUE(CreatePeerConnectionWrappers());
   ConnectFakeSignaling();

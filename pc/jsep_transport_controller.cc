@@ -619,6 +619,13 @@ RTCError JsepTransportController::RollbackTransports_n() {
     return RTC_LOG_ERROR(RTCError(RTCErrorType::INTERNAL_ERROR)
                          << "Failed to roll back transport state.");
   }
+  bool has_transport = false;
+  transports_.ForEachActiveTransport(
+      [&](JsepTransport&) { has_transport = true; });
+  if (!has_transport) {
+    // The initial offer was rolled back.
+    ice_role_initialized_ = false;
+  }
   return RTCError::OK();
 }
 
