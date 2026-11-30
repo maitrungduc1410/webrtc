@@ -24,6 +24,11 @@ FakeVideoStreamInputStateProvider::~FakeVideoStreamInputStateProvider() =
     default;
 
 void FakeVideoStreamInputStateProvider::SetInputState(
+    VideoStreamInputState input_state) {
+  fake_input_state_ = input_state;
+}
+
+void FakeVideoStreamInputStateProvider::SetInputState(
     int input_pixels,
     int input_fps,
     int min_pixels_per_frame,

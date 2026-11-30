@@ -22,9 +22,10 @@
 #include "api/video/video_adaptation_counters.h"
 #include "call/adaptation/test/fake_frame_rate_provider.h"
 #include "call/adaptation/test/fake_resource.h"
+#include "call/adaptation/test/fake_video_stream_input_state_provider.h"
 #include "call/adaptation/video_source_restrictions.h"
 #include "call/adaptation/video_stream_adapter.h"
-#include "call/adaptation/video_stream_input_state_provider.h"
+#include "call/adaptation/video_stream_input_state.h"
 #include "rtc_base/event.h"
 #include "rtc_base/task_queue_for_test.h"
 #include "rtc_base/thread_annotations.h"
@@ -97,7 +98,6 @@ class ResourceAdaptationProcessorTest : public ::testing::Test {
  public:
   ResourceAdaptationProcessorTest()
       : encoder_stats_observer_(),
-        input_state_provider_(/*clock=*/nullptr),
         resource_(FakeResource::Create("FakeResource")),
         other_resource_(FakeResource::Create("OtherFakeResource")),
         video_stream_adapter_(
@@ -117,9 +117,11 @@ class ResourceAdaptationProcessorTest : public ::testing::Test {
   }
 
   void SetInputStates(bool has_input, int fps, int frame_size) {
-    input_state_provider_.OnHasInputChanged(has_input);
-    input_state_provider_.SetInputFrameRateForTesting(fps);
-    input_state_provider_.OnFrameSizeObserved(frame_size);
+    VideoStreamInputState input_state;
+    input_state.set_has_input(has_input);
+    input_state.set_frames_per_second(fps);
+    input_state.set_frame_size_pixels(frame_size);
+    input_state_provider_.SetInputState(input_state);
   }
 
   void RestrictSource(VideoSourceRestrictions restrictions) {
@@ -146,7 +148,7 @@ class ResourceAdaptationProcessorTest : public ::testing::Test {
  protected:
   test::RunLoop main_thread_;
   testing::NiceMock<MockVideoStreamEncoderObserver> encoder_stats_observer_;
-  VideoStreamInputStateProvider input_state_provider_;
+  FakeVideoStreamInputStateProvider input_state_provider_;
   scoped_refptr<FakeResource> resource_;
   scoped_refptr<FakeResource> other_resource_;
   std::unique_ptr<VideoStreamAdapter> video_stream_adapter_;
@@ -167,8 +169,10 @@ TEST_F(ResourceAdaptationProcessorTest, InsufficientInput) {
   video_stream_adapter_->SetDegradationPreference(
       DegradationPreference::MAINTAIN_FRAMERATE);
   // Adaptation does not happen if input is insufficient.
-  // When frame size is missing (OnFrameSizeObserved not called yet).
-  input_state_provider_.OnHasInputChanged(true);
+  // When frame size is missing.
+  VideoStreamInputState input_state;
+  input_state.set_has_input(true);
+  input_state_provider_.SetInputState(input_state);
   resource_->SetUsageState(ResourceUsageState::kOveruse);
   EXPECT_EQ(0u, restrictions_listener_.restrictions_updated_count());
   // When "has input" is missing.

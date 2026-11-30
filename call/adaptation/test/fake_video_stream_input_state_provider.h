@@ -23,6 +23,7 @@ class FakeVideoStreamInputStateProvider : public VideoStreamInputStateProvider {
   FakeVideoStreamInputStateProvider();
   ~FakeVideoStreamInputStateProvider() override;
 
+  void SetInputState(VideoStreamInputState input_state);
   void SetInputState(
       int input_pixels,
       int input_fps,

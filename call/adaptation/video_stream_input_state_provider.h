@@ -11,8 +11,6 @@
 #ifndef CALL_ADAPTATION_VIDEO_STREAM_INPUT_STATE_PROVIDER_H_
 #define CALL_ADAPTATION_VIDEO_STREAM_INPUT_STATE_PROVIDER_H_
 
-#include <optional>
-
 #include "call/adaptation/encoder_settings.h"
 #include "call/adaptation/video_stream_input_state.h"
 #include "rtc_base/rate_tracker.h"
@@ -32,18 +30,12 @@ class VideoStreamInputStateProvider {
   void OnIncomingFrame();
   void OnEncoderSettingsChanged(const EncoderSettings& encoder_settings);
 
-  // Overrides the tracked input frame rate for testing. Pass std::nullopt to
-  // resume using the tracked rate.
-  void SetInputFrameRateForTesting(std::optional<int> fps);
-
   virtual VideoStreamInputState InputState();
 
  private:
   Clock* const clock_;
   Mutex mutex_;
   RateTracker input_frame_rate_tracker_ RTC_GUARDED_BY(mutex_);
-  std::optional<int> input_frame_rate_override_for_testing_
-      RTC_GUARDED_BY(mutex_);
   VideoStreamInputState input_state_ RTC_GUARDED_BY(mutex_);
 };
 

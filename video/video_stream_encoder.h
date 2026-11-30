@@ -167,10 +167,6 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
       scoped_refptr<Resource> reason,
       const VideoSourceRestrictions& unfiltered_restrictions) override;
 
-  void SetInputFrameRateForTesting(std::optional<int> fps) {
-    input_state_provider_.SetInputFrameRateForTesting(fps);
-  }
-
  private:
   class CadenceCallback : public FrameCadenceAdapterInterface::Callback {
    public:
@@ -612,10 +608,6 @@ class VideoStreamEncoder : public VideoStreamEncoderInterface,
       const VideoAdaptationCounters& adaptation_counters,
       scoped_refptr<Resource> reason,
       const VideoSourceRestrictions& unfiltered_restrictions) override;
-
-  void SetInputFrameRateForTesting(std::optional<int> fps) {
-    impl_->SetInputFrameRateForTesting(fps);
-  }
 
  private:
   std::unique_ptr<VideoStreamEncoderImpl> impl_;

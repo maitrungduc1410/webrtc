@@ -496,8 +496,6 @@ class VideoStreamEncoderUnderTest : public VideoStreamEncoder {
     time_controller_->AdvanceTime(TimeDelta::Zero());
   }
 
-  using VideoStreamEncoder::SetInputFrameRateForTesting;
-
   // Triggers resource usage measurements on the fake CPU resource.
   void TriggerCpuOveruse() {
     encoder_queue_ptr_->PostTask([this] {
@@ -1071,6 +1069,36 @@ class VideoStreamEncoderTest : public ::testing::Test {
     return ok;
   }
 
+  // Feeds 1 second of frames through `source` at `fps` so
+  // VideoStreamInputStateProvider's 1000ms RateTracker observes `fps`.
+  // Advances `time_controller_` and `timestamp_ms` accordingly.
+  void FeedFramesAtFps(test::FrameForwarder* source,
+                       int width,
+                       int height,
+                       int fps,
+                       int64_t& timestamp_ms) {
+    // Advance past any prior samples in the 1000ms RateTracker window.
+    AdvanceTime(TimeDelta::Millis(1100));
+    timestamp_ms += 1100;
+    const Timestamp start = time_controller_.GetClock()->CurrentTime();
+    const int64_t start_ts = timestamp_ms;
+    for (int i = 0; i < fps; ++i) {
+      int64_t offset_ms = (i * 1000) / fps;
+      TimeDelta delta = start + TimeDelta::Millis(offset_ms) -
+                        time_controller_.GetClock()->CurrentTime();
+      if (delta > TimeDelta::Zero()) {
+        AdvanceTime(delta);
+      }
+      timestamp_ms = start_ts + offset_ms;
+      source->IncomingCapturedFrame(CreateFrame(timestamp_ms, width, height));
+      video_stream_encoder_->WaitUntilTaskQueueIsIdle();
+    }
+    AdvanceTime(start + TimeDelta::Millis(1000) -
+                time_controller_.GetClock()->CurrentTime());
+    timestamp_ms = start_ts + 1000;
+    sink_.ResetEncodedFrameEvent();
+  }
+
   class TestEncoder : public test::FakeEncoder {
    public:
     explicit TestEncoder(const Environment& env) : FakeEncoder(env) {}
@@ -1606,6 +1634,8 @@ class VideoStreamEncoderTest : public ::testing::Test {
       MutexLock lock(&mutex_);
       rtp_timestamp_offsets_ = std::move(offsets);
     }
+
+    void ResetEncodedFrameEvent() { encoded_frame_event_.Reset(); }
 
    private:
     std::vector<uint32_t> GetRtpTimestampOffsets() const override {
@@ -3559,8 +3589,8 @@ TEST_F(VideoStreamEncoderTest, TestCpuDowngrades_BalancedMode) {
   video_encoder_config_.simulcast_layers[0].max_framerate = kFramerateFps;
   ConfigureEncoder(video_encoder_config_.Copy());
 
-  // We rely on the automatic resolution adaptation, but we handle framerate
-  // adaptation manually by mocking the stats proxy.
+  // We rely on automatic resolution adaptation and feed frames at the target
+  // framerate to drive VideoStreamInputStateProvider's input frame rate.
   video_source_.set_adaptation_enabled(true);
 
   // Enable BALANCED preference, no initial limitation.
@@ -3583,12 +3613,7 @@ TEST_F(VideoStreamEncoderTest, TestCpuDowngrades_BalancedMode) {
 
     // Simulate the framerate we've been asked to adapt to.
     const int fps = std::min(kFramerateFps, last_wants.max_framerate_fps);
-    const int frame_interval_ms = kNumMillisecsPerSec / fps;
-    video_stream_encoder_->SetInputFrameRateForTesting(fps);
-
-    video_source_.IncomingCapturedFrame(CreateFrame(t, kWidth, kHeight));
-    sink_.WaitForEncodedFrame(t);
-    t += frame_interval_ms;
+    FeedFramesAtFps(&video_source_, kWidth, kHeight, fps, t);
 
     video_stream_encoder_->TriggerCpuOveruse();
     EXPECT_THAT(
@@ -3616,12 +3641,7 @@ TEST_F(VideoStreamEncoderTest, TestCpuDowngrades_BalancedMode) {
 
     // Simulate the framerate we've been asked to adapt to.
     const int fps = std::min(kFramerateFps, last_wants.max_framerate_fps);
-    const int frame_interval_ms = kNumMillisecsPerSec / fps;
-    video_stream_encoder_->SetInputFrameRateForTesting(fps);
-
-    video_source_.IncomingCapturedFrame(CreateFrame(t, kWidth, kHeight));
-    sink_.WaitForEncodedFrame(t);
-    t += frame_interval_ms;
+    FeedFramesAtFps(&video_source_, kWidth, kHeight, fps, t);
 
     video_stream_encoder_->TriggerCpuUnderuse();
     EXPECT_THAT(
@@ -3654,18 +3674,13 @@ TEST_F(VideoStreamEncoderTest,
 
   int64_t ntp_time = kFrameIntervalMs;
 
-  // Force an input frame rate to be available, or the adaptation call won't
-  // know what framerate to adapt form.
   const int kInputFps = 30;
-  video_stream_encoder_->SetInputFrameRateForTesting(kInputFps);
-
   video_source_.set_adaptation_enabled(true);
   video_stream_encoder_->SetSource(&video_source_,
                                    DegradationPreference::MAINTAIN_RESOLUTION);
   EXPECT_THAT(video_source_.sink_wants(), UnlimitedSinkWants());
-  video_source_.IncomingCapturedFrame(
-      CreateFrame(ntp_time, kFrameWidth, kFrameHeight));
-  sink_.WaitForEncodedFrame(ntp_time);
+  FeedFramesAtFps(&video_source_, kFrameWidth, kFrameHeight, kInputFps,
+                  ntp_time);
   ntp_time += kFrameIntervalMs;
 
   // Trigger CPU overuse.
@@ -3795,10 +3810,11 @@ TEST_F(VideoStreamEncoderTest, SinkWantsStoredByDegradationPreference) {
   // Initially no degradation registered.
   EXPECT_THAT(new_video_source.sink_wants(), UnlimitedSinkWants());
 
-  // Force an input frame rate to be available, or the adaptation call won't
-  // know what framerate to adapt form.
+  // Feed frames so an input frame rate is available for adaptation.
   const int kInputFps = 30;
-  video_stream_encoder_->SetInputFrameRateForTesting(kInputFps);
+  FeedFramesAtFps(&new_video_source, kFrameWidth, kFrameHeight, kInputFps,
+                  frame_timestamp);
+  frame_timestamp += kFrameIntervalMs;
 
   video_stream_encoder_->TriggerCpuOveruse();
   new_video_source.IncomingCapturedFrame(
@@ -4201,7 +4217,7 @@ TEST_F(VideoStreamEncoderTest,
 
   const int kWidth = 1280;
   const int kHeight = 720;
-  int sequence = 1;
+  int64_t sequence = 1;
 
   // Enable BALANCED preference, no initial limitation.
   test::FrameForwarder source;
@@ -4231,11 +4247,9 @@ TEST_F(VideoStreamEncoderTest,
   EXPECT_FALSE(stats.cpu_limited_framerate);
   EXPECT_EQ(1, stats.number_of_cpu_adapt_changes);
 
-  // Force an input frame rate to be available, or the adaptation call won't
-  // know what framerate to adapt from.
-  video_stream_encoder_->SetInputFrameRateForTesting(30);
+  // Feed frames so an input frame rate is available for adaptation.
+  FeedFramesAtFps(&source, kWidth, kHeight, /*fps=*/30, sequence);
   video_stream_encoder_->TriggerCpuOveruse();
-  video_stream_encoder_->SetInputFrameRateForTesting(std::nullopt);
   source.IncomingCapturedFrame(CreateFrame(sequence, kWidth, kHeight));
   WaitForEncodedFrame(sequence++);
 
@@ -4263,7 +4277,7 @@ TEST_F(VideoStreamEncoderTest,
 
   const int kWidth = 1280;
   const int kHeight = 720;
-  int sequence = 1;
+  int64_t sequence = 1;
 
   video_source_.IncomingCapturedFrame(CreateFrame(sequence, kWidth, kHeight));
   WaitForEncodedFrame(sequence++);
@@ -4306,11 +4320,9 @@ TEST_F(VideoStreamEncoderTest,
   EXPECT_FALSE(stats.cpu_limited_framerate);
   EXPECT_EQ(1, stats.number_of_cpu_adapt_changes);
 
-  // Force an input frame rate to be available, or the adaptation call won't
-  // know what framerate to adapt from.
-  video_stream_encoder_->SetInputFrameRateForTesting(30);
+  // Feed frames so an input frame rate is available for adaptation.
+  FeedFramesAtFps(&new_video_source, kWidth, kHeight, /*fps=*/30, sequence);
   video_stream_encoder_->TriggerCpuOveruse();
-  video_stream_encoder_->SetInputFrameRateForTesting(std::nullopt);
 
   new_video_source.IncomingCapturedFrame(
       CreateFrame(sequence, kWidth, kHeight));
@@ -4336,9 +4348,8 @@ TEST_F(VideoStreamEncoderTest,
   EXPECT_EQ(2, stats.number_of_cpu_adapt_changes);
 
   // Try to trigger overuse. Should not succeed.
-  video_stream_encoder_->SetInputFrameRateForTesting(30);
+  FeedFramesAtFps(&new_video_source, kWidth, kHeight, /*fps=*/30, sequence);
   video_stream_encoder_->TriggerCpuOveruse();
-  video_stream_encoder_->SetInputFrameRateForTesting(std::nullopt);
 
   stats = stats_proxy_->GetStats();
   EXPECT_FALSE(stats.cpu_limited_resolution);
@@ -4915,17 +4926,18 @@ TEST_F(VideoStreamEncoderTest,
   video_stream_encoder_->OnBitrateUpdatedAndWaitForManagedResources(
       kTargetBitrate, kTargetBitrate, 0, 0, 0);
 
-  video_stream_encoder_->SetInputFrameRateForTesting(kInputFps);
-
+  int64_t timestamp_ms = 1;
   // Expect no scaling to begin with (preference: MAINTAIN_FRAMERATE).
-  video_source_.IncomingCapturedFrame(CreateFrame(1, kWidth, kHeight));
-  sink_.WaitForEncodedFrame(1);
+  video_source_.IncomingCapturedFrame(
+      CreateFrame(timestamp_ms, kWidth, kHeight));
+  sink_.WaitForEncodedFrame(timestamp_ms++);
   EXPECT_THAT(video_source_.sink_wants(), UnlimitedSinkWants());
 
   // Trigger adapt down, expect scaled down resolution.
   video_stream_encoder_->TriggerQualityLow();
-  video_source_.IncomingCapturedFrame(CreateFrame(2, kWidth, kHeight));
-  sink_.WaitForEncodedFrame(2);
+  video_source_.IncomingCapturedFrame(
+      CreateFrame(timestamp_ms, kWidth, kHeight));
+  sink_.WaitForEncodedFrame(timestamp_ms++);
   EXPECT_THAT(video_source_.sink_wants(),
               FpsUnlimitedResolutionMatches(Lt(kWidth * kHeight)));
 
@@ -4934,15 +4946,15 @@ TEST_F(VideoStreamEncoderTest,
   video_stream_encoder_->SetSourceAndWaitForRestrictionsUpdated(
       &new_video_source, DegradationPreference::MAINTAIN_RESOLUTION);
   // Give the encoder queue time to process the change in degradation preference
-  // by waiting for an encoded frame.
-  new_video_source.IncomingCapturedFrame(CreateFrame(3, kWidth, kHeight));
-  sink_.WaitForEncodedFrame(3);
+  // and establish an input frame rate.
+  FeedFramesAtFps(&new_video_source, kWidth, kHeight, kInputFps, timestamp_ms);
   EXPECT_THAT(new_video_source.sink_wants(), UnlimitedSinkWants());
 
   // Trigger adapt down, expect reduced framerate.
   video_stream_encoder_->TriggerQualityLow();
-  new_video_source.IncomingCapturedFrame(CreateFrame(4, kWidth, kHeight));
-  sink_.WaitForEncodedFrame(4);
+  new_video_source.IncomingCapturedFrame(
+      CreateFrame(++timestamp_ms, kWidth, kHeight));
+  sink_.WaitForEncodedFrame(timestamp_ms);
   EXPECT_THAT(new_video_source.sink_wants(),
               FpsMatchesResolutionMax(Lt(kInputFps)));
 
@@ -5240,11 +5252,8 @@ TEST_F(BalancedDegradationTest, AdaptDownTwiceIfMinFpsDiffLtThreshold) {
       "WebRTC-Video-BalancedDegradationSettings",
       "pixels:57600|129600|230400,fps:7|10|24,fps_diff:1|1|1");
 
-  // Force input frame rate.
   const int kInputFps = 24;
-  video_stream_encoder_->SetInputFrameRateForTesting(kInputFps);
-
-  InsertFrameAndWaitForEncoded();
+  FeedFramesAtFps(&source_, kWidth, kHeight, kInputFps, timestamp_ms_);
   EXPECT_THAT(source_.sink_wants(), UnlimitedSinkWants());
 
   // Trigger adapt down, expect scaled down framerate and resolution,
@@ -5261,11 +5270,8 @@ TEST_F(BalancedDegradationTest, AdaptDownOnceIfFpsDiffGeThreshold) {
       "WebRTC-Video-BalancedDegradationSettings",
       "pixels:57600|129600|230400,fps:7|10|24,fps_diff:1|1|1");
 
-  // Force input frame rate.
   const int kInputFps = 25;
-  video_stream_encoder_->SetInputFrameRateForTesting(kInputFps);
-
-  InsertFrameAndWaitForEncoded();
+  FeedFramesAtFps(&source_, kWidth, kHeight, kInputFps, timestamp_ms_);
   EXPECT_THAT(source_.sink_wants(), UnlimitedSinkWants());
 
   // Trigger adapt down, expect scaled down framerate only (640x360@24fps).
@@ -6456,7 +6462,9 @@ TEST_F(VideoStreamEncoderTest, OveruseDetectorUpdatedOnReconfigureAndAdaption) {
                                    DegradationPreference::MAINTAIN_RESOLUTION);
 
   // Insert a single frame, triggering initial configuration.
-  source.IncomingCapturedFrame(CreateFrame(1, kFrameWidth, kFrameHeight));
+  int64_t timestamp_ms = 1;
+  source.IncomingCapturedFrame(
+      CreateFrame(timestamp_ms++, kFrameWidth, kFrameHeight));
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
 
   EXPECT_EQ(
@@ -6478,7 +6486,7 @@ TEST_F(VideoStreamEncoderTest, OveruseDetectorUpdatedOnReconfigureAndAdaption) {
       kFramerate);
 
   // Trigger overuse, max framerate should be reduced.
-  video_stream_encoder_->SetInputFrameRateForTesting(kFramerate);
+  FeedFramesAtFps(&source, kFrameWidth, kFrameHeight, kFramerate, timestamp_ms);
   video_stream_encoder_->TriggerCpuOveruse();
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
   int adapted_framerate =
@@ -6486,8 +6494,9 @@ TEST_F(VideoStreamEncoderTest, OveruseDetectorUpdatedOnReconfigureAndAdaption) {
   EXPECT_LT(adapted_framerate, kFramerate);
 
   // Trigger underuse, max framerate should go back to codec configured fps.
-  // Set extra low fps, to make sure it's actually reset, not just incremented.
-  video_stream_encoder_->SetInputFrameRateForTesting(adapted_framerate / 2);
+  // Feed extra low fps, to make sure it's actually reset, not just incremented.
+  FeedFramesAtFps(&source, kFrameWidth, kFrameHeight, adapted_framerate / 2,
+                  timestamp_ms);
   video_stream_encoder_->TriggerCpuUnderuse();
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
   EXPECT_EQ(
@@ -6515,7 +6524,9 @@ TEST_F(VideoStreamEncoderTest,
   test::FillEncoderConfiguration(kVideoCodecVP8, 1, &video_encoder_config);
   video_encoder_config.simulcast_layers[0].max_framerate = kLowFramerate;
   video_encoder_config.max_bitrate_bps = kTargetBitrate.bps();
-  source.IncomingCapturedFrame(CreateFrame(1, kFrameWidth, kFrameHeight));
+  int64_t timestamp_ms = 1;
+  source.IncomingCapturedFrame(
+      CreateFrame(timestamp_ms++, kFrameWidth, kFrameHeight));
   video_stream_encoder_->ConfigureEncoder(video_encoder_config.Copy(),
                                           kMaxPayloadLength);
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
@@ -6525,7 +6536,8 @@ TEST_F(VideoStreamEncoderTest,
       kLowFramerate);
 
   // Trigger overuse, max framerate should be reduced.
-  video_stream_encoder_->SetInputFrameRateForTesting(kLowFramerate);
+  FeedFramesAtFps(&source, kFrameWidth, kFrameHeight, kLowFramerate,
+                  timestamp_ms);
   video_stream_encoder_->TriggerCpuOveruse();
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
   int adapted_framerate =
@@ -6535,7 +6547,8 @@ TEST_F(VideoStreamEncoderTest,
   // Reconfigure the encoder with a new (higher max framerate), max fps should
   // still respect the adaptation.
   video_encoder_config.simulcast_layers[0].max_framerate = kHighFramerate;
-  source.IncomingCapturedFrame(CreateFrame(2, kFrameWidth, kFrameHeight));
+  source.IncomingCapturedFrame(
+      CreateFrame(++timestamp_ms, kFrameWidth, kFrameHeight));
   video_stream_encoder_->ConfigureEncoder(std::move(video_encoder_config),
                                           kMaxPayloadLength);
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
@@ -6545,7 +6558,8 @@ TEST_F(VideoStreamEncoderTest,
       adapted_framerate);
 
   // Trigger underuse, max framerate should go back to codec configured fps.
-  video_stream_encoder_->SetInputFrameRateForTesting(adapted_framerate);
+  FeedFramesAtFps(&source, kFrameWidth, kFrameHeight, adapted_framerate,
+                  timestamp_ms);
   video_stream_encoder_->TriggerCpuUnderuse();
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
   EXPECT_EQ(
@@ -6572,7 +6586,9 @@ TEST_F(VideoStreamEncoderTest,
   test::FillEncoderConfiguration(kVideoCodecVP8, 1, &video_encoder_config);
   video_encoder_config.simulcast_layers[0].max_framerate = kFramerate;
   video_encoder_config.max_bitrate_bps = kTargetBitrate.bps();
-  source.IncomingCapturedFrame(CreateFrame(1, kFrameWidth, kFrameHeight));
+  int64_t timestamp_ms = 1;
+  source.IncomingCapturedFrame(
+      CreateFrame(timestamp_ms++, kFrameWidth, kFrameHeight));
   video_stream_encoder_->ConfigureEncoder(std::move(video_encoder_config),
                                           kMaxPayloadLength);
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
@@ -6582,7 +6598,7 @@ TEST_F(VideoStreamEncoderTest,
       kFramerate);
 
   // Trigger overuse, max framerate should be reduced.
-  video_stream_encoder_->SetInputFrameRateForTesting(kFramerate);
+  FeedFramesAtFps(&source, kFrameWidth, kFrameHeight, kFramerate, timestamp_ms);
   video_stream_encoder_->TriggerCpuOveruse();
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
   int adapted_framerate =

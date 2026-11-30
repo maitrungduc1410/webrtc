@@ -62,18 +62,10 @@ void VideoStreamInputStateProvider::OnEncoderSettingsChanged(
           : std::nullopt);
 }
 
-void VideoStreamInputStateProvider::SetInputFrameRateForTesting(
-    std::optional<int> fps) {
-  MutexLock lock(&mutex_);
-  input_frame_rate_override_for_testing_ = fps;
-}
-
 VideoStreamInputState VideoStreamInputStateProvider::InputState() {
   MutexLock lock(&mutex_);
   int input_fps = 0;
-  if (input_frame_rate_override_for_testing_.has_value()) {
-    input_fps = *input_frame_rate_override_for_testing_;
-  } else if (clock_ != nullptr) {
+  if (clock_ != nullptr) {
     input_fps = static_cast<int>(
         std::round(input_frame_rate_tracker_.Rate(clock_->CurrentTime())));
   }

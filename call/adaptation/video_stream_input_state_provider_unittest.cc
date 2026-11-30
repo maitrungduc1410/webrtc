@@ -44,7 +44,13 @@ TEST(VideoStreamInputStateProviderTest, ValuesSet) {
   VideoStreamInputStateProvider input_state_provider(&clock);
   input_state_provider.OnHasInputChanged(true);
   input_state_provider.OnFrameSizeObserved(42);
-  input_state_provider.SetInputFrameRateForTesting(123);
+  const Timestamp start = clock.CurrentTime();
+  for (int i = 0; i < 123; ++i) {
+    clock.AdvanceTime(start + TimeDelta::Millis((i * 1000) / 123) -
+                      clock.CurrentTime());
+    input_state_provider.OnIncomingFrame();
+  }
+  clock.AdvanceTime(start + TimeDelta::Seconds(1) - clock.CurrentTime());
   VideoEncoder::EncoderInfo encoder_info;
   encoder_info.scaling_settings.min_pixels_per_frame = 1337;
   VideoEncoderConfig encoder_config;
