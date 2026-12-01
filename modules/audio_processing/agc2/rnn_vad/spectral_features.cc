@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <numeric>
 #include <span>
@@ -78,9 +79,10 @@ void ComputeWindowedForwardFft(
     Pffft* fft) {
   RTC_DCHECK_EQ(frame.size(), 2 * half_window.size());
   // Apply windowing.
-  auto in = fft_input_buffer->GetView();
-  for (int i = 0, j = kFrameSize20ms24kHz - 1; SafeLt(i, half_window.size());
-       ++i, --j) {
+  std::span<float, kFrameSize20ms24kHz> in =
+      fft_input_buffer->GetView().first<kFrameSize20ms24kHz>();
+  for (size_t i = 0; i < half_window.size(); ++i) {
+    const size_t j = kFrameSize20ms24kHz - 1 - i;
     in[i] = frame[i] * half_window[i];
     in[j] = frame[j] * half_window[i];
   }

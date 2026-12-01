@@ -66,10 +66,7 @@ rtc_library("rnn_vad_lp_residual") {
     "lp_residual.cc",
     "lp_residual.h",
   ]
-  deps = [
-    "../../../../rtc_base:checks",
-    "../../../../rtc_base:safe_compare",
-  ]
+  deps = [ "../../../../rtc_base:checks" ]
 }
 
 rtc_library("rnn_vad_layers") {

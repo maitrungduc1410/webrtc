@@ -13,11 +13,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <numeric>
 #include <span>
 
 #include "rtc_base/checks.h"
-#include "rtc_base/numerics/safe_compare.h"
 
 namespace webrtc {
 namespace rnn_vad {
@@ -116,8 +116,9 @@ void ComputeAndPostProcessLpcCoefficients(
 void ComputeLpResidual(std::span<const float, kNumLpcCoefficients> lpc_coeffs,
                        std::span<const float> x,
                        std::span<float> y) {
-  RTC_DCHECK_GT(x.size(), kNumLpcCoefficients);
-  RTC_DCHECK_EQ(x.size(), y.size());
+  // The CHECKs let the compiler deduce span sizes and drop bounds checks on [].
+  RTC_CHECK_GT(x.size(), kNumLpcCoefficients);
+  RTC_CHECK_EQ(x.size(), y.size());
   // The code below implements the following operation:
   // y[i] = x[i] + dot_product({x[i], ..., x[i - kNumLpcCoefficients + 1]},
   //                           lpc_coeffs)
@@ -128,7 +129,7 @@ void ComputeLpResidual(std::span<const float, kNumLpcCoefficients> lpc_coeffs,
   }
   // Regular case.
   auto last = x.rend();
-  for (int i = kNumLpcCoefficients; SafeLt(i, y.size()); ++i, --last) {
+  for (size_t i = kNumLpcCoefficients; i < y.size(); ++i, --last) {
     y[i] = std::inner_product(last - kNumLpcCoefficients, last,
                               lpc_coeffs.begin(), x[i]);
   }
