@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "api/field_trials.h"
 #include "api/test/simulated_network.h"
 #include "audio/test/audio_end_to_end_test.h"
 #include "call/audio_receive_stream.h"
@@ -25,6 +26,7 @@ namespace test {
 using NackTest = CallTest;
 
 TEST_F(NackTest, ShouldNackInLossyNetwork) {
+  field_trials().Set("WebRTC-SameSsrcRetransmission", "Enabled");
   class NackTest : public AudioEndToEndTest {
    public:
     const int kTestDurationMs = 2000;

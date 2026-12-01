@@ -299,9 +299,10 @@ class RtpRtcpModule : public RtcpPacketTypeCounterObserver,
 
 class RtpRtcpImpl2Test : public ::testing::Test {
  protected:
-  RtpRtcpImpl2Test()
+  explicit RtpRtcpImpl2Test(absl::string_view field_trials = "")
       : time_controller_(Timestamp::Micros(133590000000000)),
-        env_(CreateTestEnvironment({.time = &time_controller_})),
+        env_(CreateTestEnvironment(
+            {.field_trials = field_trials, .time = &time_controller_})),
         sender_(env_, /*is_sender=*/true),
         receiver_(env_, /*is_sender=*/false) {}
 
@@ -415,7 +416,13 @@ class RtpRtcpImpl2Test : public ::testing::Test {
   }
 };
 
-TEST_F(RtpRtcpImpl2Test, RetransmitsAllLayers) {
+class RtpRtcpImpl2SameSsrcRetransmissionTest : public RtpRtcpImpl2Test {
+ protected:
+  RtpRtcpImpl2SameSsrcRetransmissionTest()
+      : RtpRtcpImpl2Test("WebRTC-SameSsrcRetransmission/Enabled/") {}
+};
+
+TEST_F(RtpRtcpImpl2SameSsrcRetransmissionTest, RetransmitsAllLayers) {
   // Send frames.
   EXPECT_EQ(0, sender_.RtpSent());
   EXPECT_TRUE(SendFrame(&sender_, sender_video_.get(),

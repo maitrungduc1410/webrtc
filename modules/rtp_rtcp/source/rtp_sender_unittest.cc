@@ -108,9 +108,10 @@ uint32_t ToRtpTimestamp(Timestamp time) {
 
 class RtpSenderTest : public ::testing::Test {
  protected:
-  RtpSenderTest()
+  explicit RtpSenderTest(absl::string_view field_trials = "")
       : time_controller_(Timestamp::Millis(kStartTime)),
-        env_(CreateTestEnvironment({.time = &time_controller_})),
+        env_(CreateTestEnvironment(
+            {.field_trials = field_trials, .time = &time_controller_})),
         retransmission_rate_limiter_(&env_.clock(), 1000),
         flexfec_sender_(env_,
                         0,
@@ -359,7 +360,14 @@ TEST_F(RtpSenderTest, SendToNetworkForwardsPacketsToPacer) {
   rtp_sender_->EnqueuePackets(std::move(packets));
 }
 
-TEST_F(RtpSenderTest, ReSendPacketForwardsPacketsToPacer) {
+class RtpSenderSameSsrcRetransmissionTest : public RtpSenderTest {
+ protected:
+  RtpSenderSameSsrcRetransmissionTest()
+      : RtpSenderTest("WebRTC-SameSsrcRetransmission/Enabled/") {}
+};
+
+TEST_F(RtpSenderSameSsrcRetransmissionTest,
+       ReSendPacketForwardsPacketsToPacer) {
   packet_history_->SetStorePacketsStatus(
       RtpPacketHistory::StorageMode::kStoreAndCull, 10);
   Timestamp now = env_.clock().CurrentTime();
@@ -1036,8 +1044,7 @@ TEST_F(RtpSenderTest, DontCountVolatileExtensionsIntoOverhead) {
 }
 
 TEST_F(RtpSenderTest, SendPacketHandlesRetransmissionHistory) {
-  packet_history_->SetStorePacketsStatus(
-      RtpPacketHistory::StorageMode::kStoreAndCull, 10);
+  EnableRtx();
 
   // Ignore calls to EnqueuePackets() for this test.
   EXPECT_CALL(mock_paced_sender_, EnqueuePackets).WillRepeatedly(Return());
@@ -1066,8 +1073,8 @@ TEST_F(RtpSenderTest, SendPacketHandlesRetransmissionHistory) {
 }
 
 TEST_F(RtpSenderTest, MarksRetransmittedPackets) {
-  packet_history_->SetStorePacketsStatus(
-      RtpPacketHistory::StorageMode::kStoreAndCull, 10);
+  EnableRtx();
+  EXPECT_TRUE(rtp_sender_->AllowsRetransmission());
 
   // Build a media packet and put in the packet history.
   std::unique_ptr<RtpPacketToSend> packet =
@@ -1385,7 +1392,7 @@ TEST_F(RtpSenderTest, IgnoresNackAfterDisablingMedia) {
   EXPECT_LT(rtp_sender_->ReSendPacket(kSeqNum), 0);
 }
 
-TEST_F(RtpSenderTest, DoesntFecProtectRetransmissions) {
+TEST_F(RtpSenderSameSsrcRetransmissionTest, DoesntFecProtectRetransmissions) {
   // Set up retranmission without RTX, so that a plain copy of the old packet is
   // re-sent instead.
   const TimeDelta kRtt = TimeDelta::Millis(10);
@@ -1461,6 +1468,27 @@ TEST_F(RtpSenderTest, MarksPacketsWithKeyframeStatus) {
 
     time_controller_.AdvanceTime(TimeDelta::Millis(33));
   }
+}
+
+TEST_F(RtpSenderTest, SameSsrcRetransmissionDisabledByDefault) {
+  EXPECT_FALSE(rtp_sender_->AllowsRetransmission());
+
+  EXPECT_CALL(mock_paced_sender_,
+              EnqueuePackets(ElementsAre(Pointee(
+                  Property(&RtpPacketToSend::allow_retransmission, false)))));
+  SendGenericPacket();
+
+  packet_history_->SetStorePacketsStatus(
+      RtpPacketHistory::StorageMode::kStoreAndCull, 10);
+  const Timestamp now = env_.clock().CurrentTime();
+  auto packet = BuildRtpPacket(kPayload, kMarkerBit, kTimestamp, now);
+  packet->set_allow_retransmission(true);
+  sequencer_->Sequence(*packet);
+  packet_history_->PutRtpPacket(std::move(packet), now);
+
+  EXPECT_CALL(mock_paced_sender_, EnqueuePackets).Times(0);
+  EXPECT_EQ(rtp_sender_->ReSendPacket(kSeqNum), 0);
+  rtp_sender_->OnReceivedNack({kSeqNum}, /*avg_rtt=*/10);
 }
 
 }  // namespace webrtc

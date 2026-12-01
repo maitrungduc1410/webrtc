@@ -232,6 +232,8 @@ RTPSender::RTPSender(const Environment& env,
                      RtpPacketSender* packet_sender)
     : clock_(&env.clock()),
       audio_configured_(config.audio),
+      allow_same_ssrc_retransmission_(
+          env.field_trials().IsEnabled("WebRTC-SameSsrcRetransmission")),
       ssrc_(config.local_media_ssrc),
       rtx_ssrc_(config.rtx_send_ssrc),
       flexfec_ssrc_(config.fec_generator ? config.fec_generator->FecSsrc()
@@ -316,7 +318,15 @@ size_t RTPSender::MaxRtpPacketSize() const {
   return max_packet_size_;
 }
 
+bool RTPSender::AllowsRetransmission() const {
+  const bool rtx = (RtxStatus() & kRtxRetransmitted) > 0;
+  return rtx || allow_same_ssrc_retransmission_;
+}
+
 int32_t RTPSender::ReSendPacket(uint16_t packet_id) {
+  if (!AllowsRetransmission()) {
+    return 0;
+  }
   int32_t packet_size = 0;
   const bool rtx = (RtxStatus() & kRtxRetransmitted) > 0;
 
@@ -387,6 +397,9 @@ void RTPSender::OnReceivedAckOnRtxSsrc(
 void RTPSender::OnReceivedNack(
     const std::vector<uint16_t>& nack_sequence_numbers,
     int64_t avg_rtt) {
+  if (!AllowsRetransmission()) {
+    return;
+  }
   packet_history_->SetRtt(TimeDelta::Millis(5 + avg_rtt));
   for (uint16_t seq_no : nack_sequence_numbers) {
     const int32_t bytes_sent = ReSendPacket(seq_no);
@@ -517,12 +530,16 @@ void RTPSender::EnqueuePackets(
     std::vector<std::unique_ptr<RtpPacketToSend>> packets) {
   RTC_DCHECK(!packets.empty());
   Timestamp now = clock_->CurrentTime();
+  const bool allow_retransmission = AllowsRetransmission();
   for (auto& packet : packets) {
     RTC_DCHECK(packet);
     RTC_CHECK(packet->packet_type().has_value())
         << "Packet type must be set before sending.";
     if (packet->capture_time() <= Timestamp::Zero()) {
       packet->set_capture_time(now);
+    }
+    if (!allow_retransmission) {
+      packet->set_allow_retransmission(false);
     }
   }
 

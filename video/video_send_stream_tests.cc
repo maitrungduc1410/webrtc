@@ -1108,6 +1108,7 @@ void VideoSendStreamTest::TestNackRetransmission(
 }
 
 TEST_F(VideoSendStreamTest, RetransmitsNack) {
+  field_trials().Set("WebRTC-SameSsrcRetransmission", "Enabled");
   // Normal NACKs should use the send SSRC.
   TestNackRetransmission(test::VideoTestConstants::kVideoSendSsrcs[0],
                          test::VideoTestConstants::kVideoSendSsrcs[0],
