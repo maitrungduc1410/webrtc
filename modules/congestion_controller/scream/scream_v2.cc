@@ -120,19 +120,17 @@ TimeDelta ScreamV2::ReactionInterval() const {
 }
 
 double ScreamV2::ScaleBackoff(double backoff, DataSize data_in_flight) const {
-  if (params_.use_spec_backoff.Get()) {
-    // 4.5.3. Reference window undershoot at congestion.
-    // Reduce backoff when target bitrate is lower than the acknowledged rate;
-    // this may be an indication that the target rate is already reduced due to
-    // an increased RTT.
-    if (received_rate_.IsFinite() &&
-        target_rate_ < params_.acked_bitrate_margin.Get() * received_rate_) {
-      if (params_.inhibit_backoff_if_data_in_flight_decreases.Get() &&
-          data_in_flight < data_in_flight_prev_) {
-        backoff = 0.0;
-      } else {
-        backoff *= params_.backoff_scale_low_target_rate.Get();
-      }
+  // 4.5.3. Reference window undershoot at congestion.
+  // Reduce backoff when target bitrate is lower than the acknowledged rate;
+  // this may be an indication that the target rate is already reduced due to
+  // an increased RTT.
+  if (received_rate_.IsFinite() &&
+      target_rate_ < params_.acked_bitrate_margin.Get() * received_rate_) {
+    if (params_.inhibit_backoff_if_data_in_flight_decreases.Get() &&
+        data_in_flight < data_in_flight_prev_) {
+      backoff = 0.0;
+    } else {
+      backoff *= params_.backoff_scale_low_target_rate.Get();
     }
   }
   return backoff / std::max(1.0, (delay_based_congestion_control_.rtt() +
@@ -173,17 +171,10 @@ void ScreamV2::UpdateRefWindow(const ScreamFeedback& parsed) {
   TimeDelta min_reaction_interval =
       std::min(delay_based_congestion_control_.rtt(), ReactionInterval());
 
-  bool is_virtual_ce = false;
-  if (params_.use_spec_backoff.Get()) {
-    if (time_since_last_reaction >= min_reaction_interval && !is_loss &&
-        !is_ce && delay_based_congestion_control_.l4s_alpha_v() > 0.0 &&
-        delay_based_congestion_control_.queue_delay() >=
-            queue_delay_avg_prev_) {
-      is_virtual_ce = true;
-    }
-  } else {
-    is_virtual_ce = delay_based_congestion_control_.l4s_alpha_v() > 0.0;
-  }
+  bool is_virtual_ce =
+      time_since_last_reaction >= min_reaction_interval && !is_loss && !is_ce &&
+      delay_based_congestion_control_.l4s_alpha_v() > 0.0 &&
+      delay_based_congestion_control_.queue_delay() >= queue_delay_avg_prev_;
 
   DataSize previous_ref_window = ref_window_;
 
@@ -201,30 +192,6 @@ void ScreamV2::UpdateRefWindow(const ScreamFeedback& parsed) {
         // This is complemented with a scale down of the reference window
         // increase
         backoff *= ref_window_scale_factor_close_to_ref_window_i();
-        if (!params_.reduce_jitter.Get()) {
-          // Counterbalance the limitation in reference window increase when the
-          // queue delay varies. This helps to avoid starvation in the presence
-          // of competing TCP Prague flows.
-          backoff *= std::max(
-              0.1, delay_based_congestion_control_
-                       .ref_window_scale_factor_due_to_avg_min_delay());
-        }
-      }
-
-      if (time_since_last_reaction.IsFinite() &&
-          time_since_last_reaction >
-              params_.number_of_rtts_between_reset_ref_window_i_on_congestion
-                      .Get() *
-                  std::max(params_.virtual_rtt.Get(),
-                           delay_based_congestion_control_.rtt()) &&
-          max_data_in_flight_prev_rtt_ > DataSize::Zero()) {
-        // A long time(> 100 RTTs) since last congested because
-        // link throughput exceeds max video bitrate.
-        // There is a certain risk that ref_wnd has increased way above
-        // bytes in flight, so we reduce it here to get it better on
-        // track and thus the congestion episode is shortened.
-        ref_window_ = std::clamp(max_data_in_flight_prev_rtt_,
-                                 params_.min_ref_window.Get(), ref_window_);
       }
     } else if (is_virtual_ce) {  // Back off due to delay
       backoff =
@@ -244,10 +211,9 @@ void ScreamV2::UpdateRefWindow(const ScreamFeedback& parsed) {
     ref_window_ = (1.0 - backoff) * ref_window_;
   }
 
-  if (params_.use_spec_backoff.Get() &&
-      (last_reaction_to_congestion_time_ == parsed.feedback_time ||
-       parsed.feedback_time - last_queue_delay_avg_check_time_ >=
-           min_reaction_interval)) {
+  if (last_reaction_to_congestion_time_ == parsed.feedback_time ||
+      parsed.feedback_time - last_queue_delay_avg_check_time_ >=
+          min_reaction_interval) {
     queue_delay_avg_prev_ = delay_based_congestion_control_.queue_delay();
     data_in_flight_prev_ = parsed.data_in_flight;
     last_queue_delay_avg_check_time_ = parsed.feedback_time;
@@ -283,41 +249,18 @@ void ScreamV2::UpdateRefWindow(const ScreamFeedback& parsed) {
                    0.0, 1.0);
     // Limit increase when close to the last inflection point.
     increase_scale_factor *= ref_window_scale_factor_close_to_ref_window_i();
-    if (params_.reduce_jitter.Get()) {
-      // When queue delay is increasing
-      // (`ref_window_scale_factor_due_to_latency_difference() < 1.0`),
-      // multiplicative increase is restricted just as if congestion occurred
-      // recently.
-      post_congestion_scale *=
-          delay_based_congestion_control_
-              .ref_window_scale_factor_due_to_latency_difference();
-      // Scale the increment by 0.25 to 1.0 on how much the queue delay varies.
-      increase_scale_factor *=
-          1.0 /
-          (4.0 -
-           3.0 * delay_based_congestion_control_
-                     .ref_window_scale_factor_due_to_latency_difference());
-    } else {
-      // Put a additional restriction on reference window growth if rtt varies a
-      // lot.
-      // Better to enforce a slow increase in reference window and get
-      // a more stable bitrate.
-      if (params_.use_min_delay_scale_on_increase.Get()) {
-        increase_scale_factor =
-            increase_scale_factor *
-            std::min(delay_based_congestion_control_
-                         .ref_window_scale_factor_due_to_avg_min_delay(),
-                     delay_based_congestion_control_
+    // When queue delay is increasing
+    // (`ref_window_scale_factor_due_to_latency_difference() < 1.0`),
+    // multiplicative increase is restricted just as if congestion occurred
+    // recently.
+    post_congestion_scale *=
+        delay_based_congestion_control_
+            .ref_window_scale_factor_due_to_latency_difference();
+    // Scale the increment by 0.25 to 1.0 on how much the queue delay varies.
+    increase_scale_factor *=
+        1.0 /
+        (4.0 - 3.0 * delay_based_congestion_control_
                          .ref_window_scale_factor_due_to_latency_difference());
-      } else {
-        increase_scale_factor =
-            increase_scale_factor *
-            (delay_based_congestion_control_
-                 .ref_window_scale_factor_due_to_avg_min_delay() *
-             delay_based_congestion_control_
-                 .ref_window_scale_factor_due_to_latency_difference());
-      }
-    }
     double multiplicative_scale =
         1.0 + (ref_window_multiplicative_scale_factor() - 1.0) *
                   post_congestion_scale;
@@ -342,10 +285,8 @@ void ScreamV2::UpdateRefWindow(const ScreamFeedback& parsed) {
     const TimeDelta max_of_virtual_and_smoothed_rtt = std::max(
         params_.virtual_rtt.Get(), delay_based_congestion_control_.rtt());
     DataSize min_ref_window_for_update =
-        params_.reduce_jitter.Get()
-            ? std::max(ref_window_lowest_ + params_.max_segment_size.Get(),
-                       ref_window_lowest_ * 1.05)
-            : ref_window_lowest_ * 1.05;
+        std::max(ref_window_lowest_ + params_.max_segment_size.Get(),
+                 ref_window_lowest_ * 1.05);
     if (previous_ref_window > min_ref_window_for_update ||
         parsed.feedback_time - last_ref_window_i_update_time_ >
             params_.ref_window_i_update_max_hold_rtts.Get() *
@@ -372,13 +313,8 @@ void ScreamV2::UpdateRefWindow(const ScreamFeedback& parsed) {
 
 DataSize ScreamV2::max_data_in_flight() const {
   // 4.3.1. Send Window Calculation
-  double delay_scale =
-      params_.reduce_jitter.Get()
-          ? delay_based_congestion_control_
-                .ref_window_scale_factor_due_to_latency_difference()
-          : delay_based_congestion_control_
-                .ref_window_scale_factor_due_to_avg_min_delay(
-                    /*allow_zero=*/true);
+  double delay_scale = delay_based_congestion_control_
+                           .ref_window_scale_factor_due_to_latency_difference();
   double ref_window_overhead = params_.ref_window_overhead_min.Get() +
                                (params_.ref_window_overhead_max.Get() -
                                 params_.ref_window_overhead_min.Get()) *

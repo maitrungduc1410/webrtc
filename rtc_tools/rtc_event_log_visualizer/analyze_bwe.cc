@@ -692,10 +692,6 @@ void CreateScreamSimulationDelayGraph(const ParsedRtcEventLog& parsed_log,
                                       Plot* plot) {
   TimeSeries smoothed_rtt_series("Smoothed RTT", LineStyle::kStep);
   TimeSeries queue_delay_series("Queue delay", LineStyle::kStep);
-  TimeSeries queue_delay_min_avg_series("Queue delay min avg",
-                                        LineStyle::kStep);
-  TimeSeries latency_difference_avg_series("Latency difference avg",
-                                           LineStyle::kStep);
   TimeSeries qdelay_short_avg_series("Queue delay short avg", LineStyle::kStep);
   TimeSeries qdelay_long_avg_series("Queue delay long avg", LineStyle::kStep);
 
@@ -712,14 +708,6 @@ void CreateScreamSimulationDelayGraph(const ParsedRtcEventLog& parsed_log,
       queue_delay_series.points.emplace_back(config.GetCallTimeSec(state.time),
                                              state.queue_delay.ms());
     }
-    if (state.queue_delay_min_avg.IsFinite()) {
-      queue_delay_min_avg_series.points.emplace_back(
-          config.GetCallTimeSec(state.time), state.queue_delay_min_avg.ms());
-    }
-    if (state.latency_difference_avg.IsFinite()) {
-      latency_difference_avg_series.points.emplace_back(
-          config.GetCallTimeSec(state.time), state.latency_difference_avg.ms());
-    }
     if (state.qdelay_short_avg.IsFinite()) {
       qdelay_short_avg_series.points.emplace_back(
           config.GetCallTimeSec(state.time), state.qdelay_short_avg.ms());
@@ -731,8 +719,6 @@ void CreateScreamSimulationDelayGraph(const ParsedRtcEventLog& parsed_log,
   }
   plot->AppendTimeSeries(std::move(smoothed_rtt_series));
   plot->AppendTimeSeries(std::move(queue_delay_series));
-  plot->AppendTimeSeriesIfNotEmpty(std::move(queue_delay_min_avg_series));
-  plot->AppendTimeSeriesIfNotEmpty(std::move(latency_difference_avg_series));
   plot->AppendTimeSeriesIfNotEmpty(std::move(qdelay_short_avg_series));
   plot->AppendTimeSeriesIfNotEmpty(std::move(qdelay_long_avg_series));
 
@@ -884,8 +870,6 @@ void CreateScreamSimulationRatiosGraph(const ParsedRtcEventLog& parsed_log,
   TimeSeries l4s_alpha_v_series("L4sAlphaV", LineStyle::kStep);
   TimeSeries loss_congestion_level_series("LossCongestionLevel",
                                           LineStyle::kStep);
-  TimeSeries ref_window_scale_factor_due_to_min_delay_variation(
-      "RefWindowScaleFactorDueToAvgMinQueueDelay", LineStyle::kStep);
   TimeSeries ref_window_scale_factor_due_to_latency_difference(
       "RefWindowScaleFactorDueToAvgLatencyDifference", LineStyle::kStep);
   TimeSeries ref_window_scale_factor_close_to_ref_window_i(
@@ -904,11 +888,6 @@ void CreateScreamSimulationRatiosGraph(const ParsedRtcEventLog& parsed_log,
                                            state.l4s_alpha_v);
     loss_congestion_level_series.points.emplace_back(
         config.GetCallTimeSec(state.time), state.loss_congestion_level);
-    if (state.ref_window_scale_factor_due_to_avg_min_delay.has_value()) {
-      ref_window_scale_factor_due_to_min_delay_variation.points.emplace_back(
-          config.GetCallTimeSec(state.time),
-          *state.ref_window_scale_factor_due_to_avg_min_delay);
-    }
     ref_window_scale_factor_due_to_latency_difference.points.emplace_back(
         config.GetCallTimeSec(state.time),
         state.ref_window_scale_factor_due_to_latency_difference);
@@ -922,8 +901,6 @@ void CreateScreamSimulationRatiosGraph(const ParsedRtcEventLog& parsed_log,
   plot->AppendTimeSeries(std::move(l4s_alpha_series));
   plot->AppendTimeSeries(std::move(l4s_alpha_v_series));
   plot->AppendTimeSeries(std::move(loss_congestion_level_series));
-  plot->AppendTimeSeriesIfNotEmpty(
-      std::move(ref_window_scale_factor_due_to_min_delay_variation));
   plot->AppendTimeSeries(
       std::move(ref_window_scale_factor_due_to_latency_difference));
   plot->AppendTimeSeries(

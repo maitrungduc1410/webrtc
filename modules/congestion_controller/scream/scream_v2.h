@@ -120,20 +120,16 @@ class ScreamV2 {
         ref_window_ > *ref_window_i_
             ? scale_factor * (ref_window_ - *ref_window_i_) / *ref_window_i_
             : scale_factor * (*ref_window_i_ - ref_window_) / *ref_window_i_;
-    if (params_.reduce_jitter.Get()) {
-      scl = std::clamp(scl * scl, 0.2, 1.0);
-      // Restrict `ref_window_` increase when `ref_window_` has grown past the
-      // last inflection point `ref_window_i_` (but is still close to it, i.e.
-      // `scl < 1.0`) and queue delay is increasing.
-      if (ref_window_ > *ref_window_i_ && scl < 1.0) {
-        scl = std::max(
-            0.2,
-            scl * delay_based_congestion_control_
-                      .ref_window_scale_factor_due_to_latency_difference());
-      }
-      return scl;
+    scl = std::clamp(scl * scl, 0.2, 1.0);
+    // Restrict `ref_window_` increase when `ref_window_` has grown past the
+    // last inflection point `ref_window_i_` (but is still close to it, i.e.
+    // `scl < 1.0`) and queue delay is increasing.
+    if (ref_window_ > *ref_window_i_ && scl < 1.0) {
+      scl = std::max(
+          0.2, scl * delay_based_congestion_control_
+                         .ref_window_scale_factor_due_to_latency_difference());
     }
-    return std::clamp(scl * scl, 0.25, 1.0);
+    return scl;
   }
 
   // Scale factor for reference window increase. (4.2.2.2)

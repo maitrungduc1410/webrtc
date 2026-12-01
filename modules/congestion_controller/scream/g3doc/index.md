@@ -167,12 +167,12 @@ Estimates network queue delay, smoothed RTT, and delay-variation scaling factors
   (`queue_delay_avg_`). Detects delay congestion when
   `queue_delay_avg_ > queue_delay_target / 2` and computes `l4s_alpha_v()` in
   `[0.0, 1.0]`.
-- **Delay & Jitter Scaling Factors:** Computes
-  `ref_window_scale_factor_due_to_avg_min_delay()` (from `queue_delay_min_avg_`)
-  and `ref_window_scale_factor_due_to_latency_difference()` (from
-  `max_one_way_delay - min_one_way_delay` within the feedback burst) to slow
-  down window growth and tighten send-window overhead when standing queues or
-  bottleneck saturation jitter are present.
+- **Queue Delay Trend Scaling Factor:** When `reduce_jitter` is enabled, tracks
+  short-term (`qdelay_short_avg_`) and long-term (`qdelay_long_avg_`) EWMAs of
+  burst `max_queue_delay` in `CalculateQueueDelayTrend()` and exposes
+  `ref_window_scale_factor_due_to_latency_difference()` (`1.0` when disabled) to
+  slow down window growth and tighten send-window overhead when queue delay is
+  trending up.
 - **Queue Drain Monitoring:** Tracks how long `min_queue_delay` stays above
   `queue_delay_drain_threshold` (`IsQueueDrainedInTime()`) and provides
   `ResetQueueDelay()` if draining fails.

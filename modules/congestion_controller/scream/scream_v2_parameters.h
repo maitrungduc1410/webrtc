@@ -76,11 +76,6 @@ struct ScreamV2Parameters {
   // ref_window)) / ref_window_i) ^2
   FieldTrialParameter<double> backoff_scale_factor_close_to_ref_window_i;
 
-  // If CE is detected and this number of RTTs has passed since last
-  // congestion, ref_window will be clamped to max_data_in_flight_prev_rtt.
-  FieldTrialParameter<int>
-      number_of_rtts_between_reset_ref_window_i_on_congestion;
-
   // Maximum number of RTTs before `ref_window_i` is allowed to be updated on
   // congestion even if `ref_window` has not increased by 5% above the lowest
   // `ref_window` (`REF_WND_I_UPDATE_MAX_HOLD_RTTS` in the RFC).
@@ -96,20 +91,6 @@ struct ScreamV2Parameters {
   // Exponentially Weighted Moving Average (EWMA) factor for updating queue
   // delay.
   FieldTrialParameter<double> queue_delay_avg_g;
-  // Exponentially Weighted Moving Average (EWMA) factor for updating average
-  // min queue delay and average latency difference.
-  FieldTrialParameter<double> delay_min_and_latency_diff_avg_g;
-
-  // Thresholds for average min queue delay. Used for limiting ref_window
-  // increase.
-  FieldTrialParameter<TimeDelta> queue_delay_min_threshold;
-  // Thresholds for average latency difference. Used for limiting ref_window
-  // increase.
-  FieldTrialParameter<TimeDelta> latency_diff_threshold;
-  // If true, uses the minimum of the avg min delay scale factor and latency
-  // difference scale factor when limiting ref_window increase, instead of
-  // multiplying them.
-  FieldTrialParameter<bool> use_min_delay_scale_on_increase;
   // If true, uses the spec's `REDUCE_JITTER` latency difference trend
   // calculation (`calculate_latency_diff_avg`) and reference window scaling
   // (`latency_diff_ref_wnd_scale_t`).
@@ -213,11 +194,8 @@ struct ScreamV2Parameters {
   // congestion event after the first RTT.
   FieldTrialParameter<bool> allow_initial_ref_window_clamping;
 
-  // If true, uses the draft specification's linear per-RTT backoff scaling,
-  // inhibits `is_virtual_ce` when `queue_delay_avg` is decreasing, and scales
-  // down backoff when `target_rate` is below `acked_bitrate_margin *
-  // received_rate`.
-  FieldTrialParameter<bool> use_spec_backoff;
+  // Parameters for reducing reference window undershoot at congestion when
+  // `target_rate` is below `acked_bitrate_margin * received_rate` (4.5.3).
   FieldTrialParameter<double> acked_bitrate_margin;
   FieldTrialParameter<double> backoff_scale_low_target_rate;
   FieldTrialParameter<bool> inhibit_backoff_if_data_in_flight_decreases;

@@ -56,22 +56,11 @@ class DelayBasedCongestionControl {
 
   TimeDelta queue_delay() const { return queue_delay_avg_; }
 
-  TimeDelta queue_delay_min_avg() const { return queue_delay_min_avg_; }
-  TimeDelta latency_difference_avg() const { return latency_difference_avg_; }
   TimeDelta qdelay_short_avg() const { return qdelay_short_avg_; }
   TimeDelta qdelay_long_avg() const { return qdelay_long_avg_; }
 
-  // Scale factor used for scaling reference window increase/decrease due to
-  // minimum average queue delay per feedback. The scale factor is 0.1
-  // if the delay is higher than the threshold, and increases linearly to 1.0 if
-  // the delay is lower than the threshold / 4.
-  double ref_window_scale_factor_due_to_avg_min_delay(
-      bool allow_zero = false) const;
-
-  // Scale factor used for scaling reference window increase if
-  // latency differences per feedback is larger than the threshold. If the send
-  // rate is close to link capacity, the difference between min and max latency
-  // per feedback increases and the scale factor decreases.
+  // Scale factor in [0.0, 1.0] used for limiting reference window increase and
+  // send window overhead when queue delay is trending up.
   double ref_window_scale_factor_due_to_latency_difference() const;
 
   TimeDelta rtt() const { return last_smoothed_rtt_; }
@@ -84,8 +73,6 @@ class DelayBasedCongestionControl {
   }
   void UpdateSmoothedRtt(TimeDelta rtt_sample, bool alr);
   void UpdateQueueDelayAverage(TimeDelta one_way_delay);
-  void UpdateQueueDelayMinAverage(TimeDelta packet_qdelay);
-  void UpdateLatencyDifferenceAverage(TimeDelta packet_latency_diff);
   void CalculateQueueDelayTrend(TimeDelta max_queue_delay);
 
   const ScreamV2Parameters params_;
@@ -101,8 +88,6 @@ class DelayBasedCongestionControl {
 
   TimeDelta last_queue_delay_sample_ = TimeDelta::PlusInfinity();
   TimeDelta queue_delay_avg_ = TimeDelta::PlusInfinity();
-  TimeDelta queue_delay_min_avg_ = TimeDelta::Zero();
-  TimeDelta latency_difference_avg_ = TimeDelta::Zero();
   TimeDelta qdelay_short_avg_ = TimeDelta::Zero();
   TimeDelta qdelay_long_avg_ = TimeDelta::Zero();
   // Normalized indicator in [0.0, 1.0] of how much the queue delay is

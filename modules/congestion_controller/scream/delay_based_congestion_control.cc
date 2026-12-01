@@ -52,10 +52,6 @@ void DelayBasedCongestionControl::Update(const ScreamFeedback& feedback,
   last_queue_delay_sample_ = min_queue_delay;
   if (params_.reduce_jitter.Get()) {
     CalculateQueueDelayTrend(max_queue_delay);
-  } else {
-    UpdateQueueDelayMinAverage(min_queue_delay);
-    UpdateLatencyDifferenceAverage(delay.max_one_way_delay -
-                                   delay.min_one_way_delay);
   }
 
   if (feedback.feedback_time - last_base_delay_update_ >=
@@ -77,27 +73,6 @@ void DelayBasedCongestionControl::UpdateQueueDelayAverage(
         params_.queue_delay_avg_g.Get() * min_qdelay_in_feedback +
         (1.0 - params_.queue_delay_avg_g.Get()) * queue_delay_avg_;
   }
-}
-
-void DelayBasedCongestionControl::UpdateQueueDelayMinAverage(
-    TimeDelta packet_qdelay) {
-  RTC_DCHECK(packet_qdelay >= TimeDelta::Zero());
-  queue_delay_min_avg_ =
-      (1.0 - params_.delay_min_and_latency_diff_avg_g.Get()) *
-          queue_delay_min_avg_ +
-      params_.delay_min_and_latency_diff_avg_g.Get() *
-          std::min(packet_qdelay, 2 * params_.queue_delay_min_threshold.Get());
-}
-
-void DelayBasedCongestionControl::UpdateLatencyDifferenceAverage(
-    TimeDelta packet_latency_diff) {
-  RTC_DCHECK(packet_latency_diff >= TimeDelta::Zero());
-  latency_difference_avg_ =
-      (1.0 - params_.delay_min_and_latency_diff_avg_g.Get()) *
-          latency_difference_avg_ +
-      params_.delay_min_and_latency_diff_avg_g.Get() *
-          std::min(packet_latency_diff,
-                   2 * params_.latency_diff_threshold.Get());
 }
 
 void DelayBasedCongestionControl::CalculateQueueDelayTrend(
@@ -155,35 +130,16 @@ void DelayBasedCongestionControl::ResetQueueDelay() {
 
   min_queue_delay_above_threshold_start_ = Timestamp::MinusInfinity();
   queue_delay_avg_ = TimeDelta::PlusInfinity();
-  queue_delay_min_avg_ = TimeDelta::Zero();
-  latency_difference_avg_ = TimeDelta::Zero();
   qdelay_short_avg_ = TimeDelta::Zero();
   qdelay_long_avg_ = TimeDelta::Zero();
   queue_delay_trend_ = 0.0;
 }
 
 double
-DelayBasedCongestionControl::ref_window_scale_factor_due_to_avg_min_delay(
-    bool allow_zero) const {
-  TimeDelta norm = params_.queue_delay_min_threshold.Get();
-  // Reaches 0.1 at norm, and 1.0 at norm / 4
-  return std::clamp(0.1 + 1.2 * (norm - queue_delay_min_avg_) / norm,
-                    allow_zero ? 0.0 : 0.1, 1.0);
-}
-
-double
 DelayBasedCongestionControl::ref_window_scale_factor_due_to_latency_difference()
     const {
-  if (params_.reduce_jitter.Get()) {
-    return 1.0 - queue_delay_trend_;
-  }
-  TimeDelta norm = params_.latency_diff_threshold.Get();
-  // Reaches 0.1 at norm, and 1.0 at norm / 4
-  return std::clamp(0.1 + 1.2 * (norm - latency_difference_avg_) / norm, 0.1,
-                    1.0);
+  return 1.0 - queue_delay_trend_;
 }
-
-
 
 double DelayBasedCongestionControl::l4s_alpha_v() const {
   // 4.2.2.1
