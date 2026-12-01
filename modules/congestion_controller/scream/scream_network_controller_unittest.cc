@@ -1276,5 +1276,23 @@ TEST(ScreamControllerTest,
       /*send_as_ect1=*/true);
 }
 
+TEST(ScreamControllerTest, SupportsEcnAdaptationByDefault) {
+  SimulatedClock clock(Timestamp::Seconds(1'234));
+  Environment env = CreateTestEnvironment({.time = &clock});
+  NetworkControllerConfig config(env);
+  ScreamNetworkController scream_controller(config);
+  EXPECT_TRUE(scream_controller.SupportsEcnAdaptation());
+}
+
+TEST(ScreamControllerTest, SupportsEcnAdaptationCanBeDisabledByFieldTrial) {
+  SimulatedClock clock(Timestamp::Seconds(1'234));
+  Environment env = CreateTestEnvironment(
+      {.field_trials = "WebRTC-Bwe-ScreamV2/SupportsEcnAdaptation:false/",
+       .time = &clock});
+  NetworkControllerConfig config(env);
+  ScreamNetworkController scream_controller(config);
+  EXPECT_FALSE(scream_controller.SupportsEcnAdaptation());
+}
+
 }  // namespace
 }  // namespace webrtc

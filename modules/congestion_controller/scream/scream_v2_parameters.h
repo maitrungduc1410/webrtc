@@ -257,6 +257,10 @@ struct ScreamV2Parameters {
   // On route change with restart_bwe = true, cap the starting rate to
   // min(current_target_rate, starting_rate).
   FieldTrialParameter<bool> safe_reset_on_route_change;
+
+  // Whether ScreamNetworkController::SupportsEcnAdaptation() returns true,
+  // allowing outgoing packets to be marked as ECT(1).
+  FieldTrialParameter<bool> supports_ecn_adaptation;
 };
 
 }  // namespace webrtc

@@ -45,7 +45,9 @@ class ScreamNetworkController : public NetworkControllerInterface {
       TransportPacketsFeedback msg) override;
   NetworkControlUpdate OnNetworkStateEstimate(NetworkStateEstimate) override;
 
-  bool SupportsEcnAdaptation() const override { return true; }
+  bool SupportsEcnAdaptation() const override {
+    return params_.supports_ecn_adaptation.Get();
+  }
 
  private:
   void UpdateScreamTargetBitrateConstraints();

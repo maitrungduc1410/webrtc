@@ -454,12 +454,18 @@ INSTANTIATE_TEST_SUITE_P(
       return info.param.test_suffix;
     });
 
-TEST(L4STest, SendsEct1WithScream) {
-  PeerScenario s(*test_info_);
+class ScreamEcnAdaptationTest : public TestWithParam<bool> {};
+
+TEST_P(ScreamEcnAdaptationTest, SendsEct1IfSupported) {
+  const bool supports_ecn_adaptation = GetParam();
+  PeerScenario s(*testing::UnitTest::GetInstance()->current_test_info());
   PeerScenarioClient::Config config;
   config.field_trials.Set("WebRTC-RFC8888CongestionControlFeedback",
                           "Enabled,offer:true");
-  config.field_trials.Set("WebRTC-Bwe-ScreamV2", "Enabled");
+  config.field_trials.Set("WebRTC-Bwe-ScreamV2",
+                          supports_ecn_adaptation
+                              ? "Enabled"
+                              : "Enabled,SupportsEcnAdaptation:false");
   config.disable_encryption = true;
   PeerScenarioClient* caller = s.CreateClient(config);
   PeerScenarioClient* callee = s.CreateClient(config);
@@ -488,9 +494,22 @@ TEST(L4STest, SendsEct1WithScream) {
   s.ProcessMessages(TimeDelta::Seconds(3));
   EXPECT_EQ(GetPacketsSentWithEct1(GetStatsAndProcess(s, caller)),
             feedback_counter.ect1());
-  EXPECT_GT(feedback_counter.ect1(), 0);
-  EXPECT_EQ(feedback_counter.not_ect(), 0);
+  if (supports_ecn_adaptation) {
+    EXPECT_GT(feedback_counter.ect1(), 0);
+    EXPECT_EQ(feedback_counter.not_ect(), 0);
+  } else {
+    EXPECT_EQ(feedback_counter.ect1(), 0);
+    EXPECT_GT(feedback_counter.not_ect(), 0);
+  }
 }
+
+INSTANTIATE_TEST_SUITE_P(L4STest,
+                         ScreamEcnAdaptationTest,
+                         testing::Bool(),
+                         [](const testing::TestParamInfo<bool>& info) {
+                           return info.param ? "SupportsEcnAdaptation"
+                                             : "SupportsEcnAdaptationDisabled";
+                         });
 
 TEST(L4STest, StopsSendingEct1IfEct1MarkedPacketsAreDropped) {
   PeerScenario s(*test_info_);
