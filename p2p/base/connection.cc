@@ -1094,7 +1094,7 @@ void Connection::Ping(Timestamp now,
   // If not using renomination, we use "1" to mean "nominated" and "0" to mean
   // "not nominated". If using renomination, values greater than 1 are used for
   // re-nominated pairs.
-  int nomination = use_candidate_attr_ ? 1 : 0;
+  uint32_t nomination = use_candidate_attr_ ? 1 : 0;
   if (nomination_ > 0) {
     nomination = nomination_;
   }
@@ -1115,7 +1115,10 @@ void Connection::Ping(Timestamp now,
                       << ": Sending STUN ping, id=" << hex_encode(req->id())
                       << ", nomination=" << nomination_;
   requests_.Send(std::move(req));
-  state_ = IceCandidatePairState::IN_PROGRESS;
+  if (state_ != IceCandidatePairState::SUCCEEDED ||
+      nomination > acked_nomination_) {
+    state_ = IceCandidatePairState::IN_PROGRESS;
+  }
   num_pings_sent_++;
 }
 

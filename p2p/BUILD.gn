@@ -1130,6 +1130,7 @@ if (rtc_include_tests) {
     deps = [
       ":basic_packet_socket_factory",
       ":connection",
+      ":connection_info",
       ":dtls_stun_piggyback_controller",
       ":port",
       ":port_interface",

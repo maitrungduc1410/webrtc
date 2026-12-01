@@ -30,6 +30,7 @@
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
 #include "p2p/base/basic_packet_socket_factory.h"
+#include "p2p/base/connection_info.h"
 #include "p2p/base/port.h"
 #include "p2p/base/port_interface.h"
 #include "p2p/base/transport_description.h"
@@ -244,6 +245,47 @@ TEST_F(ConnectionTest, ConnectionForgetLearnedStateDoesNotTriggerStateChange) {
   EXPECT_FALSE(lconn->writable());
   EXPECT_FALSE(lconn->receiving());
   EXPECT_EQ(num_state_changes_, 2);
+}
+
+TEST_F(ConnectionTest, PingDoesNotMoveSucceededPairBackToInProgress) {
+  Connection* lconn = CreateConnection(ICEROLE_CONTROLLING);
+  Connection* rconn = CreateConnection(ICEROLE_CONTROLLED);
+
+  EXPECT_EQ(lconn->state(), IceCandidatePairState::WAITING);
+  lconn->Ping();
+  EXPECT_EQ(lconn->state(), IceCandidatePairState::IN_PROGRESS);
+
+  SendPingAndReceiveResponse(lconn, rconn, 10);
+  ASSERT_EQ(lconn->state(), IceCandidatePairState::SUCCEEDED);
+
+  lconn->Ping();
+  EXPECT_EQ(lconn->state(), IceCandidatePairState::SUCCEEDED);
+}
+
+TEST_F(ConnectionTest, NominationPingMovesSucceededPairToInProgress) {
+  Connection* lconn = CreateConnection(ICEROLE_CONTROLLING);
+  Connection* rconn = CreateConnection(ICEROLE_CONTROLLED);
+  lconn->set_use_candidate_attr(false);
+
+  SendPingAndReceiveResponse(lconn, rconn, 10);
+  ASSERT_EQ(lconn->state(), IceCandidatePairState::SUCCEEDED);
+
+  lconn->set_use_candidate_attr(true);
+  lconn->Ping();
+  EXPECT_EQ(lconn->state(), IceCandidatePairState::IN_PROGRESS);
+}
+
+TEST_F(ConnectionTest, RenominationPingMovesSucceededPairToInProgress) {
+  Connection* lconn = CreateConnection(ICEROLE_CONTROLLING);
+  Connection* rconn = CreateConnection(ICEROLE_CONTROLLED);
+
+  SendPingAndReceiveResponse(lconn, rconn, 10);
+  ASSERT_EQ(lconn->state(), IceCandidatePairState::SUCCEEDED);
+  ASSERT_EQ(lconn->acked_nomination(), 1u);
+
+  lconn->set_nomination(2);
+  lconn->Ping();
+  EXPECT_EQ(lconn->state(), IceCandidatePairState::IN_PROGRESS);
 }
 
 // Test normal happy case.
