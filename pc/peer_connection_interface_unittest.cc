@@ -1519,8 +1519,8 @@ TEST_P(PeerConnectionInterfaceTest, SetConfigurationFailsAfterClose) {
 RTC_ALLOW_PLAN_B_DEPRECATION_BEGIN()
 TEST_F(PeerConnectionInterfaceTestPlanB, AddStreams) {
   CreatePeerConnectionWithoutDtls();
-  scoped_refptr<MediaStreamInterface> stream1 = AddVideoStream(kStreamId1);
-  scoped_refptr<MediaStreamInterface> stream2 = AddAudioStream(kStreamId2);
+  AddVideoStream(kStreamId1);
+  AddAudioStream(kStreamId2);
   ASSERT_EQ(2u, pc_->GetSenders().size());
 
   // Test we can add multiple local streams to one peerconnection.
@@ -1531,18 +1531,6 @@ TEST_F(PeerConnectionInterfaceTestPlanB, AddStreams) {
   stream3->AddTrack(audio_track);
   EXPECT_TRUE(pc_->AddStream(stream3.get()));
   EXPECT_EQ(3u, pc_->GetSenders().size());
-
-  // Remove the third stream.
-  pc_->RemoveStream(stream3.get());
-  EXPECT_EQ(2u, pc_->GetSenders().size());
-
-  // Remove the second stream.
-  pc_->RemoveStream(stream2.get());
-  EXPECT_EQ(1u, pc_->GetSenders().size());
-
-  // Remove the first stream.
-  pc_->RemoveStream(stream1.get());
-  EXPECT_EQ(0u, pc_->GetSenders().size());
 }
 
 // Test that the created offer includes streams we added.
@@ -1573,15 +1561,6 @@ TEST_F(PeerConnectionInterfaceTestPlanB, AddedStreamsPresentInOffer) {
   video_desc = GetFirstVideoContentDescription(offer->description());
   EXPECT_TRUE(ContainsTrack(video_desc->streams(), kStreamId1, "video_track"));
   EXPECT_TRUE(ContainsTrack(video_desc->streams(), kStreamId2, "video_track2"));
-}
-
-// Don't run under Unified Plan since the stream API is not available.
-TEST_F(PeerConnectionInterfaceTestPlanB, RemoveStream) {
-  CreatePeerConnectionWithoutDtls();
-  scoped_refptr<MediaStreamInterface> stream = AddVideoStream(kStreamId1);
-  ASSERT_EQ(1u, pc_->GetSenders().size());
-  pc_->RemoveStream(stream.get());
-  EXPECT_EQ(0u, pc_->GetSenders().size());
 }
 
 // Test for AddTrack and RemoveTrack methods.
@@ -1810,15 +1789,14 @@ TEST_P(PeerConnectionInterfaceTest, ReceiveOfferCreatePrAnswerAndAnswer) {
 RTC_ALLOW_PLAN_B_DEPRECATION_BEGIN()
 // Don't run under Unified Plan since the stream API is not available.
 TEST_F(PeerConnectionInterfaceTestPlanB, Renegotiate) {
-  CreatePeerConnectionWithoutDtls();
-  scoped_refptr<MediaStreamInterface> stream =
-      AddAudioVideoStream(kStreamId1, "audio_track", "video_track");
-  CreateOfferReceiveAnswer();
+  InitiateCall();
   ASSERT_EQ(2u, pc_->GetReceivers().size());
-  pc_->RemoveStream(stream.get());
+  for (const auto& sender : pc_->GetSenders()) {
+    EXPECT_TRUE(pc_->RemoveTrackOrError(sender).ok());
+  }
   CreateOfferReceiveAnswer();
   EXPECT_EQ(0u, pc_->GetReceivers().size());
-  AddVideoStream(kStreamId1);
+  AddVideoStream(kStreamId2);
   CreateOfferReceiveAnswer();
 }
 
@@ -1826,12 +1804,14 @@ TEST_F(PeerConnectionInterfaceTestPlanB, Renegotiate) {
 // renegotiation that removes the audio stream.
 TEST_F(PeerConnectionInterfaceTestPlanB, RenegotiateAudioOnly) {
   CreatePeerConnectionWithoutDtls();
-  scoped_refptr<MediaStreamInterface> stream = AddAudioStream(kStreamId1);
+  AddAudioStream(kStreamId1);
   CreateOfferAsRemoteDescription();
   CreateAnswerAsLocalDescription();
 
   ASSERT_EQ(1u, pc_->GetReceivers().size());
-  pc_->RemoveStream(stream.get());
+  for (const auto& sender : pc_->GetSenders()) {
+    EXPECT_TRUE(pc_->RemoveTrackOrError(sender).ok());
+  }
   CreateOfferReceiveAnswer();
   EXPECT_EQ(0u, pc_->GetReceivers().size());
 }
@@ -2764,7 +2744,6 @@ TEST_F(PeerConnectionInterfaceTestPlanB, CloseAndTestMethods) {
 
   pc_->Close();
 
-  pc_->RemoveStream(local_stream.get());
   EXPECT_FALSE(pc_->AddStream(local_stream.get()));
 
   EXPECT_FALSE(pc_->CreateDataChannelOrError("test", nullptr).ok());
@@ -3191,9 +3170,10 @@ TEST_F(PeerConnectionInterfaceTestPlanB, LocalDescriptionChanged) {
   EXPECT_TRUE(ContainsSender(senders, kVideoTracks[1]));
 
   // Remove an audio and video track.
-  pc_->RemoveStream(stream_collection->at(0));
-  stream_collection = CreateStreamCollection(1, 1, network_thread_.get());
-  pc_->AddStream(stream_collection->at(0));
+  EXPECT_TRUE(stream_collection->at(0)->RemoveTrack(
+      stream_collection->at(0)->FindAudioTrack(kAudioTracks[1])));
+  EXPECT_TRUE(stream_collection->at(0)->RemoveTrack(
+      stream_collection->at(0)->FindVideoTrack(kVideoTracks[1])));
   ASSERT_TRUE(DoCreateOffer(&offer, nullptr));
   EXPECT_TRUE(DoSetLocalDescription(std::move(offer)));
 
@@ -3215,17 +3195,24 @@ TEST_F(PeerConnectionInterfaceTestPlanB,
 
   scoped_refptr<StreamCollection> stream_collection =
       CreateStreamCollection(1, 2, network_thread_.get());
-  // Add a stream to create the offer, but remove it afterwards.
-  pc_->AddStream(stream_collection->at(0));
+  // Add the tracks to create the offer, then remove them afterwards.
+  for (const auto& track : stream_collection->at(0)->GetAudioTracks()) {
+    ASSERT_TRUE(pc_->AddTrack(track, {stream_collection->at(0)->id()}).ok());
+  }
+  for (const auto& track : stream_collection->at(0)->GetVideoTracks()) {
+    ASSERT_TRUE(pc_->AddTrack(track, {stream_collection->at(0)->id()}).ok());
+  }
   std::unique_ptr<SessionDescriptionInterface> offer;
   ASSERT_TRUE(DoCreateOffer(&offer, nullptr));
-  pc_->RemoveStream(stream_collection->at(0));
+  for (const auto& sender : pc_->GetSenders()) {
+    ASSERT_TRUE(pc_->RemoveTrackOrError(sender).ok());
+  }
 
   EXPECT_TRUE(DoSetLocalDescription(std::move(offer)));
   auto senders = pc_->GetSenders();
   EXPECT_EQ(0u, senders.size());
 
-  pc_->AddStream(stream_collection->at(0));
+  EXPECT_TRUE(pc_->AddStream(stream_collection->at(0)));
   senders = pc_->GetSenders();
   EXPECT_EQ(4u, senders.size());
   EXPECT_TRUE(ContainsSender(senders, kAudioTracks[0]));

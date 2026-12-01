@@ -57,7 +57,6 @@ namespace webrtc {
 BEGIN_PROXY_MAP(PeerConnection)
 PROXY_PRIMARY_THREAD_DESTRUCTOR()
 PLAN_B_ONLY PROXY_METHOD1(bool, AddStream, MediaStreamInterface*)
-PLAN_B_ONLY PROXY_METHOD1(void, RemoveStream, MediaStreamInterface*)
 PROXY_METHOD2(RTCErrorOr<scoped_refptr<RtpSenderInterface>>,
               AddTrack,
               scoped_refptr<MediaStreamTrackInterface>,

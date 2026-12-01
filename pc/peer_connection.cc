@@ -827,16 +827,6 @@ bool PeerConnection::AddStream(MediaStreamInterface* local_stream) {
   return sdp_handler_->AddStream(local_stream);
 }
 
-void PeerConnection::RemoveStream(MediaStreamInterface* local_stream) {
-  RTC_DCHECK_RUN_ON(signaling_thread());
-  RTC_DCHECK(ConfiguredForMedia());
-  RTC_CHECK(!IsUnifiedPlan()) << "RemoveStream is not available with Unified "
-                                 "Plan SdpSemantics. Please use RemoveTrack "
-                                 "instead.";
-  TRACE_EVENT0("webrtc", "PeerConnection::RemoveStream");
-  sdp_handler_->RemoveStream(local_stream);
-}
-
 RTCErrorOr<scoped_refptr<RtpSenderInterface>> PeerConnection::AddTrack(
     scoped_refptr<MediaStreamTrackInterface> track,
     const std::vector<std::string>& stream_ids) {

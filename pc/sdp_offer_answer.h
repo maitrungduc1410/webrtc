@@ -185,7 +185,6 @@ class SdpOfferAnswerHandler : public SdpStateProvider {
   bool ShouldFireNegotiationNeededEvent(uint32_t event_id);
 
   PLAN_B_ONLY bool AddStream(MediaStreamInterface* local_stream);
-  PLAN_B_ONLY void RemoveStream(MediaStreamInterface* local_stream);
 
   std::optional<bool> is_caller() const;
   bool HasNewIceCredentials();

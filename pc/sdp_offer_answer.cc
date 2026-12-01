@@ -3988,32 +3988,6 @@ bool SdpOfferAnswerHandler::AddStream(MediaStreamInterface* local_stream) {
   return true;
 }
 
-void SdpOfferAnswerHandler::RemoveStream(MediaStreamInterface* local_stream) {
-  RTC_DCHECK_RUN_ON(signaling_thread());
-  RTC_CHECK(!IsUnifiedPlan()) << "RemoveStream is not available with Unified "
-                                 "Plan SdpSemantics. Please use RemoveTrack "
-                                 "instead.";
-  TRACE_EVENT0("webrtc", "PeerConnection::RemoveStream");
-  if (!pc_->IsClosed()) {
-    for (const auto& track : local_stream->GetAudioTracks()) {
-      rtp_manager()->RemoveTrackPlanB(track.get(), local_stream);
-    }
-    for (const auto& track : local_stream->GetVideoTracks()) {
-      rtp_manager()->RemoveTrackPlanB(track.get(), local_stream);
-    }
-  }
-  std::erase_if(stream_observers_,
-                [id = local_stream->id()](
-                    const std::unique_ptr<MediaStreamObserver>& observer) {
-                  return observer->stream()->id() == id;
-                });
-
-  if (pc_->IsClosed()) {
-    return;
-  }
-  UpdateNegotiationNeeded();
-}
-
 void SdpOfferAnswerHandler::OnAudioTrackAdded(AudioTrackInterface* track,
                                               MediaStreamInterface* stream) {
   RTC_DCHECK(!IsUnifiedPlan());

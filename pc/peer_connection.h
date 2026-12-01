@@ -137,7 +137,6 @@ class PeerConnection : public PeerConnectionInternal,
       const std::vector<RelayServerConfig>& turn_servers);
 
   PLAN_B_ONLY bool AddStream(MediaStreamInterface* local_stream) override;
-  PLAN_B_ONLY void RemoveStream(MediaStreamInterface* local_stream) override;
 
   RTCErrorOr<scoped_refptr<RtpSenderInterface>> AddTrack(
       scoped_refptr<MediaStreamTrackInterface> track,

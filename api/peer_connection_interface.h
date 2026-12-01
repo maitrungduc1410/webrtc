@@ -799,14 +799,6 @@ class RTC_EXPORT PeerConnectionInterface : public RefCountInterface {
     return false;
   }
 
-  // Remove a MediaStream from this PeerConnection.
-  // Note that a SessionDescription negotiation is needed before the
-  // remote peer is notified.
-  //
-  // This method is not supported with kUnifiedPlan semantics. Please use
-  // RemoveTrack instead.
-  PLAN_B_ONLY virtual void RemoveStream(MediaStreamInterface* stream) {}
-
   // Add a new MediaStreamTrack to be sent on this PeerConnection, and return
   // the newly created RtpSender. The RtpSender will be associated with the
   // streams specified in the `stream_ids` list.
