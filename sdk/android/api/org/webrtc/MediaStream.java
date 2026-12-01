@@ -22,7 +22,7 @@ public class MediaStream {
   public final List<AudioTrack> audioTracks = new ArrayList<>();
   public final List<VideoTrack> videoTracks = new ArrayList<>();
   public final List<VideoTrack> preservedVideoTracks = new ArrayList<>();
-  final NativeLifecycleLock lifecycleLock;
+  private final NativeLifecycleLock lifecycleLock;
 
   @CalledByNative
   public MediaStream(long nativeStream) {

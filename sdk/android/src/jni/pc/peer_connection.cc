@@ -770,36 +770,6 @@ static jboolean JNI_PeerConnection_RemoveIceCandidates(
   return ret;
 }
 
-static jboolean JNI_PeerConnection_AddLocalStream(
-    JNIEnv* jni,
-    const jni_zero::JavaRef<jobject>& j_pc,
-    jlong native_stream) {
-  RTC_ALLOW_PLAN_B_DEPRECATION_BEGIN();
-  return ExtractNativePC(jni, j_pc)->AddStream(
-      reinterpret_cast<MediaStreamInterface*>(native_stream));
-  RTC_ALLOW_PLAN_B_DEPRECATION_END();
-}
-
-static void JNI_PeerConnection_RemoveLocalStream(
-    JNIEnv* jni,
-    const jni_zero::JavaRef<jobject>& j_pc,
-    jlong native_stream) {
-  RTC_ALLOW_PLAN_B_DEPRECATION_BEGIN();
-  ExtractNativePC(jni, j_pc)->RemoveStream(
-      reinterpret_cast<MediaStreamInterface*>(native_stream));
-  RTC_ALLOW_PLAN_B_DEPRECATION_END();
-}
-
-static void JNI_PeerConnection_RemoveLocalStreamFromOwned(JNIEnv*,
-                                                          jlong j_owned_pc,
-                                                          jlong native_stream) {
-  RTC_ALLOW_PLAN_B_DEPRECATION_BEGIN();
-  reinterpret_cast<OwnedPeerConnection*>(j_owned_pc)
-      ->pc()
-      ->RemoveStream(reinterpret_cast<MediaStreamInterface*>(native_stream));
-  RTC_ALLOW_PLAN_B_DEPRECATION_END();
-}
-
 static jni_zero::ScopedJavaLocalRef<jobject> JNI_PeerConnection_GetSenders(
     JNIEnv* jni,
     const jni_zero::JavaRef<jobject>& j_pc) {

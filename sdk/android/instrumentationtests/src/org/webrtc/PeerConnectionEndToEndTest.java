@@ -657,43 +657,20 @@ public class PeerConnectionEndToEndTest {
     }
   }
 
-  // Return a weak reference to test that ownership is correctly held by
-  // PeerConnection, not by test code.
-  private static WeakReference<MediaStream> addTracksToPC(PeerConnectionFactory factory,
-      PeerConnection pc, VideoSource videoSource, String streamLabel, String videoTrackId,
-      String audioTrackId, VideoSink videoSink) {
-    return addTracksToPC(factory, pc, videoSource, streamLabel, videoTrackId, audioTrackId,
-        videoSink, /*useAddStream=*/false);
-  }
-  private static WeakReference<MediaStream> addTracksToPC(PeerConnectionFactory factory,
-      PeerConnection pc, VideoSource videoSource, String streamLabel, String videoTrackId,
-      String audioTrackId, VideoSink videoSink, boolean useAddStream) {
-    MediaStream lMS = factory.createLocalMediaStream(streamLabel);
+  private static VideoTrack addTracksToPC(PeerConnectionFactory factory, PeerConnection pc,
+      VideoSource videoSource, String streamLabel, String videoTrackId, String audioTrackId,
+      VideoSink videoSink) {
     VideoTrack videoTrack = factory.createVideoTrack(videoTrackId, videoSource);
     assertNotNull(videoTrack);
     assertNotNull(videoSink);
     videoTrack.addSink(videoSink);
-    lMS.addTrack(videoTrack);
-    // Just for fun, let's remove and re-add the track.
-    lMS.removeTrack(videoTrack);
-    lMS.addTrack(videoTrack);
-    lMS.addTrack(
-        factory.createAudioTrack(audioTrackId, factory.createAudioSource(new MediaConstraints())));
-    if (!useAddStream) {
-      // In Unified Plan, addTrack() is the preferred way of adding tracks.
-      for (AudioTrack track : lMS.audioTracks) {
-        pc.addTrack(track, Collections.singletonList(lMS.getId()));
-      }
-      for (VideoTrack track : lMS.videoTracks) {
-        pc.addTrack(track, Collections.singletonList(lMS.getId()));
-      }
-    } else {
-      // Only in Plan B is addStream() supported. Used by a legacy test not yet
-      // updated to Unified Plan.
-      // TODO(https://crbug.com/webrtc/13528): Remove use of addStream().
-      pc.addStream(lMS);
-    }
-    return new WeakReference<MediaStream>(lMS);
+    AudioSource audioSource = factory.createAudioSource(new MediaConstraints());
+    AudioTrack audioTrack = factory.createAudioTrack(audioTrackId, audioSource);
+    pc.addTrack(audioTrack, Collections.singletonList(streamLabel));
+    pc.addTrack(videoTrack, Collections.singletonList(streamLabel));
+    audioTrack.dispose();
+    audioSource.dispose();
+    return videoTrack;
   }
 
   @Test
@@ -742,7 +719,7 @@ public class PeerConnectionEndToEndTest {
     videoCapturer.startCapture(640, 480, 30);
 
     offeringExpectations.expectRenegotiationNeeded();
-    WeakReference<MediaStream> oLMS =
+    VideoTrack offeringVideoTrack =
         addTracksToPC(factory, offeringPC, videoSource, "offeredMediaStream", "offeredVideoTrack",
             "offeredAudioTrack", new ExpectedResolutionSetter(answeringExpectations));
 
@@ -773,7 +750,7 @@ public class PeerConnectionEndToEndTest {
     assertNull(sdpLatch.getSdp());
 
     answeringExpectations.expectRenegotiationNeeded();
-    WeakReference<MediaStream> aLMS = addTracksToPC(factory, answeringPC, videoSource,
+    VideoTrack answeringVideoTrack = addTracksToPC(factory, answeringPC, videoSource,
         "answeredMediaStream", "answeredVideoTrack", "answeredAudioTrack",
         new ExpectedResolutionSetter(offeringExpectations));
 
@@ -975,6 +952,8 @@ public class PeerConnectionEndToEndTest {
     offeringPC = null;
     shutdownPC(answeringPC, answeringExpectations);
     answeringPC = null;
+    offeringVideoTrack.dispose();
+    answeringVideoTrack.dispose();
     videoCapturer.stopCapture();
     videoCapturer.dispose();
     videoSource.dispose();
@@ -1391,12 +1370,19 @@ public class PeerConnectionEndToEndTest {
         videoSource.getCapturerObserver());
     videoCapturer.startCapture(640, 480, 30);
 
-    // Add offerer media stream.
+    // Add offerer tracks.
+    AudioSource offererAudioSource = factory.createAudioSource(new MediaConstraints());
+    AudioTrack offererAudioTrack =
+        factory.createAudioTrack("offeredAudioTrack", offererAudioSource);
+    VideoTrack offererVideoTrack = factory.createVideoTrack("offeredVideoTrack", videoSource);
+    assertNotNull(offererVideoTrack);
+    offererVideoTrack.addSink(new ExpectedResolutionSetter(answeringExpectations));
     offeringExpectations.expectRenegotiationNeeded();
-    WeakReference<MediaStream> oLMS =
-        addTracksToPC(factory, offeringPC, videoSource, "offeredMediaStream", "offeredVideoTrack",
-            "offeredAudioTrack", new ExpectedResolutionSetter(answeringExpectations),
-            /*useAddStream=*/true);
+    RtpSender offererAudioSender =
+        offeringPC.addTrack(offererAudioTrack, Collections.singletonList("offeredMediaStream"));
+    offeringExpectations.expectRenegotiationNeeded();
+    RtpSender offererVideoSender =
+        offeringPC.addTrack(offererVideoTrack, Collections.singletonList("offeredMediaStream"));
 
     offeringExpectations.expectAddTrack(2);
     answeringExpectations.expectAddTrack(2);
@@ -1426,12 +1412,12 @@ public class PeerConnectionEndToEndTest {
     assertTrue(sdpLatch.await());
     assertNull(sdpLatch.getSdp());
 
-    // Add answerer media stream.
+    // Add answerer tracks.
     answeringExpectations.expectRenegotiationNeeded();
-    WeakReference<MediaStream> aLMS = addTracksToPC(factory, answeringPC, videoSource,
+    answeringExpectations.expectRenegotiationNeeded();
+    VideoTrack answererVideoTrack = addTracksToPC(factory, answeringPC, videoSource,
         "answeredMediaStream", "answeredVideoTrack", "answeredAudioTrack",
-        new ExpectedResolutionSetter(offeringExpectations),
-        /*useAddStream=*/true);
+        new ExpectedResolutionSetter(offeringExpectations));
 
     // Create answer.
     sdpLatch = new SdpObserverLatch();
@@ -1503,11 +1489,8 @@ public class PeerConnectionEndToEndTest {
     // Now do another negotiation, removing the video track from one peer.
     // This previously caused a crash on pc.dispose().
     // See: https://bugs.chromium.org/p/webrtc/issues/detail?id=5128
-    VideoTrack offererVideoTrack = oLMS.get().videoTracks.get(0);
-    // Note that when we call removeTrack, we regain responsibility for
-    // disposing of the track.
     offeringExpectations.expectRenegotiationNeeded();
-    oLMS.get().removeTrack(offererVideoTrack);
+    assertTrue(offeringPC.removeTrack(offererVideoSender));
     negotiate(offeringPC, offeringExpectations, answeringPC, answeringExpectations);
 
     // Make sure the track was really removed.
@@ -1517,7 +1500,8 @@ public class PeerConnectionEndToEndTest {
     // Add the video track to test if the answeringPC will create a new track
     // for the updated remote description.
     offeringExpectations.expectRenegotiationNeeded();
-    oLMS.get().addTrack(offererVideoTrack);
+    offererVideoSender =
+        offeringPC.addTrack(offererVideoTrack, Collections.singletonList("offeredMediaStream"));
     // The answeringPC sets the updated remote description with a track added.
     // So the onAddTrack callback is expected to be called once.
     answeringExpectations.expectAddTrack(1);
@@ -1528,10 +1512,9 @@ public class PeerConnectionEndToEndTest {
     // remove the remote stream. This used to trigger an assert.
     // See: https://bugs.chromium.org/p/webrtc/issues/detail?id=5128
     offeringExpectations.expectRenegotiationNeeded();
-    oLMS.get().removeTrack(offererVideoTrack);
-    AudioTrack offererAudioTrack = oLMS.get().audioTracks.get(0);
+    assertTrue(offeringPC.removeTrack(offererVideoSender));
     offeringExpectations.expectRenegotiationNeeded();
-    oLMS.get().removeTrack(offererAudioTrack);
+    assertTrue(offeringPC.removeTrack(offererAudioSender));
 
     answeringExpectations.expectRemoveStream("offeredMediaStream");
     negotiate(offeringPC, offeringExpectations, answeringPC, answeringExpectations);
@@ -1546,6 +1529,8 @@ public class PeerConnectionEndToEndTest {
     answeringPC = null;
     offererVideoTrack.dispose();
     offererAudioTrack.dispose();
+    offererAudioSource.dispose();
+    answererVideoTrack.dispose();
     videoCapturer.stopCapture();
     videoCapturer.dispose();
     videoSource.dispose();

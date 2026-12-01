@@ -252,12 +252,6 @@ RTC_OBJC_EXPORT
  */
 - (void)addStream:(RTC_OBJC_TYPE(RTCMediaStream) *)stream;
 
-/** Remove the given media stream from this peer connection.
- *  This method is not supported with RTCSdpSemanticsUnifiedPlan. Please use
- *  removeTrack instead.
- */
-- (void)removeStream:(RTC_OBJC_TYPE(RTCMediaStream) *)stream;
-
 /** Add a new media stream track to be sent on this peer connection, and return
  *  the newly created RTCRtpSender. The RTCRtpSender will be
  * associated with the streams specified in the `streamIds` list.

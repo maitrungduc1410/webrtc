@@ -689,13 +689,6 @@ void PeerConnectionDelegateAdapter::OnRemoveTrack(
   RTC_ALLOW_PLAN_B_DEPRECATION_END();
 }
 
-- (void)removeStream:(RTC_OBJC_TYPE(RTCMediaStream) *)stream {
-  RTC_ALLOW_PLAN_B_DEPRECATION_BEGIN();
-  _peerConnection->RemoveStream(stream.nativeMediaStream.get());
-  [_localStreams removeObject:stream];
-  RTC_ALLOW_PLAN_B_DEPRECATION_END();
-}
-
 - (nullable RTC_OBJC_TYPE(RTCRtpSender) *)
      addTrack:(RTC_OBJC_TYPE(RTCMediaStreamTrack) *)track
     streamIds:(NSArray<NSString *> *)streamIds {

@@ -845,7 +845,6 @@ public class PeerConnection {
     }
   };
 
-  private final List<MediaStream> localStreams = new ArrayList<>();
   private final NativeLifecycleLock lifecycleLock;
   private List<RtpSender> senders = new ArrayList<>();
   private List<RtpReceiver> receivers = new ArrayList<>();
@@ -958,38 +957,6 @@ public class PeerConnection {
   public boolean removeIceCandidates(final IceCandidate[] candidates) {
     return callWithNative(
         () -> PeerConnectionJni.get().removeIceCandidates(this, candidates), false);
-  }
-
-  /**
-   * Adds a new MediaStream to be sent on this peer connection. Note: This method is not supported
-   * with SdpSemantics.UNIFIED_PLAN. Please use addTrack instead.
-   */
-  public boolean addStream(MediaStream stream) {
-    return callWithNative(
-        () ->
-            stream.lifecycleLock.callOrDefault(
-                nativeStream -> {
-                  if (!PeerConnectionJni.get().addLocalStream(this, nativeStream)) {
-                    return false;
-                  }
-                  localStreams.add(stream);
-                  return true;
-                },
-                false),
-        false);
-  }
-
-  /**
-   * Removes the given media stream from this peer connection. This method is not supported with
-   * SdpSemantics.UNIFIED_PLAN. Please use removeTrack instead.
-   */
-  public void removeStream(MediaStream stream) {
-    runWithNative(
-        () -> {
-          stream.lifecycleLock.runIfAlive(
-              nativeStream -> PeerConnectionJni.get().removeLocalStream(this, nativeStream));
-          localStreams.remove(stream);
-        });
   }
 
   /**
@@ -1271,7 +1238,7 @@ public class PeerConnection {
    * <p>This method removes a reference count from the C++ PeerConnection object,
    * which should result in it being destroyed. It also calls equivalent
    * "dispose" methods on the Java objects attached to this PeerConnection
-   * (streams, senders, receivers), such that their associated C++ objects
+   * (senders, receivers, transceivers), such that their associated C++ objects
    * will also be destroyed.
    *
    * <p>The PeerConnection is closed and released on a background thread once calls that are in
@@ -1290,13 +1257,6 @@ public class PeerConnection {
   // Runs on the teardown thread, after calls that were in progress have finished.
   private void closeAndFree(long ownedPc) {
     PeerConnectionJni.get().closeOwnedPeerConnection(ownedPc);
-    for (MediaStream stream : localStreams) {
-      stream.lifecycleLock.runIfAlive(
-          nativeStream ->
-              PeerConnectionJni.get().removeLocalStreamFromOwned(ownedPc, nativeStream));
-      stream.dispose();
-    }
-    localStreams.clear();
     for (RtpSender sender : senders) {
       sender.dispose();
     }
@@ -1387,12 +1347,6 @@ public class PeerConnection {
         AddIceObserver observer);
 
     boolean removeIceCandidates(PeerConnection caller, final IceCandidate[] candidates);
-
-    boolean addLocalStream(PeerConnection caller, long stream);
-
-    void removeLocalStream(PeerConnection caller, long stream);
-
-    void removeLocalStreamFromOwned(long ownedPeerConnection, long stream);
 
     boolean oldGetStats(PeerConnection caller, StatsObserver observer, long nativeTrack);
 
