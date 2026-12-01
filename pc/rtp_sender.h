@@ -442,7 +442,7 @@ class RtpSenderBase : public RtpSenderInternal, public ObserverInterface {
   // const method.
   mutable std::optional<std::string> last_transaction_id_
       RTC_GUARDED_BY(signaling_thread_);
-  std::vector<std::string> disabled_rids_;
+  std::vector<std::string> disabled_rids_ RTC_GUARDED_BY(signaling_thread_);
 
   SetStreamsObserver* const set_streams_observer_ = nullptr;
   RtpSenderObserverInterface* observer_ RTC_GUARDED_BY(signaling_thread_) =

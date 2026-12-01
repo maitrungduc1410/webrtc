@@ -638,6 +638,24 @@ class RtpSenderReceiverTest
     RunSetLastLayerAsInactiveTest(video_rtp_sender_.get());
   }
 
+  // Creates a video sender with the layers "f" and "h", disables "h" and then
+  // replaces the send stream with a two layer stream without RIDs, as a local
+  // description with a munged SIM ssrc-group would. Returns the parameters
+  // that were read before the send stream was replaced.
+  RtpParameters DisableLayerAndReplaceSendStream() {
+    CreateVideoRtpSenderWithSimulcast({"f", "h"});
+    EXPECT_TRUE(video_rtp_sender_->DisableEncodingLayers({"h"}).ok());
+    RtpParameters parameters = video_rtp_sender_->GetParameters();
+    EXPECT_EQ(parameters.encodings.size(), 1u);
+
+    StreamParams stream_params = CreateSimStreamParams(
+        "cname", {kVideoSsrcSimulcast + 10, kVideoSsrcSimulcast + 11});
+    video_media_send_channel()->AddSendStream(stream_params);
+    SetSsrc(stream_params.first_ssrc(), *video_rtp_sender_,
+            /*layer_count=*/2);
+    return parameters;
+  }
+
   // Check that minimum Jitter Buffer delay is propagated to the underlying
   // `media_channel`.
   void VerifyRtpReceiverDelayBehaviour(
@@ -3096,6 +3114,41 @@ INSTANTIATE_TEST_SUITE_P(
     DisableSimulcastLayersInSender,
     RtpSenderReceiverTest,
     ::testing::ValuesIn(kDisableSimulcastLayersParameters));
+
+// Parameters read before the send stream was replaced with one that doesn't
+// have the disabled layer must be rejected, not read out of bounds.
+// See https://crbug.com/583997785.
+TEST_F(RtpSenderReceiverTest,
+       VideoSenderSetParametersAfterDisabledLayerStreamReplacedFails) {
+  RtpParameters parameters = DisableLayerAndReplaceSendStream();
+  parameters.encodings[0].max_bitrate_bps = 250000;
+  EXPECT_EQ(video_rtp_sender_->SetParameters(parameters).type(),
+            RTCErrorType::INVALID_MODIFICATION);
+
+  // Parameters read after the change can be set.
+  parameters = video_rtp_sender_->GetParameters();
+  EXPECT_EQ(parameters.encodings.size(), 2u);
+  parameters.encodings[0].max_bitrate_bps = 250000;
+  EXPECT_TRUE(video_rtp_sender_->SetParameters(parameters).ok());
+
+  DestroyVideoRtpSender();
+}
+
+TEST_F(RtpSenderReceiverTest,
+       VideoSenderSetParametersAsyncAfterDisabledLayerStreamReplacedFails) {
+  RtpParameters parameters = DisableLayerAndReplaceSendStream();
+  parameters.encodings[0].max_bitrate_bps = 250000;
+  std::optional<RTCError> result;
+  video_rtp_sender_->SetParametersAsync(parameters, [&](RTCError error) {
+    result = error;
+    run_loop_.Quit();
+  });
+  run_loop_.Run();
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->type(), RTCErrorType::INVALID_MODIFICATION);
+
+  DestroyVideoRtpSender();
+}
 
 TEST_F(RtpSenderReceiverTest, AudioSenderCreateSframeEncryptorInvokesCallback) {
   bool callback_called = false;

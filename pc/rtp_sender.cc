@@ -139,12 +139,24 @@ void RemoveEncodingLayers(const std::vector<std::string>& rids,
   });
 }
 
-RtpParameters RestoreEncodingLayers(
+// Returns `parameters` with the layers of `all_layers` whose RIDs are in
+// `removed_rids` inserted back. Fails if the number of encodings in
+// `parameters` doesn't match the number of remaining layers in `all_layers`.
+// That happens if the layers changed after `parameters` were read, e.g. when a
+// new local description replaced the send stream.
+RTCErrorOr<RtpParameters> RestoreEncodingLayers(
     const RtpParameters& parameters,
     const std::vector<std::string>& removed_rids,
     const std::vector<RtpEncodingParameters>& all_layers) {
-  RTC_CHECK_EQ(parameters.encodings.size() + removed_rids.size(),
-               all_layers.size());
+  const size_t remaining_layers = absl::c_count_if(
+      all_layers, [&removed_rids](const RtpEncodingParameters& encoding) {
+        return !absl::c_linear_search(removed_rids, encoding.rid);
+      });
+  if (parameters.encodings.size() != remaining_layers) {
+    return RTC_LOG_ERROR(
+        RTCError::InvalidModification()
+        << "Attempted to set RtpParameters with different encoding count");
+  }
   RtpParameters result(parameters);
   result.encodings.clear();
   size_t index = 0;
@@ -190,10 +202,16 @@ void SetRtpParametersOnNetworkThread(
   RTC_DCHECK(media_channel);
   RtpParameters old_parameters = media_channel->GetRtpSendParameters(ssrc);
   // Add the inactive layers if disabled_rids isn't empty.
-  RtpParameters rtp_parameters =
-      disabled_rids.empty() ? parameters
-                            : RestoreEncodingLayers(parameters, disabled_rids,
-                                                    old_parameters.encodings);
+  RtpParameters rtp_parameters = std::move(parameters);
+  if (!disabled_rids.empty()) {
+    RTCErrorOr<RtpParameters> restored = RestoreEncodingLayers(
+        rtp_parameters, disabled_rids, old_parameters.encodings);
+    if (!restored.ok()) {
+      std::move(callback)(restored.MoveError());
+      return;
+    }
+    rtp_parameters = restored.MoveValue();
+  }
 
   RTCError result = CheckRtpParametersInvalidModificationAndValues(
       old_parameters, rtp_parameters, env.field_trials());
@@ -443,14 +461,14 @@ RTCError RtpSenderBase::SetParametersInternalWorkaround(
   RTC_DCHECK_RUN_ON(signaling_thread_);
   RTCError error = RTCError::InvalidState();
   RtpParameters fetched_parameters;
-  network_thread_->BlockingCall([&, ssrc = ssrc_]() {
+  network_thread_->BlockingCall([&, ssrc = ssrc_,
+                                 disabled_rids = disabled_rids_]() {
     RTC_DCHECK_RUN_ON(network_thread_);
     if (!media_channel_)
       return;
     Event done_event;
-    SetRtpParametersOnNetworkThread(media_channel_, send_codecs_,
-                                    disabled_rids_, env_, ssrc, parameters,
-                                    [&](RTCError err) {
+    SetRtpParametersOnNetworkThread(media_channel_, send_codecs_, disabled_rids,
+                                    env_, ssrc, parameters, [&](RTCError err) {
                                       error = std::move(err);
                                       done_event.Set();
                                     });
@@ -567,12 +585,16 @@ RTCError RtpSenderBase::SetParametersInternal(const RtpParameters& parameters,
     }
   };
 
+  // `disabled_rids_` and `send_codecs_` are copied since they may change on
+  // the signaling thread while the task is pending on the network thread.
   auto task = [&, callback = std::move(callback_wrapper),
-               parameters = parameters, ssrc = ssrc_]() mutable {
+               parameters = parameters, ssrc = ssrc_,
+               send_codecs = send_codecs_,
+               disabled_rids = disabled_rids_]() mutable {
     RTC_DCHECK_RUN_ON(network_thread_);
     if (media_channel_) {
-      SetRtpParametersOnNetworkThread(media_channel_, send_codecs_,
-                                      disabled_rids_, env_, ssrc, parameters,
+      SetRtpParametersOnNetworkThread(media_channel_, send_codecs,
+                                      disabled_rids, env_, ssrc, parameters,
                                       std::move(callback));
     } else {
       std::move(callback)(RTCError::InvalidState());
