@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "api/environment/environment.h"
+#include "api/sequence_checker.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
 #include "api/video/video_adaptation_counters.h"
@@ -39,7 +40,7 @@
 #include "modules/video_coding/include/video_codec_interface.h"
 #include "rtc_base/numerics/exp_filter.h"
 #include "rtc_base/rate_tracker.h"
-#include "rtc_base/synchronization/mutex.h"
+#include "rtc_base/system/no_unique_address.h"
 #include "rtc_base/thread_annotations.h"
 #include "system_wrappers/include/clock.h"
 #include "video/config/video_encoder_config.h"
@@ -245,9 +246,9 @@ class SendStatisticsProxy : public VideoStreamEncoderObserver,
   };
   typedef std::map<uint32_t, Frame, TimestampOlderThan> EncodedFrameMap;
 
-  void PurgeOldStats(Timestamp now) RTC_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+  void PurgeOldStats(Timestamp now) RTC_RUN_ON(sequence_checker_);
   VideoSendStream::StreamStats* GetStatsEntry(uint32_t ssrc)
-      RTC_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+      RTC_RUN_ON(sequence_checker_);
 
   struct MaskedAdaptationCounts {
     std::optional<int> resolution_adaptations;
@@ -304,53 +305,56 @@ class SendStatisticsProxy : public VideoStreamEncoderObserver,
   };
 
   void SetAdaptTimer(const MaskedAdaptationCounts& counts, StatsTimer* timer)
-      RTC_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
-  void UpdateAdaptationStats() RTC_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+      RTC_RUN_ON(sequence_checker_);
+  void UpdateAdaptationStats() RTC_RUN_ON(sequence_checker_);
   void TryUpdateInitialQualityResolutionAdaptUp(
       std::optional<int> old_quality_downscales,
       std::optional<int> updated_quality_downscales)
-      RTC_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+      RTC_RUN_ON(sequence_checker_);
 
   void UpdateEncoderFallbackStats(const CodecSpecificInfo* codec_info,
                                   int pixels,
                                   int simulcast_index,
                                   Timestamp post_time)
-      RTC_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+      RTC_RUN_ON(sequence_checker_);
   void UpdateFallbackDisabledStats(const CodecSpecificInfo* codec_info,
                                    int pixels,
                                    int simulcast_index)
-      RTC_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+      RTC_RUN_ON(sequence_checker_);
 
   const Environment env_;
   const std::string payload_name_;
   const RtpConfig rtp_config_;
   const std::optional<int> fallback_max_pixels_;
   const std::optional<int> fallback_max_pixels_disabled_;
-  mutable Mutex mutex_;
-  VideoEncoderConfig::ContentType content_type_ RTC_GUARDED_BY(mutex_);
+  RTC_NO_UNIQUE_ADDRESS SequenceChecker sequence_checker_;
+  VideoEncoderConfig::ContentType content_type_
+      RTC_GUARDED_BY(sequence_checker_);
   const Timestamp start_;
-  VideoSendStream::Stats stats_ RTC_GUARDED_BY(mutex_);
-  ExpFilter encode_time_ RTC_GUARDED_BY(mutex_);
+  VideoSendStream::Stats stats_ RTC_GUARDED_BY(sequence_checker_);
+  ExpFilter encode_time_ RTC_GUARDED_BY(sequence_checker_);
   QualityLimitationReasonTracker quality_limitation_reason_tracker_
-      RTC_GUARDED_BY(mutex_);
-  RateTracker media_byte_rate_tracker_ RTC_GUARDED_BY(mutex_);
-  RateTracker encoded_frame_rate_tracker_ RTC_GUARDED_BY(mutex_);
-  RateTracker dropped_due_to_bandwidth_rate_tracker_ RTC_GUARDED_BY(mutex_);
+      RTC_GUARDED_BY(sequence_checker_);
+  RateTracker media_byte_rate_tracker_ RTC_GUARDED_BY(sequence_checker_);
+  RateTracker encoded_frame_rate_tracker_ RTC_GUARDED_BY(sequence_checker_);
+  RateTracker dropped_due_to_bandwidth_rate_tracker_
+      RTC_GUARDED_BY(sequence_checker_);
   // Trackers mapped by ssrc.
-  std::map<uint32_t, Trackers> trackers_ RTC_GUARDED_BY(mutex_);
+  std::map<uint32_t, Trackers> trackers_ RTC_GUARDED_BY(sequence_checker_);
 
-  std::optional<int64_t> last_outlier_timestamp_ RTC_GUARDED_BY(mutex_);
+  std::optional<int64_t> last_outlier_timestamp_
+      RTC_GUARDED_BY(sequence_checker_);
 
-  int last_num_spatial_layers_ RTC_GUARDED_BY(mutex_);
-  int last_num_simulcast_streams_ RTC_GUARDED_BY(mutex_);
+  int last_num_spatial_layers_ RTC_GUARDED_BY(sequence_checker_);
+  int last_num_simulcast_streams_ RTC_GUARDED_BY(sequence_checker_);
   std::array<bool, kMaxSpatialLayers> last_spatial_layer_use_
-      RTC_GUARDED_BY(mutex_);
+      RTC_GUARDED_BY(sequence_checker_);
   // Indicates if the latest bitrate allocation had layers disabled by low
   // available bandwidth.
-  bool bw_limited_layers_ RTC_GUARDED_BY(mutex_);
-  // Indicastes if the encoder internally downscales input image.
-  bool internal_encoder_scaler_ RTC_GUARDED_BY(mutex_);
-  Adaptations adaptation_limitations_ RTC_GUARDED_BY(mutex_);
+  bool bw_limited_layers_ RTC_GUARDED_BY(sequence_checker_);
+  // Indicates if the encoder internally downscales input image.
+  bool internal_encoder_scaler_ RTC_GUARDED_BY(sequence_checker_);
+  Adaptations adaptation_limitations_ RTC_GUARDED_BY(sequence_checker_);
 
   struct EncoderChangeEvent {
     std::string previous_encoder_implementation;
@@ -358,7 +362,8 @@ class SendStatisticsProxy : public VideoStreamEncoderObserver,
   };
   // Stores the last change in encoder implementation in an optional, so that
   // the event can be consumed.
-  std::optional<EncoderChangeEvent> encoder_changed_;
+  std::optional<EncoderChangeEvent> encoder_changed_
+      RTC_GUARDED_BY(sequence_checker_);
 
   // Contains stats used for UMA histograms. These stats will be reset if
   // content type changes between real-time video and screenshare, since these
@@ -428,7 +433,8 @@ class SendStatisticsProxy : public VideoStreamEncoderObserver,
         psnr_counters_;  // PSNR counters mapped by spatial idx.
   };
 
-  std::unique_ptr<UmaSamplesContainer> uma_container_ RTC_GUARDED_BY(mutex_);
+  std::unique_ptr<UmaSamplesContainer> uma_container_
+      RTC_GUARDED_BY(sequence_checker_);
 };
 
 }  // namespace webrtc

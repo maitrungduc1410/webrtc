@@ -26,6 +26,7 @@
 #include "absl/strings/match.h"
 #include "api/environment/environment.h"
 #include "api/field_trials_view.h"
+#include "api/sequence_checker.h"
 #include "api/units/data_rate.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
@@ -51,7 +52,6 @@
 #include "rtc_base/logging.h"
 #include "rtc_base/numerics/mod_ops.h"
 #include "rtc_base/strings/string_builder.h"
-#include "rtc_base/synchronization/mutex.h"
 #include "system_wrappers/include/clock.h"
 #include "system_wrappers/include/metrics.h"
 #include "video/config/video_encoder_config.h"
@@ -192,7 +192,7 @@ SendStatisticsProxy::SendStatisticsProxy(
                                              &env_.clock())) {}
 
 SendStatisticsProxy::~SendStatisticsProxy() {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   uma_container_->UpdateHistograms(rtp_config_, stats_);
 
   TimeDelta elapsed = env_.clock().CurrentTime() - start_;
@@ -826,8 +826,7 @@ void SendStatisticsProxy::UmaSamplesContainer::UpdateHistograms(
 void SendStatisticsProxy::OnEncoderReconfigured(
     const VideoEncoderConfig& config,
     const std::vector<VideoStream>& streams) {
-  // Called on VideoStreamEncoder's encoder_queue_.
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
 
   if (content_type_ != config.content_type) {
     uma_container_->UpdateHistograms(rtp_config_, stats_);
@@ -844,7 +843,7 @@ void SendStatisticsProxy::OnEncoderReconfigured(
 void SendStatisticsProxy::OnEncodedFrameTimeMeasured(int encode_time_ms,
                                                      int encode_usage_percent) {
   RTC_DCHECK_GE(encode_time_ms, 0);
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   encode_time_.Apply(1.0f, encode_time_ms);
   stats_.avg_encode_time_ms = std::round(encode_time_.filtered());
   stats_.total_encode_time_ms += encode_time_ms;
@@ -853,7 +852,7 @@ void SendStatisticsProxy::OnEncodedFrameTimeMeasured(int encode_time_ms,
 
 void SendStatisticsProxy::OnSuspendChange(bool is_suspended) {
   int64_t now_ms = env_.clock().TimeInMilliseconds();
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   stats_.suspended = is_suspended;
   if (is_suspended) {
     // Pause framerate (add min pause time since there may be frames/packets
@@ -889,7 +888,7 @@ void SendStatisticsProxy::OnSuspendChange(bool is_suspended) {
 }
 
 VideoSendStream::Stats SendStatisticsProxy::GetStats() {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   Timestamp now = env_.clock().CurrentTime();
   PurgeOldStats(now);
   stats_.input_frame_rate = uma_container_->input_frame_rate_tracker_.Rate(now);
@@ -912,7 +911,7 @@ VideoSendStream::Stats SendStatisticsProxy::GetStats() {
 }
 
 void SendStatisticsProxy::SetStats(const VideoSendStream::Stats& stats) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   stats_ = stats;
   quality_limitation_reason_tracker_.SetReason(stats.quality_limitation_reason);
   quality_limitation_reason_tracker_.SetDurationMs(
@@ -970,7 +969,7 @@ VideoSendStream::StreamStats* SendStatisticsProxy::GetStatsEntry(
 }
 
 void SendStatisticsProxy::OnInactiveSsrc(uint32_t ssrc) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   VideoSendStream::StreamStats* stats = GetStatsEntry(ssrc);
   if (!stats)
     return;
@@ -982,7 +981,7 @@ void SendStatisticsProxy::OnInactiveSsrc(uint32_t ssrc) {
 }
 
 void SendStatisticsProxy::OnSetEncoderTargetRate(uint32_t bitrate_bps) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   if (uma_container_->target_rate_updates_.last_ms == -1 && bitrate_bps == 0)
     return;  // Start on first non-zero bitrate, may initially be zero.
 
@@ -1082,7 +1081,7 @@ void SendStatisticsProxy::UpdateFallbackDisabledStats(
 }
 
 void SendStatisticsProxy::OnMinPixelLimitReached() {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   uma_container_->fallback_info_disabled_.min_pixel_limit_reached = true;
 }
 
@@ -1091,7 +1090,7 @@ void SendStatisticsProxy::OnSendEncodedImage(
     const CodecSpecificInfo* codec_info,
     Timestamp post_time) {
   int simulcast_idx = encoded_image.SimulcastIndex().value_or(0);
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   ++stats_.frames_encoded;
   if (codec_info) {
     UpdateEncoderFallbackStats(
@@ -1216,7 +1215,7 @@ void SendStatisticsProxy::OnSendEncodedImage(
 
 void SendStatisticsProxy::OnEncoderImplementationChanged(
     EncoderImplementation implementation) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   encoder_changed_ = EncoderChangeEvent{
       .previous_encoder_implementation =
           stats_.encoder_implementation_name.value_or("unknown"),
@@ -1231,14 +1230,14 @@ void SendStatisticsProxy::OnEncoderImplementationChanged(
 }
 
 int SendStatisticsProxy::GetSendFrameRate() const {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   return round(encoded_frame_rate_tracker_.Rate(env_.clock().CurrentTime()));
 }
 
 void SendStatisticsProxy::OnIncomingFrame(int width,
                                           int height,
                                           Timestamp post_time) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   uma_container_->input_frame_rate_tracker_.Update(1, post_time);
   uma_container_->input_fps_counter_.Add(1);
   uma_container_->input_width_counter_.Add(width);
@@ -1256,7 +1255,7 @@ void SendStatisticsProxy::OnIncomingFrame(int width,
 }
 
 void SendStatisticsProxy::OnFrameDropped(DropReason reason, Timestamp time) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   switch (reason) {
     case DropReason::kSource:
       ++stats_.frames_dropped_by_capturer;
@@ -1283,7 +1282,7 @@ void SendStatisticsProxy::OnFrameDropped(DropReason reason, Timestamp time) {
 }
 
 void SendStatisticsProxy::ClearAdaptationStats() {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   adaptation_limitations_.set_cpu_counts(VideoAdaptationCounters());
   adaptation_limitations_.set_quality_counts(VideoAdaptationCounters());
   UpdateAdaptationStats();
@@ -1292,7 +1291,7 @@ void SendStatisticsProxy::ClearAdaptationStats() {
 void SendStatisticsProxy::UpdateAdaptationSettings(
     VideoStreamEncoderObserver::AdaptationSettings cpu_settings,
     VideoStreamEncoderObserver::AdaptationSettings quality_settings) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   adaptation_limitations_.UpdateMaskingSettings(cpu_settings, quality_settings);
   SetAdaptTimer(adaptation_limitations_.MaskedCpuCounts(),
                 &uma_container_->cpu_adapt_timer_);
@@ -1305,7 +1304,7 @@ void SendStatisticsProxy::OnAdaptationChanged(
     VideoAdaptationReason reason,
     const VideoAdaptationCounters& cpu_counters,
     const VideoAdaptationCounters& quality_counters) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
 
   MaskedAdaptationCounts receiver =
       adaptation_limitations_.MaskedQualityCounts();
@@ -1410,7 +1409,7 @@ void SendStatisticsProxy::OnBitrateAllocationUpdated(
     spatial_layers[i] = (allocation.GetSpatialLayerSum(i) > 0);
   }
 
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
 
   bw_limited_layers_ = allocation.is_bw_limited();
 
@@ -1456,14 +1455,14 @@ void SendStatisticsProxy::OnBitrateAllocationUpdated(
 // resolution or not. `is_scaled` is a flag indicating if the video is scaled
 // down.
 void SendStatisticsProxy::OnEncoderInternalScalerUpdate(bool is_scaled) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   internal_encoder_scaler_ = is_scaled;
   UpdateAdaptationStats();
 }
 
 // TODO(asapersson): Include fps changes.
 void SendStatisticsProxy::OnInitialQualityResolutionAdaptDown() {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   ++uma_container_->initial_quality_changes_.down;
 }
 
@@ -1499,7 +1498,7 @@ void SendStatisticsProxy::SetAdaptTimer(const MaskedAdaptationCounts& counts,
 void SendStatisticsProxy::RtcpPacketTypesCounterUpdated(
     uint32_t ssrc,
     const RtcpPacketTypeCounter& packet_counter) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   VideoSendStream::StreamStats* stats = GetStatsEntry(ssrc);
   if (!stats)
     return;
@@ -1512,7 +1511,7 @@ void SendStatisticsProxy::RtcpPacketTypesCounterUpdated(
 
 void SendStatisticsProxy::OnReportBlockDataUpdated(
     ReportBlockData report_block) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   VideoSendStream::StreamStats* stats =
       GetStatsEntry(report_block.source_ssrc());
   if (!stats)
@@ -1527,7 +1526,7 @@ void SendStatisticsProxy::OnReportBlockDataUpdated(
 }
 
 StreamDataCounters SendStatisticsProxy::GetDataCounters(uint32_t ssrc) const {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   auto it = stats_.substreams.find(ssrc);
   return it != stats_.substreams.end() ? it->second.rtp_stats
                                        : StreamDataCounters();
@@ -1536,7 +1535,7 @@ StreamDataCounters SendStatisticsProxy::GetDataCounters(uint32_t ssrc) const {
 void SendStatisticsProxy::DataCountersUpdated(
     const StreamDataCounters& counters,
     uint32_t ssrc) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   VideoSendStream::StreamStats* stats = GetStatsEntry(ssrc);
   RTC_DCHECK(stats) << "DataCountersUpdated reported for unknown ssrc " << ssrc;
 
@@ -1572,7 +1571,7 @@ void SendStatisticsProxy::DataCountersUpdated(
 void SendStatisticsProxy::Notify(uint32_t total_bitrate_bps,
                                  uint32_t retransmit_bitrate_bps,
                                  uint32_t ssrc) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   VideoSendStream::StreamStats* stats = GetStatsEntry(ssrc);
   if (!stats)
     return;
@@ -1583,7 +1582,7 @@ void SendStatisticsProxy::Notify(uint32_t total_bitrate_bps,
 
 void SendStatisticsProxy::FrameCountUpdated(const FrameCounts& frame_counts,
                                             uint32_t ssrc) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   VideoSendStream::StreamStats* stats = GetStatsEntry(ssrc);
   if (!stats)
     return;
@@ -1626,7 +1625,7 @@ void SendStatisticsProxy::Trackers::AddSendDelay(Timestamp now,
 void SendStatisticsProxy::OnSendPacket(uint32_t ssrc, Timestamp capture_time) {
   Timestamp now = env_.clock().CurrentTime();
 
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(&sequence_checker_);
   VideoSendStream::StreamStats* stats = GetStatsEntry(ssrc);
   if (!stats)
     return;
