@@ -1213,4 +1213,70 @@ TEST_F(StatsCollectorTrackTest, TwoLocalSendersWithSameTrack) {
                                StatsReport::kStatsValueNameTrackId, 1));
 }
 
+TEST_F(StatsCollectorTrackTest, SsrcZeroVideoSenderAndReceiverStats) {
+  auto pc = CreatePeerConnection();
+  auto stats = CreateStatsCollector(pc.get());
+
+  auto video_source = FakeVideoTrackSource::Create();
+  video_source->SetSize(640, 480);
+  auto local_video_track =
+      VideoTrack::Create(kLocalTrackId, video_source, Thread::Current());
+  auto remote_video_track = VideoTrack::Create(
+      kRemoteTrackId, FakeVideoTrackSource::Create(), Thread::Current());
+  stats->AddTrack(local_video_track.get());
+  stats->AddTrack(remote_video_track.get());
+
+  pc->AddRtpTransceiver(MediaType::VIDEO,
+                        CreateMockSender(local_video_track, 0u),
+                        CreateMockReceiver(remote_video_track, 0u));
+
+  // Add an unconnected sender to verify it does not collide with SSRC 0.
+  auto unconnected_track = VideoTrack::Create(
+      "unconnected", FakeVideoTrackSource::Create(), Thread::Current());
+  pc->AddRtpTransceiver(MediaType::VIDEO,
+                        CreateMockSender(unconnected_track, std::nullopt));
+
+  VideoMediaInfo video_info;
+  VideoSenderInfo sender_info;
+  sender_info.add_ssrc(0u);
+  video_info.senders.push_back(sender_info);
+  video_info.aggregated_senders.push_back(sender_info);
+  VideoReceiverInfo receiver_info;
+  receiver_info.add_ssrc(0u);
+  video_info.receivers.push_back(receiver_info);
+  pc->AddVideoChannel("video", "transport", video_info);
+
+  stats->UpdateStats(PeerConnectionInterface::kStatsOutputLevelStandard);
+
+  StatsReports reports;
+  stats->GetStats(nullptr, &reports);
+
+  const StatsReport* send_report = FindReportById(
+      reports, StatsReport::NewIdWithDirection(
+                   StatsReport::kStatsReportTypeSsrc, "0", StatsReport::kSend));
+  ASSERT_TRUE(send_report);
+  const StatsReport::Value* width =
+      send_report->FindValue(StatsReport::kStatsValueNameFrameWidthInput);
+  ASSERT_TRUE(width);
+  EXPECT_EQ(640, width->int_val());
+  const StatsReport::Value* height =
+      send_report->FindValue(StatsReport::kStatsValueNameFrameHeightInput);
+  ASSERT_TRUE(height);
+  EXPECT_EQ(480, height->int_val());
+  const StatsReport::Value* send_track_id =
+      send_report->FindValue(StatsReport::kStatsValueNameTrackId);
+  ASSERT_TRUE(send_track_id);
+  EXPECT_EQ(kLocalTrackId, send_track_id->string_val());
+
+  const StatsReport* recv_report = FindReportById(
+      reports,
+      StatsReport::NewIdWithDirection(StatsReport::kStatsReportTypeSsrc, "0",
+                                      StatsReport::kReceive));
+  ASSERT_TRUE(recv_report);
+  const StatsReport::Value* recv_track_id =
+      recv_report->FindValue(StatsReport::kStatsValueNameTrackId);
+  ASSERT_TRUE(recv_track_id);
+  EXPECT_EQ(kRemoteTrackId, recv_track_id->string_val());
+}
+
 }  // namespace webrtc

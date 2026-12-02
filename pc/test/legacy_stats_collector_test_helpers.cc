@@ -474,10 +474,11 @@ void InitVoiceReceiverInfo(VoiceReceiverInfo* voice_receiver_info) {
 
 scoped_refptr<MockRtpSenderInternal> CreateMockSender(
     scoped_refptr<MediaStreamTrackInterface> track,
-    uint32_t ssrc) {
+    std::optional<uint32_t> ssrc) {
   auto sender = make_ref_counted<MockRtpSenderInternal>();
   EXPECT_CALL(*sender, track()).WillRepeatedly(Return(track));
-  EXPECT_CALL(*sender, ssrc()).WillRepeatedly(Return(ssrc));
+  EXPECT_CALL(*sender, ssrc()).WillRepeatedly(Return(ssrc.value_or(0)));
+  EXPECT_CALL(*sender, ssrc_optional()).WillRepeatedly(Return(ssrc));
   EXPECT_CALL(*sender, media_type())
       .WillRepeatedly(
           Return(track->kind() == MediaStreamTrackInterface::kAudioKind
@@ -493,7 +494,7 @@ scoped_refptr<MockRtpSenderInternal> CreateMockSender(
 
 scoped_refptr<MockRtpReceiverInternal> CreateMockReceiver(
     scoped_refptr<MediaStreamTrackInterface> track,
-    uint32_t ssrc) {
+    std::optional<uint32_t> ssrc) {
   auto receiver = make_ref_counted<MockRtpReceiverInternal>();
   EXPECT_CALL(*receiver, track()).WillRepeatedly(Return(track));
   EXPECT_CALL(*receiver, ssrc_s()).WillRepeatedly(Return(ssrc));

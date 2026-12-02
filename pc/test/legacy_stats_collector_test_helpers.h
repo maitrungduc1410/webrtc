@@ -293,11 +293,11 @@ class LegacyStatsCollectorTest : public ::testing::Test {
 
 scoped_refptr<MockRtpSenderInternal> CreateMockSender(
     scoped_refptr<MediaStreamTrackInterface> track,
-    uint32_t ssrc);
+    std::optional<uint32_t> ssrc);
 
 scoped_refptr<MockRtpReceiverInternal> CreateMockReceiver(
     scoped_refptr<MediaStreamTrackInterface> track,
-    uint32_t ssrc);
+    std::optional<uint32_t> ssrc);
 
 }  // namespace webrtc
 

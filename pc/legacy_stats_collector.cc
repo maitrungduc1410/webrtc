@@ -34,7 +34,6 @@
 #include "api/media_stream_interface.h"
 #include "api/media_types.h"
 #include "api/peer_connection_interface.h"
-#include "api/rtp_sender_interface.h"
 #include "api/scoped_refptr.h"
 #include "api/sequence_checker.h"
 #include "api/video/video_content_type.h"
@@ -495,15 +494,15 @@ void ExtractRemoteStats(const MediaReceiverInfo& info, StatsReport* report) {
 std::string GetTrackIdBySsrc(
     uint32_t ssrc,
     StatsReport::Direction direction,
-    const std::map<uint32_t, std::string>& track_id_by_ssrc) {
+    const std::map<std::optional<uint32_t>, std::string>& track_id_by_ssrc) {
   auto it = track_id_by_ssrc.find(ssrc);
   if (it != track_id_by_ssrc.end()) {
     return it->second;
   }
   if (direction == StatsReport::kReceive) {
     // If the track ID was not found, this might be an unsignaled receive
-    // SSRC, so try looking up by the special SSRC 0.
-    it = track_id_by_ssrc.find(0);
+    // SSRC, so try looking up the unsignaled receiver (keyed by std::nullopt).
+    it = track_id_by_ssrc.find(std::nullopt);
     if (it != track_id_by_ssrc.end()) {
       RTC_LOG(LS_INFO) << "Assuming SSRC=" << ssrc
                        << " is an unsignalled receive stream corresponding "
@@ -525,7 +524,7 @@ void ExtractStatsFromList(
     const StatsReport::Id& transport_id,
     LegacyStatsCollector* collector,
     StatsReport::Direction direction,
-    const std::map<uint32_t, std::string>& track_id_by_ssrc) {
+    const std::map<std::optional<uint32_t>, std::string>& track_id_by_ssrc) {
   for (const auto& d : data) {
     if (!d.connected()) {
       continue;
@@ -1180,8 +1179,8 @@ class ChannelStatsGatherer {
 
   const std::string mid;
   const std::string transport_name;
-  std::map<uint32_t, std::string> sender_track_id_by_ssrc;
-  std::map<uint32_t, std::string> receiver_track_id_by_ssrc;
+  std::map<std::optional<uint32_t>, std::string> sender_track_id_by_ssrc;
+  std::map<std::optional<uint32_t>, std::string> receiver_track_id_by_ssrc;
 
  protected:
   template <typename ReceiverT, typename SenderT>
@@ -1307,15 +1306,17 @@ LegacyStatsCollector::ExtractMediaInfo() {
           CreateChannelStatsGatherer(transceiver->internal());
       RTC_ALLOW_PLAN_B_DEPRECATION_BEGIN()
       for (const auto& sender : transceiver->internal()->senders()) {
-        auto track = sender->track();
-        std::string track_id = (track ? track->id() : "");
-        gatherer->sender_track_id_by_ssrc.insert(
-            std::make_pair(sender->ssrc(), track_id));
+        if (std::optional<uint32_t> ssrc = sender->internal()->ssrc_optional();
+            ssrc.has_value()) {
+          auto track = sender->track();
+          std::string track_id = (track ? track->id() : "");
+          gatherer->sender_track_id_by_ssrc.insert(
+              std::make_pair(*ssrc, track_id));
+        }
       }
       for (const auto& receiver : transceiver->internal()->receivers()) {
-        gatherer->receiver_track_id_by_ssrc.insert(
-            std::make_pair(receiver->internal()->ssrc_s().value_or(0),
-                           receiver->track()->id()));
+        gatherer->receiver_track_id_by_ssrc.insert(std::make_pair(
+            receiver->internal()->ssrc_s(), receiver->track()->id()));
       }
       RTC_ALLOW_PLAN_B_DEPRECATION_END()
 
@@ -1357,33 +1358,39 @@ LegacyStatsCollector::ExtractMediaInfo() {
 void LegacyStatsCollector::ExtractSenderInfo() {
   RTC_DCHECK_RUN_ON(pc_->signaling_thread());
 
-  for (const auto& sender : pc_->GetSenders()) {
-    // TODO(bugs.webrtc.org/8694): SSRC == 0 currently means none. Delete check
-    // when that is fixed.
-    if (!sender->ssrc()) {
+  for (const auto& transceiver : pc_->GetTransceiversInternal()) {
+    if (pc_->IsUnifiedPlan() && transceiver->internal()->stopped()) {
       continue;
     }
-    const scoped_refptr<MediaStreamTrackInterface> track(sender->track());
-    if (!track || track->kind() != MediaStreamTrackInterface::kVideoKind) {
-      continue;
-    }
-    // Safe, because kind() == kVideoKind implies a subclass of
-    // VideoTrackInterface; see mediastreaminterface.h.
-    VideoTrackSourceInterface* source =
-        static_cast<VideoTrackInterface*>(track.get())->GetSource();
+    RTC_ALLOW_PLAN_B_DEPRECATION_BEGIN()
+    for (const auto& sender : transceiver->internal()->senders()) {
+      std::optional<uint32_t> ssrc = sender->internal()->ssrc_optional();
+      if (!ssrc.has_value()) {
+        continue;
+      }
+      const scoped_refptr<MediaStreamTrackInterface> track(sender->track());
+      if (!track || track->kind() != MediaStreamTrackInterface::kVideoKind) {
+        continue;
+      }
+      // Safe, because kind() == kVideoKind implies a subclass of
+      // VideoTrackInterface; see mediastreaminterface.h.
+      VideoTrackSourceInterface* source =
+          static_cast<VideoTrackInterface*>(track.get())->GetSource();
 
-    VideoTrackSourceInterface::Stats stats;
-    if (!source->GetStats(&stats)) {
-      continue;
+      VideoTrackSourceInterface::Stats stats;
+      if (!source->GetStats(&stats)) {
+        continue;
+      }
+      const StatsReport::Id stats_id = StatsReport::NewIdWithDirection(
+          StatsReport::kStatsReportTypeSsrc, absl::StrCat(*ssrc),
+          StatsReport::kSend);
+      StatsReport* report = reports_.FindOrAddNew(stats_id);
+      report->AddInt(StatsReport::kStatsValueNameFrameWidthInput,
+                     stats.input_width);
+      report->AddInt(StatsReport::kStatsValueNameFrameHeightInput,
+                     stats.input_height);
     }
-    const StatsReport::Id stats_id = StatsReport::NewIdWithDirection(
-        StatsReport::kStatsReportTypeSsrc, absl::StrCat(sender->ssrc()),
-        StatsReport::kSend);
-    StatsReport* report = reports_.FindOrAddNew(stats_id);
-    report->AddInt(StatsReport::kStatsValueNameFrameWidthInput,
-                   stats.input_width);
-    report->AddInt(StatsReport::kStatsValueNameFrameHeightInput,
-                   stats.input_height);
+    RTC_ALLOW_PLAN_B_DEPRECATION_END()
   }
 }
 
