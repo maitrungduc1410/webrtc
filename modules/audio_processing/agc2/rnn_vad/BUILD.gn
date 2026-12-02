@@ -103,7 +103,6 @@ rtc_source_set("vector_math") {
   deps = [
     "..:cpu_features",
     "../../../../rtc_base:checks",
-    "../../../../rtc_base:safe_conversions",
     "../../../../rtc_base/system:arch",
   ]
 }
@@ -122,7 +121,6 @@ if (current_cpu == "x86" || current_cpu == "x64") {
     deps = [
       ":vector_math",
       "../../../../rtc_base:checks",
-      "../../../../rtc_base:safe_conversions",
     ]
   }
 }

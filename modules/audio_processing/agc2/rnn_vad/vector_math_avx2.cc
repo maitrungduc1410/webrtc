@@ -10,11 +10,11 @@
 
 #include <immintrin.h>
 
+#include <cstddef>
 #include <span>
 
 #include "modules/audio_processing/agc2/rnn_vad/vector_math.h"
 #include "rtc_base/checks.h"
-#include "rtc_base/numerics/safe_conversions.h"
 
 namespace webrtc {
 namespace rnn_vad {
@@ -23,12 +23,12 @@ float VectorMath::DotProductAvx2(std::span<const float> x,
                                  std::span<const float> y) const {
   RTC_DCHECK(cpu_features_.avx2);
   RTC_DCHECK_EQ(x.size(), y.size());
+  // Lets the compiler drop the bounds checks on y[].
+  y = y.first(x.size());
   __m256 accumulator = _mm256_setzero_ps();
-  constexpr int kBlockSizeLog2 = 3;
-  constexpr int kBlockSize = 1 << kBlockSizeLog2;
-  const int incomplete_block_index = (x.size() >> kBlockSizeLog2)
-                                     << kBlockSizeLog2;
-  for (int i = 0; i < incomplete_block_index; i += kBlockSize) {
+  constexpr size_t kBlockSize = 8;
+  const size_t incomplete_block_index = x.size() - x.size() % kBlockSize;
+  for (size_t i = 0; i < incomplete_block_index; i += kBlockSize) {
     RTC_DCHECK_LE(i + kBlockSize, x.size());
     const __m256 x_i = _mm256_loadu_ps(&x[i]);
     const __m256 y_i = _mm256_loadu_ps(&y[i]);
@@ -44,7 +44,7 @@ float VectorMath::DotProductAvx2(std::span<const float> x,
   low = _mm_add_ss(high, low);
   float dot_product = _mm_cvtss_f32(low);
   // Add the result for the last block if incomplete.
-  for (int i = incomplete_block_index; i < dchecked_cast<int>(x.size()); ++i) {
+  for (size_t i = incomplete_block_index; i < x.size(); ++i) {
     dot_product += x[i] * y[i];
   }
   return dot_product;

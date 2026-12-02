@@ -21,12 +21,12 @@
 #include <emmintrin.h>
 #endif
 
+#include <cstddef>
 #include <numeric>
 #include <span>
 
 #include "modules/audio_processing/agc2/cpu_features.h"
 #include "rtc_base/checks.h"
-#include "rtc_base/numerics/safe_conversions.h"
 #include "rtc_base/system/arch.h"
 
 namespace webrtc {
@@ -42,16 +42,16 @@ class VectorMath {
   // Computes the dot product between two equally sized vectors.
   float DotProduct(std::span<const float> x, std::span<const float> y) const {
     RTC_DCHECK_EQ(x.size(), y.size());
+    // Lets the compiler drop the bounds checks on y[].
+    y = y.first(x.size());
 #if defined(WEBRTC_ARCH_X86_FAMILY)
     if (cpu_features_.avx2) {
       return DotProductAvx2(x, y);
     } else if (cpu_features_.sse2) {
       __m128 accumulator = _mm_setzero_ps();
-      constexpr int kBlockSizeLog2 = 2;
-      constexpr int kBlockSize = 1 << kBlockSizeLog2;
-      const int incomplete_block_index = (x.size() >> kBlockSizeLog2)
-                                         << kBlockSizeLog2;
-      for (int i = 0; i < incomplete_block_index; i += kBlockSize) {
+      constexpr size_t kBlockSize = 4;
+      const size_t incomplete_block_index = x.size() - x.size() % kBlockSize;
+      for (size_t i = 0; i < incomplete_block_index; i += kBlockSize) {
         RTC_DCHECK_LE(i + kBlockSize, x.size());
         const __m128 x_i = _mm_loadu_ps(&x[i]);
         const __m128 y_i = _mm_loadu_ps(&y[i]);
@@ -66,8 +66,7 @@ class VectorMath {
       accumulator = _mm_add_ps(accumulator, high);
       float dot_product = _mm_cvtss_f32(accumulator);
       // Add the result for the last block if incomplete.
-      for (int i = incomplete_block_index; i < dchecked_cast<int>(x.size());
-           ++i) {
+      for (size_t i = incomplete_block_index; i < x.size(); ++i) {
         dot_product += x[i] * y[i];
       }
       return dot_product;
@@ -75,11 +74,9 @@ class VectorMath {
 #elif defined(WEBRTC_HAS_NEON) && defined(WEBRTC_ARCH_ARM64)
     if (cpu_features_.neon) {
       float32x4_t accumulator = vdupq_n_f32(0.f);
-      constexpr int kBlockSizeLog2 = 2;
-      constexpr int kBlockSize = 1 << kBlockSizeLog2;
-      const int incomplete_block_index = (x.size() >> kBlockSizeLog2)
-                                         << kBlockSizeLog2;
-      for (int i = 0; i < incomplete_block_index; i += kBlockSize) {
+      constexpr size_t kBlockSize = 4;
+      const size_t incomplete_block_index = x.size() - x.size() % kBlockSize;
+      for (size_t i = 0; i < incomplete_block_index; i += kBlockSize) {
         RTC_DCHECK_LE(i + kBlockSize, x.size());
         const float32x4_t x_i = vld1q_f32(&x[i]);
         const float32x4_t y_i = vld1q_f32(&y[i]);
@@ -90,8 +87,7 @@ class VectorMath {
           vpadd_f32(vget_low_f32(accumulator), vget_high_f32(accumulator));
       float dot_product = vget_lane_f32(vpadd_f32(tmp, vrev64_f32(tmp)), 0);
       // Add the result for the last block if incomplete.
-      for (int i = incomplete_block_index;
-           i < webrtc::dchecked_cast<int>(x.size()); ++i) {
+      for (size_t i = incomplete_block_index; i < x.size(); ++i) {
         dot_product += x[i] * y[i];
       }
       return dot_product;
