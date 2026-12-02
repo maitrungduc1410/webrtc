@@ -1703,5 +1703,55 @@ TEST_F(RtcpTransceiverImplTest, SkipsSenderReportForInactiveSender) {
   EXPECT_EQ(rtcp_parser.sender_report()->num_packets(), 6);
 }
 
+TEST_F(RtcpTransceiverImplTest, SendsAndReceivesFeedbackWithSsrcZero) {
+  constexpr uint32_t kSsrcZero = 0;
+  RtcpTransceiverConfig config = DefaultTestConfig();
+  config.feedback_ssrc = kSsrcZero;
+  config.cname = "cname";
+  config.schedule_periodic_compound_packets = false;
+  RtcpPacketParser rtcp_parser;
+  config.rtcp_transport = RtcpParserTransport(rtcp_parser);
+  RtcpTransceiverImpl rtcp_transceiver(config);
+
+  RtpStreamRtcpHandler::RtpStats sender_stats;
+  sender_stats.set_num_sent_packets(10);
+  sender_stats.set_num_sent_bytes(1'000);
+  NiceMock<MockRtpStreamRtcpHandler> local_stream;
+  ON_CALL(local_stream, SentStats).WillByDefault([&] { return sender_stats; });
+  EXPECT_TRUE(rtcp_transceiver.AddMediaSender(kSsrcZero, &local_stream));
+
+  // Send SR, PLI, and NACK with SSRC 0.
+  rtcp_transceiver.SendCompoundPacket();
+  EXPECT_EQ(rtcp_parser.sender_report()->num_packets(), 1);
+  EXPECT_EQ(rtcp_parser.sender_report()->sender_ssrc(), kSsrcZero);
+
+  rtcp_transceiver.SendPictureLossIndication(kSsrcZero);
+  EXPECT_EQ(rtcp_parser.pli()->num_packets(), 1);
+  EXPECT_EQ(rtcp_parser.pli()->sender_ssrc(), kSsrcZero);
+  EXPECT_EQ(rtcp_parser.pli()->media_ssrc(), kSsrcZero);
+
+  const std::vector<uint16_t> kNackIds = {10, 12};
+  rtcp_transceiver.SendNack(kSsrcZero, kNackIds);
+  EXPECT_EQ(rtcp_parser.nack()->num_packets(), 1);
+  EXPECT_EQ(rtcp_parser.nack()->sender_ssrc(), kSsrcZero);
+  EXPECT_EQ(rtcp_parser.nack()->media_ssrc(), kSsrcZero);
+  EXPECT_EQ(rtcp_parser.nack()->packet_ids(), kNackIds);
+
+  // Receive PLI and NACK addressed to local media SSRC 0 from sender SSRC 0.
+  EXPECT_CALL(local_stream, OnPli(kSsrcZero));
+  EXPECT_CALL(local_stream, OnNack(kSsrcZero, ElementsAreArray(kNackIds)));
+
+  rtcp::Pli pli;
+  pli.SetSenderSsrc(kSsrcZero);
+  pli.SetMediaSsrc(kSsrcZero);
+  rtcp_transceiver.ReceivePacket(pli.Build(), config.clock->CurrentTime());
+
+  rtcp::Nack nack;
+  nack.SetSenderSsrc(kSsrcZero);
+  nack.SetMediaSsrc(kSsrcZero);
+  nack.SetPacketIds(kNackIds);
+  rtcp_transceiver.ReceivePacket(nack.Build(), config.clock->CurrentTime());
+}
+
 }  // namespace
 }  // namespace webrtc

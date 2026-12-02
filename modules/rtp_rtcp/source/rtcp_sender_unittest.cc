@@ -703,5 +703,50 @@ TEST_F(RtcpSenderTest, DropsPacketLargerThanMaxPacketSizeFromCombinedPacket) {
   EXPECT_EQ(parser()->app()->num_packets(), 1);
 }
 
+TEST_F(RtcpSenderTest, SendsReportsAndFeedbackWithSsrcZero) {
+  RTCPSender::Configuration config = GetDefaultConfig();
+  config.local_media_ssrc = 0;
+  auto rtcp_sender = CreateRtcpSender(std::move(config));
+  rtcp_sender->SetRemoteSSRC(0);
+  rtcp_sender->SetRTCPStatus(RtcpMode::kReducedSize);
+
+  // Sender report with local SSRC 0.
+  RTCPSender::FeedbackState state = rtp_rtcp_impl_->GetFeedbackState();
+  rtcp_sender->SetSendingStatus(state, true);
+  state.packets_sent = 10;
+  state.media_bytes_sent = 1000;
+  EXPECT_EQ(0, rtcp_sender->SendRTCP(state, kRtcpSr));
+  EXPECT_EQ(1, parser()->sender_report()->num_packets());
+  EXPECT_EQ(0u, parser()->sender_report()->sender_ssrc());
+
+  // Receiver report with local and remote SSRC 0.
+  InsertIncomingPacket(/*remote_ssrc=*/0, /*seq_num=*/1);
+  rtcp_sender->SetSendingStatus(state, false);
+  EXPECT_EQ(0, rtcp_sender->SendRTCP(state, kRtcpRr));
+  EXPECT_EQ(1, parser()->receiver_report()->num_packets());
+  EXPECT_EQ(0u, parser()->receiver_report()->sender_ssrc());
+  ASSERT_EQ(1u, parser()->receiver_report()->report_blocks().size());
+  EXPECT_EQ(0u, parser()->receiver_report()->report_blocks()[0].source_ssrc());
+
+  // PLI, FIR, and NACK with local and remote SSRC 0.
+  EXPECT_EQ(0, rtcp_sender->SendRTCP(state, kRtcpPli));
+  EXPECT_EQ(1, parser()->pli()->num_packets());
+  EXPECT_EQ(0u, parser()->pli()->sender_ssrc());
+  EXPECT_EQ(0u, parser()->pli()->media_ssrc());
+
+  EXPECT_EQ(0, rtcp_sender->SendRTCP(state, kRtcpFir));
+  EXPECT_EQ(1, parser()->fir()->num_packets());
+  EXPECT_EQ(0u, parser()->fir()->sender_ssrc());
+  ASSERT_EQ(1u, parser()->fir()->requests().size());
+  EXPECT_EQ(0u, parser()->fir()->requests()[0].ssrc);
+
+  const uint16_t kNackList[] = {1, 2};
+  EXPECT_EQ(0, rtcp_sender->SendRTCP(state, kRtcpNack, kNackList));
+  EXPECT_EQ(1, parser()->nack()->num_packets());
+  EXPECT_EQ(0u, parser()->nack()->sender_ssrc());
+  EXPECT_EQ(0u, parser()->nack()->media_ssrc());
+  EXPECT_THAT(parser()->nack()->packet_ids(), ElementsAre(1, 2));
+}
+
 }  // namespace
 }  // namespace webrtc
