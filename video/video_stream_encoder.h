@@ -363,6 +363,11 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
                            VideoStreamEncoderObserver::DropReason reason)
       RTC_RUN_ON(encoder_queue_);
 
+  // Returns true after Stop() has run on `worker_queue_` (equivalently, when
+  // `worker_task_safety_` has been invalidated and
+  // `video_source_sink_controller_` has been reset).
+  bool IsStopped() const RTC_RUN_ON(worker_queue_);
+
   const Environment env_;
   TaskQueueBase* const worker_queue_;
   // Used to cancel any potentially pending tasks to the worker thread.
@@ -522,8 +527,10 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
   // Carries out the VideoSourceRestrictions provided by the
   // ResourceAdaptationProcessor, i.e. reconfigures the source of video frames
   // to provide us with different resolution or frame rate.
-  // This class is thread-safe.
-  VideoSourceSinkController video_source_sink_controller_
+  // Engaged iff `!IsStopped()`. Reset synchronously on `worker_queue_` in
+  // Stop() alongside invalidating `worker_task_safety_` so its SequenceChecker
+  // destructor always runs on `worker_queue_`.
+  std::optional<VideoSourceSinkController> video_source_sink_controller_
       RTC_GUARDED_BY(worker_queue_);
 
   // QP parser is used to extract QP value from encoded frame when that is not

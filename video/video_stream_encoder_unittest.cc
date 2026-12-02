@@ -10700,6 +10700,16 @@ TEST_F(VideoStreamEncoderTest, ReturnsWireFrameIdUsingRtpTimestampOffsets) {
   video_stream_encoder_->Stop();
 }
 
+TEST_F(VideoStreamEncoderTest, IgnoresSetSourceSetSinkAndSecondStopAfterStop) {
+  video_stream_encoder_->Stop();
+  // Calling SetSource(), SetSink(), or Stop() again after Stop() must be a
+  // safe no-op even though video_source_sink_controller_ has been reset.
+  StrictMock<MockVideoSourceInterface> source;
+  video_stream_encoder_->SetSource(&source, DegradationPreference::BALANCED);
+  video_stream_encoder_->SetSink(&sink_, /*rotation_applied=*/false);
+  video_stream_encoder_->Stop();
+}
+
 #endif  // !defined(WEBRTC_IOS)
 
 // Test parameters: (VideoCodecType codec, bool allow_i420_conversion)

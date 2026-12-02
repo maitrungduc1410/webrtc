@@ -864,7 +864,8 @@ VideoStreamEncoderImpl::VideoStreamEncoderImpl(
           std::move(overuse_detector_factory)(env_, &async_stats_observer_),
           degradation_preference_manager_.get(),
           env_.field_trials()),
-      video_source_sink_controller_(/*sink=*/frame_cadence_adapter_.get(),
+      video_source_sink_controller_(std::in_place,
+                                    /*sink=*/frame_cadence_adapter_.get(),
                                     /*source=*/nullptr),
       qp_parsing_allowed_(
           !env_.field_trials().IsEnabled("WebRTC-QpParsingKillSwitch")),
@@ -934,8 +935,7 @@ VideoStreamEncoderImpl::VideoStreamEncoderImpl(
 
 VideoStreamEncoderImpl::~VideoStreamEncoderImpl() {
   RTC_DCHECK_RUN_ON(worker_queue_);
-  RTC_DCHECK(!worker_task_safety_.flag()->alive())
-      << "Must call ::Stop() before destruction.";
+  RTC_DCHECK(IsStopped()) << "Must call ::Stop() before destruction.";
 
   // The queue must be destroyed before its pointer is invalidated to avoid race
   // between destructor and running task that check if function is called on the
@@ -946,13 +946,20 @@ VideoStreamEncoderImpl::~VideoStreamEncoderImpl() {
   encoder_queue_.release();
 }
 
+bool VideoStreamEncoderImpl::IsStopped() const {
+  const bool stopped = !worker_task_safety_.flag()->alive();
+  RTC_DCHECK_EQ(stopped, !video_source_sink_controller_.has_value());
+  return stopped;
+}
+
 void VideoStreamEncoderImpl::Stop() {
   RTC_DCHECK_RUN_ON(worker_queue_);
-  if (!worker_task_safety_.flag()->alive()) {
+  if (IsStopped()) {
     return;
   }
-  video_source_sink_controller_.SetSource(nullptr);
   worker_task_safety_.flag()->SetNotAlive();
+  video_source_sink_controller_->SetSource(nullptr);
+  video_source_sink_controller_.reset();
   // Release any state captured by the callback synchronously on `worker_queue_`
   // (`worker_task_safety_` already prevents post-Stop invocation).
   encoder_switch_request_callback_ = nullptr;
@@ -1006,6 +1013,9 @@ void VideoStreamEncoderImpl::Stop() {
 void VideoStreamEncoderImpl::SetFecControllerOverride(
     FecControllerOverride* fec_controller_override) {
   RTC_DCHECK_RUN_ON(worker_queue_);
+  if (IsStopped()) {
+    return;
+  }
   RTC_DCHECK(!fec_controller_override_);
   fec_controller_override_ = fec_controller_override;
 }
@@ -1036,7 +1046,10 @@ void VideoStreamEncoderImpl::SetSource(
     VideoSourceInterface<VideoFrame>* source,
     const DegradationPreference& degradation_preference) {
   RTC_DCHECK_RUN_ON(worker_queue_);
-  video_source_sink_controller_.SetSource(source);
+  if (IsStopped()) {
+    return;
+  }
+  video_source_sink_controller_->SetSource(source);
   input_state_provider_.OnHasInputChanged(source);
 
   // This may trigger reconfiguring the QualityScaler on the encoder queue.
@@ -1058,9 +1071,12 @@ void VideoStreamEncoderImpl::SetSource(
 
 void VideoStreamEncoderImpl::SetSink(EncoderSink* sink, bool rotation_applied) {
   RTC_DCHECK_RUN_ON(worker_queue_);
+  if (IsStopped()) {
+    return;
+  }
   sink_ = sink;
-  video_source_sink_controller_.SetRotationApplied(rotation_applied);
-  video_source_sink_controller_.PushSourceSinkSettings();
+  video_source_sink_controller_->SetRotationApplied(rotation_applied);
+  video_source_sink_controller_->PushSourceSinkSettings();
 
   if (sink != nullptr) {
     std::vector<uint32_t> rtp_timestamp_offsets =
@@ -1099,7 +1115,7 @@ void VideoStreamEncoderImpl::ConfigureEncoder(VideoEncoderConfig config,
                                               size_t max_data_payload_length,
                                               SetParametersCallback callback) {
   RTC_DCHECK_RUN_ON(worker_queue_);
-  if (!worker_task_safety_.flag()->alive()) {
+  if (IsStopped()) {
     InvokeSetParametersCallback(callback, RTCError::OK());
     return;
   }
@@ -1135,21 +1151,22 @@ void VideoStreamEncoderImpl::ConfigureEncoder(VideoEncoderConfig config,
 
   bool scale_down_to_changed =
       scale_resolution_down_to !=
-      video_source_sink_controller_.scale_resolution_down_to();
+      video_source_sink_controller_->scale_resolution_down_to();
   if (scale_down_to_changed ||
-      active != video_source_sink_controller_.active() ||
+      active != video_source_sink_controller_->active() ||
       max_framerate !=
-          video_source_sink_controller_.frame_rate_upper_limit().value_or(-1)) {
-    video_source_sink_controller_.SetScaleResolutionDownTo(
+          video_source_sink_controller_->frame_rate_upper_limit().value_or(
+              -1)) {
+    video_source_sink_controller_->SetScaleResolutionDownTo(
         scale_resolution_down_to);
     if (max_framerate >= 0) {
-      video_source_sink_controller_.SetFrameRateUpperLimit(max_framerate);
+      video_source_sink_controller_->SetFrameRateUpperLimit(max_framerate);
     } else {
-      video_source_sink_controller_.SetFrameRateUpperLimit(std::nullopt);
+      video_source_sink_controller_->SetFrameRateUpperLimit(std::nullopt);
     }
-    video_source_sink_controller_.SetActive(active);
-    video_source_sink_controller_.PushSourceSinkSettings();
-    video_source_sink_controller_.RequestRefreshFrame();
+    video_source_sink_controller_->SetActive(active);
+    video_source_sink_controller_->PushSourceSinkSettings();
+    video_source_sink_controller_->RequestRefreshFrame();
   }
 
   encoder_queue_->PostTask(SafeTask(
@@ -1502,17 +1519,19 @@ void VideoStreamEncoderImpl::ReconfigureEncoder() {
       [this, alignment, max_pixels_per_frame,
        encoder_resolutions = std::move(encoder_resolutions)]() mutable {
         RTC_DCHECK_RUN_ON(worker_queue_);
-        if (alignment != video_source_sink_controller_.resolution_alignment() ||
+        RTC_DCHECK(!IsStopped());
+        if (alignment !=
+                video_source_sink_controller_->resolution_alignment() ||
             encoder_resolutions !=
-                video_source_sink_controller_.resolutions() ||
+                video_source_sink_controller_->resolutions() ||
             max_pixels_per_frame !=
-                video_source_sink_controller_.pixels_per_frame_upper_limit()) {
-          video_source_sink_controller_.SetResolutionAlignment(alignment);
-          video_source_sink_controller_.SetResolutions(
+                video_source_sink_controller_->pixels_per_frame_upper_limit()) {
+          video_source_sink_controller_->SetResolutionAlignment(alignment);
+          video_source_sink_controller_->SetResolutions(
               std::move(encoder_resolutions));
-          video_source_sink_controller_.SetPixelsPerFrameUpperLimit(
+          video_source_sink_controller_->SetPixelsPerFrameUpperLimit(
               max_pixels_per_frame);
-          video_source_sink_controller_.PushSourceSinkSettings();
+          video_source_sink_controller_->PushSourceSinkSettings();
         }
       }));
 
@@ -2497,7 +2516,8 @@ void VideoStreamEncoderImpl::EncodeVideoFrame(const VideoFrame& video_frame,
 void VideoStreamEncoderImpl::RequestRefreshFrame() {
   worker_queue_->PostTask(SafeTask(worker_task_safety_.flag(), [this] {
     RTC_DCHECK_RUN_ON(worker_queue_);
-    video_source_sink_controller_.RequestRefreshFrame();
+    RTC_DCHECK(!IsStopped());
+    video_source_sink_controller_->RequestRefreshFrame();
   }));
 }
 
@@ -2928,8 +2948,9 @@ void VideoStreamEncoderImpl::OnVideoSourceRestrictionsUpdated(
       worker_task_safety_.flag(),
       [this, restrictions = std::move(restrictions)]() mutable {
         RTC_DCHECK_RUN_ON(worker_queue_);
-        video_source_sink_controller_.SetRestrictions(std::move(restrictions));
-        video_source_sink_controller_.PushSourceSinkSettings();
+        RTC_DCHECK(!IsStopped());
+        video_source_sink_controller_->SetRestrictions(std::move(restrictions));
+        video_source_sink_controller_->PushSourceSinkSettings();
       }));
 }
 
