@@ -3952,6 +3952,7 @@ if (rtc_include_tests && !build_with_chromium) {
       "../media:media_channel",
       "../media:rtc_audio_video",
       "../media:stream_params",
+      "../p2p:p2p_constants",
       "../rtc_base:checks",
       "../rtc_base:threading",
       "../rtc_base/system:plan_b_only",

@@ -2918,8 +2918,23 @@ bool SdpOfferAnswerHandler::ApplyRemoteDescriptionUpdateTransceiverState(
       continue;
     }
     const MediaContentDescription* media_desc = content->media_description();
+    bool sframe_downgraded = false;
+    if ((sdp_type == SdpType::kPrAnswer || sdp_type == SdpType::kAnswer) &&
+        !content->rejected) {
+      const ContentInfo* local_content =
+          FindMediaSectionForTransceiver(transceiver, local_description());
+      sframe_downgraded =
+          local_content &&
+          local_content->media_description()->sframe_enabled() &&
+          !media_desc->sframe_enabled();
+    }
+    // https://w3c.github.io/webrtc-pc/#set-description makes a rejected section
+    // inactive. Treat an SFrame-downgraded transceiver, which this step stops,
+    // and an already-stopped transceiver as inactive too.
     RtpTransceiverDirection local_direction =
-        RtpTransceiverDirectionReversed(media_desc->direction());
+        (content->rejected || sframe_downgraded || transceiver->stopped())
+            ? RtpTransceiverDirection::kInactive
+            : RtpTransceiverDirectionReversed(media_desc->direction());
     // Remember the previous remote streams if this is a remote offer. This
     // makes it possible to rollback modifications to the streams.
     if (sdp_type == SdpType::kOffer) {
@@ -2987,7 +3002,10 @@ bool SdpOfferAnswerHandler::ApplyRemoteDescriptionUpdateTransceiverState(
       transceiver->set_current_direction(local_direction);
       // 2.2.8.1.11.[3-6]: Set the transport internal slots.
       // A stopped transceiver has no channel and therefore no transport.
-      if (transceiver->mid() && !transceiver->stopped()) {
+      if (sframe_downgraded) {
+        transceiver->SetTransport(/*transport=*/nullptr,
+                                  /*transport_name=*/std::nullopt);
+      } else if (transceiver->mid() && !transceiver->stopped()) {
         auto it = dtls_transports_by_mid.find(*transceiver->mid());
         RTC_DCHECK(it != dtls_transports_by_mid.end());
         transceiver->SetTransport(it->second.transport,
@@ -3003,19 +3021,15 @@ bool SdpOfferAnswerHandler::ApplyRemoteDescriptionUpdateTransceiverState(
     }
     // If the local offer included Sframe but the remote answer does not,
     // stop the transceiver since Sframe cannot be downgraded.
-    if (sdp_type == SdpType::kPrAnswer || sdp_type == SdpType::kAnswer) {
-      const ContentInfo* local_content =
-          FindMediaSectionForTransceiver(transceiver, local_description());
-      if (local_content && !content->rejected &&
-          local_content->media_description()->sframe_enabled() &&
-          !media_desc->sframe_enabled() && !transceiver->stopped()) {
-        RTC_LOG(LS_INFO) << "Stopping transceiver for MID=" << content->mid()
-                         << " since the remote answer does not include Sframe.";
-        network_tasks.Add(transceiver->GetTeardownChannelTask());
-        network_tasks.Add(transceiver->GetStopTransceiverProcedure());
-      }
+    if (sframe_downgraded && !transceiver->stopped()) {
+      RTC_LOG(LS_INFO) << "Stopping transceiver for MID=" << content->mid()
+                       << " since the remote answer does not include Sframe.";
+      network_tasks.Add(transceiver->GetTeardownChannelTask());
+      network_tasks.Add(transceiver->GetStopTransceiverProcedure());
     }
-    if (!content->rejected && !transceiver->stopped() &&
+    // A stream observer called by SetAssociatedRemoteStreams() can stop the
+    // transceiver after `local_direction` was computed.
+    if (!transceiver->stopped() &&
         RtpTransceiverDirectionHasRecv(local_direction)) {
       if (!media_desc->streams().empty() &&
           media_desc->streams()[0].has_ssrcs()) {

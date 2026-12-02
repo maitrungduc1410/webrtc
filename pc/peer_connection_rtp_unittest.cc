@@ -53,6 +53,7 @@
 #include "media/base/media_channel.h"
 #include "media/base/stream_params.h"
 #include "media/engine/webrtc_video_engine.h"
+#include "p2p/base/p2p_constants.h"
 #include "pc/media_session.h"
 #include "pc/peer_connection_wrapper.h"
 #include "pc/rtp_transceiver.h"
@@ -85,6 +86,7 @@ using ::testing::IsEmpty;
 using ::testing::Matcher;
 using ::testing::Ne;
 using ::testing::Not;
+using ::testing::NotNull;
 using ::testing::Optional;
 using ::testing::Pair;
 using ::testing::SizeIs;
@@ -2487,6 +2489,145 @@ TEST_F(PeerConnectionRtpTestUnifiedPlan,
   EXPECT_THAT(callee_observer->events(),
               ElementsAre("OnSignalingChange(have-remote-offer)",
                           "OnSignalingChange(stable)", "OnRemoveTrack"));
+}
+
+namespace {
+
+// Runs a closure when the observed remote stream changes.
+class RunOnStreamChange : public ObserverInterface {
+ public:
+  RunOnStreamChange(scoped_refptr<MediaStreamInterface> stream,
+                    absl::AnyInvocable<void()> on_changed)
+      : stream_(std::move(stream)), on_changed_(std::move(on_changed)) {
+    stream_->RegisterObserver(this);
+  }
+  ~RunOnStreamChange() override { stream_->UnregisterObserver(this); }
+
+  void OnChanged() override { on_changed_(); }
+
+ private:
+  const scoped_refptr<MediaStreamInterface> stream_;
+  absl::AnyInvocable<void()> on_changed_;
+};
+
+}  // namespace
+
+TEST_F(PeerConnectionRtpTestUnifiedPlan,
+       TransceiverStoppedByStreamObserverDuringRemoteOfferKeepsTrackEnded) {
+  auto caller = CreatePeerConnection();
+  auto callee = CreatePeerConnection();
+  caller->AddTransceiver(MediaType::AUDIO);
+  callee->AddAudioTrack("a", {"s"});
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  std::vector<scoped_refptr<RtpTransceiverInterface>> transceivers =
+      caller->pc()->GetTransceivers();
+  ASSERT_THAT(transceivers, SizeIs(1));
+  std::vector<scoped_refptr<MediaStreamInterface>> streams =
+      transceivers[0]->receiver()->streams();
+  ASSERT_THAT(streams, SizeIs(1));
+  // The video track of the next offer joins stream "s", so the observer runs
+  // inside SetRemoteDescription() and stops the new video transceiver.
+  scoped_refptr<RtpTransceiverInterface> video_transceiver;
+  RunOnStreamChange stream_observer(streams[0], [&] {
+    std::vector<scoped_refptr<RtpTransceiverInterface>> current =
+        caller->pc()->GetTransceivers();
+    if (current.size() == 2 && video_transceiver == nullptr) {
+      video_transceiver = current[1];
+      video_transceiver->StopInternal();
+    }
+  });
+  callee->AddVideoTrack("v", {"s"});
+
+  ASSERT_TRUE(caller->SetRemoteDescription(callee->CreateOfferAndSetAsLocal()));
+
+  ASSERT_THAT(video_transceiver, NotNull());
+  EXPECT_TRUE(video_transceiver->stopped());
+  EXPECT_EQ(video_transceiver->receiver()->track()->state(),
+            MediaStreamTrackInterface::kEnded);
+}
+
+// Verifies that a rejected media section in a remote answer does not fire
+// OnTrack() even when its direction attribute includes send.
+TEST_F(PeerConnectionRtpTestUnifiedPlan,
+       RejectedSectionInRemoteAnswerDoesNotFireOnTrack) {
+  auto caller = CreatePeerConnection();
+  auto callee = CreatePeerConnection();
+  caller->AddTransceiver(MediaType::AUDIO);
+  caller->AddTransceiver(MediaType::VIDEO);
+  ASSERT_TRUE(callee->SetRemoteDescription(caller->CreateOfferAndSetAsLocal()));
+  callee->AddAudioTrack("a");
+  callee->AddVideoTrack("v");
+  std::unique_ptr<SessionDescriptionInterface> answer =
+      callee->CreateAnswerAndSetAsLocal();
+  ASSERT_THAT(answer, NotNull());
+  ASSERT_THAT(answer->description()->contents(), SizeIs(2));
+
+  // Reject the video section while its direction stays sendrecv.
+  ContentInfo& video_content = answer->description()->contents()[1];
+  ASSERT_EQ(video_content.media_description()->direction(),
+            RtpTransceiverDirection::kSendRecv);
+  video_content.rejected = true;
+  if (const ContentGroup* bundle =
+          answer->description()->GetGroupByName(GROUP_TYPE_BUNDLE)) {
+    ContentGroup updated_bundle = *bundle;
+    updated_bundle.RemoveContentName(video_content.mid());
+    answer->description()->RemoveGroupByName(GROUP_TYPE_BUNDLE);
+    answer->description()->AddGroup(updated_bundle);
+  }
+
+  ASSERT_TRUE(caller->SetRemoteDescription(std::move(answer)));
+
+  ASSERT_THAT(caller->observer()->on_track_transceivers_, SizeIs(1));
+  EXPECT_EQ(caller->observer()->on_track_transceivers_[0]->media_type(),
+            MediaType::AUDIO);
+}
+
+// Verifies that an already-stopped transceiver does not fire OnTrack() when a
+// later remote answer has a non-rejected sendrecv media section for it.
+TEST_F(PeerConnectionRtpTestUnifiedPlan,
+       StoppedTransceiverInRemoteAnswerDoesNotFireOnTrack) {
+  auto caller = CreatePeerConnection();
+  auto callee = CreatePeerConnection();
+  caller->AddTransceiver(MediaType::AUDIO);
+  scoped_refptr<RtpTransceiverInterface> video_transceiver =
+      caller->AddTransceiver(MediaType::VIDEO);
+  ASSERT_TRUE(callee->SetRemoteDescription(caller->CreateOfferAndSetAsLocal()));
+  callee->AddAudioTrack("a");
+  callee->AddVideoTrack("v");
+  std::unique_ptr<SessionDescriptionInterface> answer =
+      callee->CreateAnswerAndSetAsLocal();
+  ASSERT_THAT(answer, NotNull());
+  ASSERT_THAT(answer->description()->contents(), SizeIs(2));
+
+  // Stop the video transceiver via a rejected remote pranswer without removing
+  // it from the transceiver list.
+  std::unique_ptr<SessionDescriptionInterface> pranswer =
+      CreateSessionDescription(SdpType::kPrAnswer, answer->session_id(),
+                               answer->session_version(),
+                               answer->description()->Clone());
+  ContentInfo& pranswer_video = pranswer->description()->contents()[1];
+  pranswer_video.rejected = true;
+  if (const ContentGroup* bundle =
+          pranswer->description()->GetGroupByName(GROUP_TYPE_BUNDLE)) {
+    ContentGroup updated_bundle = *bundle;
+    updated_bundle.RemoveContentName(pranswer_video.mid());
+    pranswer->description()->RemoveGroupByName(GROUP_TYPE_BUNDLE);
+    pranswer->description()->AddGroup(updated_bundle);
+  }
+  ASSERT_TRUE(caller->SetRemoteDescription(std::move(pranswer)));
+  ASSERT_TRUE(video_transceiver->stopped());
+
+  // Apply the non-rejected sendrecv answer while the transceiver is already
+  // stopped.
+  ASSERT_EQ(
+      answer->description()->contents()[1].media_description()->direction(),
+      RtpTransceiverDirection::kSendRecv);
+  ASSERT_FALSE(answer->description()->contents()[1].rejected);
+  ASSERT_TRUE(caller->SetRemoteDescription(std::move(answer)));
+
+  ASSERT_THAT(caller->observer()->on_track_transceivers_, SizeIs(1));
+  EXPECT_EQ(caller->observer()->on_track_transceivers_[0]->media_type(),
+            MediaType::AUDIO);
 }
 
 TEST_F(PeerConnectionRtpTestUnifiedPlan,

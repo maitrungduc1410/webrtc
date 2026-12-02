@@ -88,6 +88,7 @@ namespace webrtc {
 using ::testing::ElementsAre;
 using ::testing::Eq;
 using ::testing::IsEmpty;
+using ::testing::IsNull;
 using ::testing::IsTrue;
 using ::testing::NotNull;
 using ::testing::Optional;
@@ -3626,6 +3627,9 @@ TEST_F(SdpOfferAnswerTest,
   // Caller receives answer without a=sframe → downgrade protection kicks in.
   EXPECT_TRUE(caller->SetRemoteDescription(std::move(answer)));
   EXPECT_TRUE(caller_transceiver->stopped());
+  EXPECT_THAT(caller->observer()->on_track_transceivers_, IsEmpty());
+  EXPECT_THAT(caller_transceiver->sender()->dtls_transport(), IsNull());
+  EXPECT_THAT(caller_transceiver->receiver()->dtls_transport(), IsNull());
 }
 
 TEST_F(SdpOfferAnswerTest, CryptexOffInOffer) {
