@@ -23,6 +23,7 @@
 #include "absl/algorithm/container.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/container/inlined_vector.h"
+#include "absl/functional/any_invocable.h"
 #include "api/adaptation/resource.h"
 #include "api/environment/environment.h"
 #include "api/fec_controller_override.h"
@@ -664,18 +665,166 @@ class VideoStreamEncoderImpl::DegradationPreferenceManager
   VideoStreamAdapter* video_stream_adapter_ RTC_GUARDED_BY(&sequence_checker_);
 };
 
+VideoStreamEncoderImpl::AsyncStatsObserver::AsyncStatsObserver(
+    VideoStreamEncoderImpl* parent)
+    : parent_(parent) {
+  RTC_DCHECK(parent_ != nullptr);
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::OnEncodedFrameTimeMeasured(
+    int encode_duration_ms,
+    int encode_usage_percent) {
+  Post([encode_duration_ms,
+        encode_usage_percent](VideoStreamEncoderObserver& observer) {
+    observer.OnEncodedFrameTimeMeasured(encode_duration_ms,
+                                        encode_usage_percent);
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::OnIncomingFrame(
+    int width,
+    int height,
+    Timestamp post_time) {
+  Post([width, height, post_time](VideoStreamEncoderObserver& observer) {
+    observer.OnIncomingFrame(width, height, post_time);
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::OnSendEncodedImage(
+    const EncodedImage& encoded_image,
+    const CodecSpecificInfo* codec_info,
+    Timestamp post_time) {
+  Post([encoded_image,
+        codec_info_copy =
+            codec_info ? std::make_optional(*codec_info) : std::nullopt,
+        post_time](VideoStreamEncoderObserver& observer) {
+    observer.OnSendEncodedImage(encoded_image,
+                                codec_info_copy ? &*codec_info_copy : nullptr,
+                                post_time);
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::OnEncoderImplementationChanged(
+    EncoderImplementation implementation) {
+  Post([name = std::string(implementation.name),
+        is_hardware_accelerated = implementation.is_hardware_accelerated](
+           VideoStreamEncoderObserver& observer) {
+    observer.OnEncoderImplementationChanged(
+        {.name = name, .is_hardware_accelerated = is_hardware_accelerated});
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::OnFrameDropped(
+    DropReason reason,
+    Timestamp time) {
+  Post([reason, time](VideoStreamEncoderObserver& observer) {
+    observer.OnFrameDropped(reason, time);
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::OnEncoderReconfigured(
+    const VideoEncoderConfig& encoder_config,
+    const std::vector<VideoStream>& streams) {
+  Post([config = encoder_config.Copy(),
+        streams](VideoStreamEncoderObserver& observer) {
+    observer.OnEncoderReconfigured(config, streams);
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::OnAdaptationChanged(
+    VideoAdaptationReason reason,
+    const VideoAdaptationCounters& cpu_steps,
+    const VideoAdaptationCounters& quality_steps) {
+  Post(
+      [reason, cpu_steps, quality_steps](VideoStreamEncoderObserver& observer) {
+        observer.OnAdaptationChanged(reason, cpu_steps, quality_steps);
+      });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::ClearAdaptationStats() {
+  Post([](VideoStreamEncoderObserver& observer) {
+    observer.ClearAdaptationStats();
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::UpdateAdaptationSettings(
+    AdaptationSettings cpu_settings,
+    AdaptationSettings quality_settings) {
+  Post([cpu_settings, quality_settings](VideoStreamEncoderObserver& observer) {
+    observer.UpdateAdaptationSettings(cpu_settings, quality_settings);
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::OnMinPixelLimitReached() {
+  Post([](VideoStreamEncoderObserver& observer) {
+    observer.OnMinPixelLimitReached();
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::
+    OnInitialQualityResolutionAdaptDown() {
+  Post([](VideoStreamEncoderObserver& observer) {
+    observer.OnInitialQualityResolutionAdaptDown();
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::OnSuspendChange(
+    bool is_suspended) {
+  Post([is_suspended](VideoStreamEncoderObserver& observer) {
+    observer.OnSuspendChange(is_suspended);
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::OnBitrateAllocationUpdated(
+    const VideoCodec& codec,
+    const VideoBitrateAllocation& allocation) {
+  Post([codec, allocation](VideoStreamEncoderObserver& observer) {
+    observer.OnBitrateAllocationUpdated(codec, allocation);
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::OnEncoderInternalScalerUpdate(
+    bool is_scaled) {
+  Post([is_scaled](VideoStreamEncoderObserver& observer) {
+    observer.OnEncoderInternalScalerUpdate(is_scaled);
+  });
+}
+
+void VideoStreamEncoderImpl::AsyncStatsObserver::Post(
+    absl::AnyInvocable<void(VideoStreamEncoderObserver&) &&> fn) {
+  // Capturing `this` is safe: `async_stats_observer_` is a member of `*parent_`
+  // and `parent_->worker_task_safety_` is invalidated synchronously on
+  // `worker_queue_` in `Stop()` before `~VideoStreamEncoderImpl()` can run, so
+  // `SafeTask` guarantees this task never executes after `this` is destroyed.
+  parent_->worker_queue_->PostTask(
+      SafeTask(parent_->worker_task_safety_.flag(),
+               [this, fn = std::move(fn)]() mutable {
+                 RTC_DCHECK_RUN_ON(parent_->worker_queue_);
+                 if (parent_->encoder_stats_observer_) {
+                   std::move(fn)(*parent_->encoder_stats_observer_);
+                 }
+               }));
+}
+
+std::unique_ptr<OveruseFrameDetector>
+VideoStreamEncoderImpl::DefaultOveruseDetectorFactory(
+    const Environment& env,
+    CpuOveruseMetricsObserver* metrics_observer) {
+  return std::make_unique<OveruseFrameDetector>(env, metrics_observer);
+}
+
 VideoStreamEncoderImpl::VideoStreamEncoderImpl(
     const Environment& env,
     uint32_t number_of_cores,
     VideoStreamEncoderObserver* encoder_stats_observer,
     VideoStreamEncoderSettings settings,
-    std::unique_ptr<OveruseFrameDetector> overuse_detector,
     std::unique_ptr<FrameCadenceAdapterInterface> frame_cadence_adapter,
     std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue,
     BitrateAllocationCallbackType allocation_cb_type,
     scoped_refptr<VideoEncoderFactory::EncoderSelectorInterface>
         encoder_selector,
     EncoderSwitchRequestCallback encoder_switch_request_callback,
+    OveruseDetectorFactory overuse_detector_factory,
     AdaptationInjectionsForTest adaptation_injections_for_test)
     : env_(env),
       worker_queue_(TaskQueueBase::Current()),
@@ -702,18 +851,19 @@ VideoStreamEncoderImpl::VideoStreamEncoderImpl(
       input_state_provider_(&env_.clock()),
       video_stream_adapter_(
           std::make_unique<VideoStreamAdapter>(&input_state_provider_,
-                                               encoder_stats_observer,
+                                               &async_stats_observer_,
                                                env_.field_trials())),
       degradation_preference_manager_(
           std::make_unique<DegradationPreferenceManager>(
               video_stream_adapter_.get())),
-      stream_resource_manager_(&input_state_provider_,
-                               encoder_stats_observer,
-                               &env_.clock(),
-                               settings_.experiment_cpu_load_estimator,
-                               std::move(overuse_detector),
-                               degradation_preference_manager_.get(),
-                               env_.field_trials()),
+      stream_resource_manager_(
+          &input_state_provider_,
+          &async_stats_observer_,
+          &env_.clock(),
+          settings_.experiment_cpu_load_estimator,
+          std::move(overuse_detector_factory)(env_, &async_stats_observer_),
+          degradation_preference_manager_.get(),
+          env_.field_trials()),
       video_source_sink_controller_(/*sink=*/frame_cadence_adapter_.get(),
                                     /*source=*/nullptr),
       qp_parsing_allowed_(
@@ -808,6 +958,7 @@ void VideoStreamEncoderImpl::Stop() {
   encoder_switch_request_callback_ = nullptr;
   fec_controller_override_ = nullptr;
   sink_ = nullptr;
+  encoder_stats_observer_ = nullptr;
 
   // `StopCallbacks` must be called before the queue is destroyed, because
   // ongoing notifications of prepared frames may post tasks or run on
@@ -1524,7 +1675,7 @@ void VideoStreamEncoderImpl::ReconfigureEncoder() {
     SetEncoderRates(UpdateBitrateAllocation(rate_settings));
   }
 
-  encoder_stats_observer_->OnEncoderReconfigured(encoder_config_, streams);
+  async_stats_observer_.OnEncoderReconfigured(encoder_config_, streams);
 
   pending_encoder_reconfiguration_ = false;
 
@@ -1776,9 +1927,9 @@ void VideoStreamEncoderImpl::OnFrame(Timestamp post_time,
   }
 
   input_state_provider_.OnIncomingFrame();
-  encoder_stats_observer_->OnIncomingFrame(incoming_frame.width(),
-                                           incoming_frame.height(),
-                                           env_.clock().CurrentTime());
+  async_stats_observer_.OnIncomingFrame(incoming_frame.width(),
+                                        incoming_frame.height(),
+                                        env_.clock().CurrentTime());
   ++captured_frame_count_;
   bool cwnd_frame_drop =
       cwnd_frame_drop_interval_ &&
@@ -1820,7 +1971,7 @@ void VideoStreamEncoderImpl::OnFrame(Timestamp post_time,
 }
 
 void VideoStreamEncoderImpl::OnDiscardedFrame() {
-  encoder_stats_observer_->OnFrameDropped(
+  async_stats_observer_.OnFrameDropped(
       VideoStreamEncoderObserver::DropReason::kSource,
       env_.clock().CurrentTime());
 }
@@ -1950,7 +2101,7 @@ void VideoStreamEncoderImpl::SetEncoderRates(
   if (rate_control_changed) {
     encoder_->SetRates(rate_settings.rate_control);
 
-    encoder_stats_observer_->OnBitrateAllocationUpdated(
+    async_stats_observer_.OnBitrateAllocationUpdated(
         send_codec_, rate_settings.rate_control.bitrate);
     frame_encode_metadata_writer_.OnSetRates(
         rate_settings.rate_control.bitrate,
@@ -2186,7 +2337,7 @@ void VideoStreamEncoderImpl::EncodeVideoFrame(const VideoFrame& video_frame,
     VideoEncoder::EncoderInfo info = encoder_->GetEncoderInfo();
     if (info.implementation_name != encoder_info_.implementation_name ||
         info.is_hardware_accelerated != encoder_info_.is_hardware_accelerated) {
-      encoder_stats_observer_->OnEncoderImplementationChanged({
+      async_stats_observer_.OnEncoderImplementationChanged({
           .name = info.implementation_name,
           .is_hardware_accelerated = info.is_hardware_accelerated,
       });
@@ -2487,7 +2638,7 @@ EncodedImageCallback::Result VideoStreamEncoderImpl::OnEncodedImage(
           RTC_DCHECK_LE(num_active_layers, 1)
               << "VP9 quality scaling is enabled for "
                  "SVC with several active layers.";
-          encoder_stats_observer_->OnEncoderInternalScalerUpdate(
+          async_stats_observer_.OnEncoderInternalScalerUpdate(
               image_width < expected_width || image_height < expected_height);
         }
       }));
@@ -2495,12 +2646,13 @@ EncodedImageCallback::Result VideoStreamEncoderImpl::OnEncodedImage(
   // Encoded is called on whatever thread the real encoder implementation runs
   // on. In the case of hardware encoders, there might be several encoders
   // running in parallel on different threads. Serialize sampling the clock with
-  // reporting OnSendEncodedImage so the observer receives monotonic `post_time`
-  // values (required by RateTracker and fallback stats timers).
+  // posting OnSendEncodedImage to worker_queue_ so the observer receives
+  // monotonic `post_time` values in FIFO order (required by RateTracker and
+  // fallback stats timers).
   {
     MutexLock lock(&encoded_image_stats_mutex_);
-    encoder_stats_observer_->OnSendEncodedImage(image_copy, codec_specific_info,
-                                                env_.clock().CurrentTime());
+    async_stats_observer_.OnSendEncodedImage(image_copy, codec_specific_info,
+                                             env_.clock().CurrentTime());
   }
 
   std::unique_ptr<CodecSpecificInfo> codec_specific_info_copy;
@@ -2583,7 +2735,7 @@ void VideoStreamEncoderImpl::OnFrameDropped(uint32_t rtp_timestamp,
         if (frame_instrumentation_generator_ && is_end_of_temporal_unit) {
           frame_instrumentation_generator_->OnFrameReleased(rtp_timestamp);
         }
-        encoder_stats_observer_->OnFrameDropped(
+        async_stats_observer_.OnFrameDropped(
             VideoStreamEncoderObserver::DropReason::kEncoder,
             env_.clock().CurrentTime());
       }));
@@ -2685,7 +2837,7 @@ void VideoStreamEncoderImpl::OnBitrateUpdated(DataRate target_bitrate,
   if (video_suspension_changed) {
     RTC_LOG(LS_INFO) << "Video suspend state changed to: "
                      << (video_is_suspended ? "suspended" : "not suspended");
-    encoder_stats_observer_->OnSuspendChange(video_is_suspended);
+    async_stats_observer_.OnSuspendChange(video_is_suspended);
 
     if (!video_is_suspended && pending_frame_ &&
         !DropDueToSize(pending_frame_->size())) {
@@ -2843,7 +2995,7 @@ void VideoStreamEncoderImpl::ProcessDroppedFrame(
   accumulated_update_rect_.Union(frame.update_rect());
   accumulated_update_rect_is_valid_ &= frame.has_update_rect();
   stream_resource_manager_.OnFrameDropped(reason);
-  encoder_stats_observer_->OnFrameDropped(reason, env_.clock().CurrentTime());
+  async_stats_observer_.OnFrameDropped(reason, env_.clock().CurrentTime());
   if (reason == VideoStreamEncoderObserver::DropReason::kMediaOptimization &&
       bitrate_adjuster_) {
     bitrate_adjuster_->OnFrameDropped();
@@ -2855,19 +3007,20 @@ std::unique_ptr<VideoStreamEncoder> VideoStreamEncoder::Create(
     uint32_t number_of_cores,
     VideoStreamEncoderObserver* encoder_stats_observer,
     VideoStreamEncoderSettings settings,
-    std::unique_ptr<OveruseFrameDetector> overuse_detector,
     std::unique_ptr<FrameCadenceAdapterInterface> frame_cadence_adapter,
     std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue,
     BitrateAllocationCallbackType allocation_cb_type,
     scoped_refptr<VideoEncoderFactory::EncoderSelectorInterface>
         encoder_selector,
     EncoderSwitchRequestCallback encoder_switch_request_callback,
+    OveruseDetectorFactory overuse_detector_factory,
     AdaptationInjectionsForTest adaptation_injections_for_test) {
   return std::make_unique<VideoStreamEncoder>(
       env, number_of_cores, encoder_stats_observer, std::move(settings),
-      std::move(overuse_detector), std::move(frame_cadence_adapter),
-      std::move(encoder_queue), allocation_cb_type, std::move(encoder_selector),
+      std::move(frame_cadence_adapter), std::move(encoder_queue),
+      allocation_cb_type, std::move(encoder_selector),
       std::move(encoder_switch_request_callback),
+      std::move(overuse_detector_factory),
       std::move(adaptation_injections_for_test));
 }
 
@@ -2876,25 +3029,25 @@ VideoStreamEncoder::VideoStreamEncoder(
     uint32_t number_of_cores,
     VideoStreamEncoderObserver* encoder_stats_observer,
     VideoStreamEncoderSettings settings,
-    std::unique_ptr<OveruseFrameDetector> overuse_detector,
     std::unique_ptr<FrameCadenceAdapterInterface> frame_cadence_adapter,
     std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue,
     BitrateAllocationCallbackType allocation_cb_type,
     scoped_refptr<VideoEncoderFactory::EncoderSelectorInterface>
         encoder_selector,
     EncoderSwitchRequestCallback encoder_switch_request_callback,
+    OveruseDetectorFactory overuse_detector_factory,
     AdaptationInjectionsForTest adaptation_injections_for_test)
     : impl_(std::make_unique<VideoStreamEncoderImpl>(
           env,
           number_of_cores,
           encoder_stats_observer,
           std::move(settings),
-          std::move(overuse_detector),
           std::move(frame_cadence_adapter),
           std::move(encoder_queue),
           allocation_cb_type,
           std::move(encoder_selector),
           std::move(encoder_switch_request_callback),
+          std::move(overuse_detector_factory),
           std::move(adaptation_injections_for_test))) {}
 
 VideoStreamEncoder::~VideoStreamEncoder() {

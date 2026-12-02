@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "absl/container/inlined_vector.h"
+#include "absl/functional/any_invocable.h"
 #include "api/adaptation/resource.h"
 #include "api/environment/environment.h"
 #include "api/fec_controller_override.h"
@@ -101,18 +102,28 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
     std::vector<AdaptationConstraint*> constraints;
   };
 
+  using OveruseDetectorFactory =
+      absl::AnyInvocable<std::unique_ptr<OveruseFrameDetector>(
+          const Environment& env,
+          CpuOveruseMetricsObserver* metrics_observer) &&>;
+
+  static std::unique_ptr<OveruseFrameDetector> DefaultOveruseDetectorFactory(
+      const Environment& env,
+      CpuOveruseMetricsObserver* metrics_observer);
+
   VideoStreamEncoderImpl(
       const Environment& env,
       uint32_t number_of_cores,
       VideoStreamEncoderObserver* encoder_stats_observer,
       VideoStreamEncoderSettings settings,
-      std::unique_ptr<OveruseFrameDetector> overuse_detector,
       std::unique_ptr<FrameCadenceAdapterInterface> frame_cadence_adapter,
       std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue,
       BitrateAllocationCallbackType allocation_cb_type,
       scoped_refptr<VideoEncoderFactory::EncoderSelectorInterface>
           encoder_selector = nullptr,
       EncoderSwitchRequestCallback encoder_switch_request_callback = nullptr,
+      OveruseDetectorFactory overuse_detector_factory =
+          DefaultOveruseDetectorFactory,
       AdaptationInjectionsForTest adaptation_injections_for_test = {});
   ~VideoStreamEncoderImpl() override;
 
@@ -232,6 +243,42 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
     Mutex lock_;
   };
 
+  class AsyncStatsObserver final : public VideoStreamEncoderObserver {
+   public:
+    explicit AsyncStatsObserver(VideoStreamEncoderImpl* parent);
+
+    void OnEncodedFrameTimeMeasured(int encode_duration_ms,
+                                    int encode_usage_percent) override;
+    void OnIncomingFrame(int width, int height, Timestamp post_time) override;
+    void OnSendEncodedImage(const EncodedImage& encoded_image,
+                            const CodecSpecificInfo* codec_info,
+                            Timestamp post_time) override;
+    void OnEncoderImplementationChanged(
+        EncoderImplementation implementation) override;
+    void OnFrameDropped(DropReason reason, Timestamp time) override;
+    void OnEncoderReconfigured(
+        const VideoEncoderConfig& encoder_config,
+        const std::vector<VideoStream>& streams) override;
+    void OnAdaptationChanged(
+        VideoAdaptationReason reason,
+        const VideoAdaptationCounters& cpu_steps,
+        const VideoAdaptationCounters& quality_steps) override;
+    void ClearAdaptationStats() override;
+    void UpdateAdaptationSettings(AdaptationSettings cpu_settings,
+                                  AdaptationSettings quality_settings) override;
+    void OnMinPixelLimitReached() override;
+    void OnInitialQualityResolutionAdaptDown() override;
+    void OnSuspendChange(bool is_suspended) override;
+    void OnBitrateAllocationUpdated(
+        const VideoCodec& codec,
+        const VideoBitrateAllocation& allocation) override;
+    void OnEncoderInternalScalerUpdate(bool is_scaled) override;
+
+   private:
+    void Post(absl::AnyInvocable<void(VideoStreamEncoderObserver&) &&> fn);
+
+    VideoStreamEncoderImpl* const parent_;
+  };
   class DegradationPreferenceManager;
 
   void ReconfigureEncoder() RTC_RUN_ON(encoder_queue_);
@@ -318,6 +365,11 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
 
   const Environment env_;
   TaskQueueBase* const worker_queue_;
+  // Used to cancel any potentially pending tasks to the worker thread.
+  // Referenced by tasks running on `encoder_queue_` and `async_stats_observer_`
+  // so it must be destroyed after stopping `encoder_queue_` and destroying
+  // adaptation components. Must be created and destroyed on `worker_queue_`.
+  ScopedTaskSafety worker_task_safety_;
 
   const int number_of_cores_;
 
@@ -338,10 +390,13 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
   const scoped_refptr<VideoEncoderFactory::EncoderSelectorInterface>
       encoder_selector_;
 
-  VideoStreamEncoderObserver* const encoder_stats_observer_;
-  // Serializes sampling `env_.clock().CurrentTime()` with reporting
-  // `OnSendEncodedImage()` across concurrent hardware encoder callback threads
-  // so `SendStatisticsProxy` receives monotonic `post_time` values.
+  VideoStreamEncoderObserver* encoder_stats_observer_
+      RTC_GUARDED_BY(worker_queue_);
+  AsyncStatsObserver async_stats_observer_{this};
+  // Serializes sampling `env_.clock().CurrentTime()` with posting
+  // `OnSendEncodedImage()` to `worker_queue_` across concurrent hardware
+  // encoder callback threads so `SendStatisticsProxy` receives monotonic
+  // `post_time` values in FIFO order.
   Mutex encoded_image_stats_mutex_;
   // Adapter that avoids public inheritance of the cadence adapter's callback
   // interface.
@@ -501,12 +556,6 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
   std::optional<VideoSourceRestrictions> latest_restrictions_
       RTC_GUARDED_BY(encoder_queue_);
 
-  // Used to cancel any potentially pending tasks to the worker thread.
-  // Referenced by tasks running on `encoder_queue_` so need to be destroyed
-  // after stopping that queue. Must be created and destroyed on
-  // `worker_queue_`.
-  ScopedTaskSafety worker_task_safety_;
-
   std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue_;
 
   // Used to cancel any potentially pending tasks to `encoder_queue_` after
@@ -538,19 +587,21 @@ class VideoStreamEncoder : public VideoStreamEncoderInterface,
       VideoStreamEncoderImpl::BitrateAllocationCallbackType;
   using AdaptationInjectionsForTest =
       VideoStreamEncoderImpl::AdaptationInjectionsForTest;
+  using OveruseDetectorFactory = VideoStreamEncoderImpl::OveruseDetectorFactory;
 
   static std::unique_ptr<VideoStreamEncoder> Create(
       const Environment& env,
       uint32_t number_of_cores,
       VideoStreamEncoderObserver* encoder_stats_observer,
       VideoStreamEncoderSettings settings,
-      std::unique_ptr<OveruseFrameDetector> overuse_detector,
       std::unique_ptr<FrameCadenceAdapterInterface> frame_cadence_adapter,
       std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue,
       BitrateAllocationCallbackType allocation_cb_type,
       scoped_refptr<VideoEncoderFactory::EncoderSelectorInterface>
           encoder_selector = nullptr,
       EncoderSwitchRequestCallback encoder_switch_request_callback = nullptr,
+      OveruseDetectorFactory overuse_detector_factory =
+          VideoStreamEncoderImpl::DefaultOveruseDetectorFactory,
       AdaptationInjectionsForTest adaptation_injections_for_test = {});
 
   VideoStreamEncoder(
@@ -558,13 +609,14 @@ class VideoStreamEncoder : public VideoStreamEncoderInterface,
       uint32_t number_of_cores,
       VideoStreamEncoderObserver* encoder_stats_observer,
       VideoStreamEncoderSettings settings,
-      std::unique_ptr<OveruseFrameDetector> overuse_detector,
       std::unique_ptr<FrameCadenceAdapterInterface> frame_cadence_adapter,
       std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue,
       BitrateAllocationCallbackType allocation_cb_type,
       scoped_refptr<VideoEncoderFactory::EncoderSelectorInterface>
           encoder_selector = nullptr,
       EncoderSwitchRequestCallback encoder_switch_request_callback = nullptr,
+      OveruseDetectorFactory overuse_detector_factory =
+          VideoStreamEncoderImpl::DefaultOveruseDetectorFactory,
       AdaptationInjectionsForTest adaptation_injections_for_test = {});
   ~VideoStreamEncoder() override;
 

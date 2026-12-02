@@ -445,14 +445,18 @@ class VideoStreamEncoderUnderTest : public VideoStreamEncoder {
             num_cores,
             stats_proxy,
             std::move(settings),
-            std::unique_ptr<OveruseFrameDetector>(
-                overuse_detector_proxy_ =
-                    new CpuOveruseDetectorProxy(env, stats_proxy)),
             std::move(cadence_adapter),
             std::move(encoder_queue),
             allocation_callback_type,
             nullptr,  // encoder_selector
             std::move(encoder_switch_request_callback),
+            [this](const Environment& detector_env,
+                   CpuOveruseMetricsObserver* metrics_observer) {
+              auto detector = std::make_unique<CpuOveruseDetectorProxy>(
+                  detector_env, metrics_observer);
+              overuse_detector_proxy_ = detector.get();
+              return detector;
+            },
             AdaptationInjectionsForTest{
                 .resources = {{fake_quality_resource,
                                VideoAdaptationReason::kQuality},
@@ -675,12 +679,46 @@ class MockableSendStatisticsProxy : public SendStatisticsProxy {
   }
 
  private:
+  void OnEncodedFrameTimeMeasured(int encode_time_ms,
+                                  int encode_usage_percent) override {
+    EXPECT_TRUE(worker_queue_->IsCurrent());
+    SendStatisticsProxy::OnEncodedFrameTimeMeasured(encode_time_ms,
+                                                    encode_usage_percent);
+  }
+
+  void OnIncomingFrame(int width, int height, Timestamp post_time) override {
+    EXPECT_TRUE(worker_queue_->IsCurrent());
+    SendStatisticsProxy::OnIncomingFrame(width, height, post_time);
+  }
+
+  void OnSendEncodedImage(const EncodedImage& encoded_image,
+                          const CodecSpecificInfo* codec_info,
+                          Timestamp post_time) override {
+    EXPECT_TRUE(worker_queue_->IsCurrent());
+    SendStatisticsProxy::OnSendEncodedImage(encoded_image, codec_info,
+                                            post_time);
+  }
+
+  void OnEncoderImplementationChanged(
+      EncoderImplementation implementation) override {
+    EXPECT_TRUE(worker_queue_->IsCurrent());
+    SendStatisticsProxy::OnEncoderImplementationChanged(implementation);
+  }
+
+  void OnEncoderReconfigured(const VideoEncoderConfig& encoder_config,
+                             const std::vector<VideoStream>& streams) override {
+    EXPECT_TRUE(worker_queue_->IsCurrent());
+    SendStatisticsProxy::OnEncoderReconfigured(encoder_config, streams);
+  }
+
   void OnFrameDropped(DropReason reason, Timestamp time) override {
+    EXPECT_TRUE(worker_queue_->IsCurrent());
     SendStatisticsProxy::OnFrameDropped(reason, time);
     if (on_frame_dropped_)
       on_frame_dropped_(reason);
   }
 
+  TaskQueueBase* const worker_queue_ = TaskQueueBase::Current();
   std::function<void(DropReason)> on_frame_dropped_;
 };
 
@@ -720,8 +758,6 @@ class SimpleVideoStreamEncoderFactory {
         env_,
         /*number_of_cores=*/1,
         /*stats_proxy=*/stats_proxy_.get(), std::move(encoder_settings_),
-        std::make_unique<CpuOveruseDetectorProxy>(env_,
-                                                  /*stats_proxy=*/nullptr),
         std::move(zero_hertz_adapter), std::move(encoder_queue),
         VideoStreamEncoder::BitrateAllocationCallbackType::
             kVideoLayersAllocation);
@@ -11156,9 +11192,8 @@ TEST(VideoStreamEncoderSimpleTest, CreateDestroy) {
   // doing anything else. This should be fine since the posted init task will
   // simply be deleted.
   std::unique_ptr<VideoStreamEncoder> encoder = VideoStreamEncoder::Create(
-      env, 1, &stats_proxy, std::move(encoder_settings),
-      std::make_unique<CpuOveruseDetectorProxy>(env, &stats_proxy),
-      std::move(adapter), std::move(encoder_queue),
+      env, 1, &stats_proxy, std::move(encoder_settings), std::move(adapter),
+      std::move(encoder_queue),
       VideoStreamEncoder::BitrateAllocationCallbackType::
           kVideoLayersAllocation);
 
