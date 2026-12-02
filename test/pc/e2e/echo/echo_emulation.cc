@@ -81,16 +81,19 @@ bool EchoEmulatingCapturer::Capture(BufferT<int16_t>* buffer) {
   }
 
   // When we accumulated enough delay in the echo buffer we will pop from
-  // that buffer on each ::Capture(...) call. If the buffer become empty it
-  // will mean some bug, so we will crash during removing item from the queue.
+  // that buffer on each ::Capture(...) call.
   if (!delay_accumulated_) {
     delay_accumulated_ =
         renderer_queue_.SizeAtLeast() >=
         static_cast<size_t>(config_.echo_delay.ms() / kSingleBufferDurationMs);
   }
 
+  // Playout may stop before recording, e.g. while the call is torn down.
+  if (delay_accumulated_ && !renderer_queue_.Remove(&queue_output_)) {
+    delay_accumulated_ = false;
+  }
+
   if (delay_accumulated_) {
-    RTC_CHECK(renderer_queue_.Remove(&queue_output_));
     for (size_t i = 0; i < buffer->size() && i < queue_output_.size(); ++i) {
       int32_t res = (*buffer)[i] + queue_output_[i];
       if (res < std::numeric_limits<int16_t>::min()) {
