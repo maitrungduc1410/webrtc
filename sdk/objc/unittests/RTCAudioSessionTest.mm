@@ -9,7 +9,6 @@
  */
 
 #import <Foundation/Foundation.h>
-#import <OCMock/OCMock.h>
 #import <XCTest/XCTest.h>
 
 #include "rtc_base/thread.h"
@@ -38,11 +37,51 @@
 @interface MockAVAudioSession : NSObject
 
 @property(nonatomic, readwrite, assign) float outputVolume;
+@property(nonatomic, readonly) AVAudioSessionCategory category;
+@property(nonatomic, readonly) AVAudioSessionMode mode;
+@property(nonatomic, readonly) AVAudioSessionCategoryOptions categoryOptions;
+@property(nonatomic, readonly) double preferredSampleRate;
+@property(nonatomic, readonly) NSTimeInterval preferredIOBufferDuration;
 
 @end
 
 @implementation MockAVAudioSession
 @synthesize outputVolume = _outputVolume;
+@synthesize category = _category;
+@synthesize mode = _mode;
+@synthesize categoryOptions = _categoryOptions;
+@synthesize preferredSampleRate = _preferredSampleRate;
+@synthesize preferredIOBufferDuration = _preferredIOBufferDuration;
+
+- (BOOL)setCategory:(AVAudioSessionCategory)category
+               mode:(AVAudioSessionMode)mode
+            options:(AVAudioSessionCategoryOptions)options
+              error:(NSError **)outError {
+  return YES;
+}
+
+- (BOOL)setPreferredSampleRate:(double)sampleRate error:(NSError **)outError {
+  return YES;
+}
+
+- (BOOL)setPreferredIOBufferDuration:(NSTimeInterval)duration
+                               error:(NSError **)outError {
+  return YES;
+}
+
+// Always fails, to test how RTCAudioSession handles activation errors.
+- (BOOL)setActive:(BOOL)active
+      withOptions:(AVAudioSessionSetActiveOptions)options
+            error:(NSError **)outError {
+  if (outError) {
+    *outError =
+        [NSError errorWithDomain:@"AVAudioSession"
+                            code:AVAudioSessionErrorCodeCannotInterruptOthers
+                        userInfo:nil];
+  }
+  return NO;
+}
+
 @end
 
 @interface RTCAudioSessionTestDelegate
@@ -228,79 +267,27 @@
   EXPECT_EQ(0, audioSession.activationCount);
 }
 
-// TODO(b/298960678): Fix crash when running the test on simulators.
-- (void)DISABLED_testConfigureWebRTCSession {
+- (void)testConfigureWebRTCSession {
   NSError *error = nil;
+  RTC_OBJC_TYPE(RTCAudioSession) *audioSession =
+      [[RTC_OBJC_TYPE(RTCAudioSession) alloc]
+          initWithAudioSession:[[MockAVAudioSession alloc] init]];
 
-  void (^setActiveBlock)(NSInvocation *invocation) =
-      ^(NSInvocation *invocation) {
-        __autoreleasing NSError **retError;
-        [invocation getArgument:&retError atIndex:4];
-        *retError = [NSError
-            errorWithDomain:@"AVAudioSession"
-                       code:AVAudioSessionErrorCodeCannotInterruptOthers
-                   userInfo:nil];
-        BOOL failure = NO;
-        [invocation setReturnValue:&failure];
-      };
-
-  id mockAVAudioSession = OCMPartialMock([AVAudioSession sharedInstance]);
-  OCMStub([[mockAVAudioSession ignoringNonObjectArgs]
-                setActive:YES
-              withOptions:0
-                    error:([OCMArg anyObjectRef])])
-      .andDo(setActiveBlock);
-
-  id mockAudioSession =
-      OCMPartialMock([RTC_OBJC_TYPE(RTCAudioSession) sharedInstance]);
-  OCMStub([mockAudioSession session]).andReturn(mockAVAudioSession);
-
-  RTC_OBJC_TYPE(RTCAudioSession) *audioSession = mockAudioSession;
   EXPECT_EQ(0, audioSession.activationCount);
   [audioSession lockForConfiguration];
   // configureWebRTCSession is forced to fail in the above mock interface,
   // so activationCount should remain 0
-  OCMExpect([[mockAVAudioSession ignoringNonObjectArgs]
-                  setActive:YES
-                withOptions:0
-                      error:([OCMArg anyObjectRef])])
-      .andDo(setActiveBlock);
-  OCMExpect([mockAudioSession session]).andReturn(mockAVAudioSession);
   EXPECT_FALSE([audioSession configureWebRTCSession:&error]);
+  EXPECT_EQ(error.code, AVAudioSessionErrorCodeCannotInterruptOthers);
   EXPECT_EQ(0, audioSession.activationCount);
-
-  id session = audioSession.session;
-  EXPECT_EQ(session, mockAVAudioSession);
-  EXPECT_EQ(NO, [mockAVAudioSession setActive:YES withOptions:0 error:&error]);
   [audioSession unlockForConfiguration];
-
-  // The -Wunused-value is a workaround for
-  // https://bugs.llvm.org/show_bug.cgi?id=45245
-  _Pragma("clang diagnostic push")
-      _Pragma("clang diagnostic ignored \"-Wunused-value\"");
-  OCMVerify([mockAudioSession session]);
-  OCMVerify([[mockAVAudioSession ignoringNonObjectArgs] setActive:YES
-                                                      withOptions:0
-                                                            error:&error]);
-  OCMVerify([[mockAVAudioSession ignoringNonObjectArgs] setActive:NO
-                                                      withOptions:0
-                                                            error:&error]);
-  _Pragma("clang diagnostic pop");
-
-  [mockAVAudioSession stopMocking];
-  [mockAudioSession stopMocking];
 }
 
-// TODO(b/298960678): Fix crash when running the test on simulators.
-- (void)DISABLED_testConfigureWebRTCSessionWithoutLocking {
+- (void)testConfigureWebRTCSessionWithoutLocking {
   NSError *error = nil;
-
-  id mockAVAudioSession = OCMPartialMock([AVAudioSession sharedInstance]);
-  id mockAudioSession =
-      OCMPartialMock([RTC_OBJC_TYPE(RTCAudioSession) sharedInstance]);
-  OCMStub([mockAudioSession session]).andReturn(mockAVAudioSession);
-
-  RTC_OBJC_TYPE(RTCAudioSession) *audioSession = mockAudioSession;
+  RTC_OBJC_TYPE(RTCAudioSession) *audioSession =
+      [[RTC_OBJC_TYPE(RTCAudioSession) alloc]
+          initWithAudioSession:[[MockAVAudioSession alloc] init]];
 
   std::unique_ptr<webrtc::Thread> thread = webrtc::Thread::Create();
   EXPECT_TRUE(thread);
@@ -325,9 +312,6 @@
   EXPECT_EQ(error.code, kRTCAudioSessionErrorLockRequired);
   waitCleanup.Set();
   thread->Stop();
-
-  [mockAVAudioSession stopMocking];
-  [mockAudioSession stopMocking];
 }
 
 - (void)testAudioVolumeDidNotify {
