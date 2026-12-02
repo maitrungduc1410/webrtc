@@ -278,7 +278,9 @@ class WebRtcVoiceSendChannel final : public MediaChannelUtil,
   void EnableSframe() override;
 
   bool CanInsertDtmf() override;
-  bool InsertDtmf(uint32_t ssrc, int event, int duration) override;
+  bool InsertDtmf(std::optional<uint32_t> ssrc,
+                  int event,
+                  int duration) override;
 
   void OnPacketSent(const SentPacketInfo& sent_packet) override;
   void OnNetworkRouteChanged(absl::string_view transport_name,

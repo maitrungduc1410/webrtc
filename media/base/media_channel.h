@@ -942,10 +942,13 @@ class VoiceMediaSendChannelInterface : public MediaSendChannelInterface {
   // Returns if the telephone-event has been negotiated.
   virtual bool CanInsertDtmf() = 0;
   // Send a DTMF `event`. The DTMF out-of-band signal will be used.
-  // The `ssrc` should be either 0 or a valid send stream ssrc.
+  // `ssrc` should be either std::nullopt (default send stream) or a valid send
+  // stream ssrc.
   // The valid value for the `event` are 0 to 15 which corresponding to
   // DTMF event 0-9, *, #, A-D.
-  virtual bool InsertDtmf(uint32_t ssrc, int event, int duration) = 0;
+  virtual bool InsertDtmf(std::optional<uint32_t> ssrc,
+                          int event,
+                          int duration) = 0;
   virtual bool GetStats(VoiceMediaSendInfo* stats) = 0;
   // Returns a callback that can be used to retrieve stats.
   // The purpose is to allow binding state as it exists on the signaling thread

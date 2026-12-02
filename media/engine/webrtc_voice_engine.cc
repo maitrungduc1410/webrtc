@@ -1821,7 +1821,7 @@ void WebRtcVoiceSendChannel::SetSframeEncryptionConfig(
   }
 }
 
-bool WebRtcVoiceSendChannel::InsertDtmf(uint32_t ssrc,
+bool WebRtcVoiceSendChannel::InsertDtmf(std::optional<uint32_t> ssrc,
                                         int event,
                                         int duration) {
   RTC_DCHECK_RUN_ON(network_thread_);
@@ -1831,9 +1831,13 @@ bool WebRtcVoiceSendChannel::InsertDtmf(uint32_t ssrc,
   }
 
   // Figure out which WebRtcAudioSendStream to send the event on.
-  auto it = ssrc != 0 ? send_streams_.find(ssrc) : send_streams_.begin();
+  auto it =
+      ssrc.has_value() ? send_streams_.find(*ssrc) : send_streams_.begin();
   if (it == send_streams_.end()) {
-    RTC_LOG(LS_WARNING) << "The specified ssrc " << ssrc << " is not in use.";
+    RTC_LOG(LS_WARNING) << "The specified ssrc "
+                        << (ssrc.has_value() ? std::to_string(*ssrc)
+                                             : "default")
+                        << " is not in use.";
     return false;
   }
   if (event < kMinTelephoneEventCode || event > kMaxTelephoneEventCode) {

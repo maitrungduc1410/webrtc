@@ -411,7 +411,9 @@ class WebRtcVoiceEngineTestFake : public ::testing::TestWithParam<bool> {
     EXPECT_TRUE(send_channel_->SetAudioSend(ssrc, enable, options, source));
   }
 
-  void TestInsertDtmf(uint32_t ssrc, bool caller, const Codec& codec) {
+  void TestInsertDtmf(std::optional<uint32_t> ssrc,
+                      bool caller,
+                      const Codec& codec) {
     EXPECT_TRUE(SetupChannel());
     if (caller) {
       // If this is a caller, local description will be applied and add the
@@ -3430,12 +3432,33 @@ TEST_P(WebRtcVoiceEngineTestFake, TestAddRecvStreamFailWithSameSsrc) {
 
 // Test the InsertDtmf on default send stream as caller.
 TEST_P(WebRtcVoiceEngineTestFake, InsertDtmfOnDefaultSendStreamAsCaller) {
-  TestInsertDtmf(0, true, kTelephoneEventCodec1);
+  TestInsertDtmf(std::nullopt, true, kTelephoneEventCodec1);
 }
 
 // Test the InsertDtmf on default send stream as callee
 TEST_P(WebRtcVoiceEngineTestFake, InsertDtmfOnDefaultSendStreamAsCallee) {
-  TestInsertDtmf(0, false, kTelephoneEventCodec2);
+  TestInsertDtmf(std::nullopt, false, kTelephoneEventCodec2);
+}
+
+TEST_P(WebRtcVoiceEngineTestFake, InsertDtmfOnZeroSsrcSendStream) {
+  ASSERT_TRUE(SetupChannel());
+  ASSERT_TRUE(send_channel_->AddSendStream(StreamParams::CreateLegacy(kSsrcX)));
+  send_parameters_.codecs.push_back(kTelephoneEventCodec1);
+  SetSenderParameters(send_parameters_);
+  SetSend(true);
+
+  // SSRC 0 is not registered yet, so explicit 0 must fail rather than falling
+  // back to send_streams_.begin().
+  EXPECT_FALSE(send_channel_->InsertDtmf(0u, 2, 123));
+
+  ASSERT_TRUE(send_channel_->AddSendStream(StreamParams::CreateLegacy(0)));
+  EXPECT_TRUE(send_channel_->InsertDtmf(0u, 2, 123));
+  FakeAudioSendStream::TelephoneEvent zero_event =
+      GetSendStream(0).GetLatestTelephoneEvent();
+  EXPECT_EQ(kTelephoneEventCodec1.id, zero_event.payload_type);
+  EXPECT_EQ(2, zero_event.event_code);
+  EXPECT_EQ(123, zero_event.duration_ms);
+  EXPECT_EQ(-1, GetSendStream(kSsrcX).GetLatestTelephoneEvent().payload_type);
 }
 
 // Test the InsertDtmf on specified send stream as caller.

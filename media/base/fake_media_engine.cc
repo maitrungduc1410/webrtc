@@ -219,7 +219,7 @@ bool FakeVoiceMediaReceiveChannel::SetOptions(const AudioOptions& options) {
   return true;
 }
 
-FakeVoiceMediaSendChannel::DtmfInfo::DtmfInfo(uint32_t ssrc,
+FakeVoiceMediaSendChannel::DtmfInfo::DtmfInfo(std::optional<uint32_t> ssrc,
                                               int event_code,
                                               int duration)
     : ssrc(ssrc), event_code(event_code), duration(duration) {}
@@ -322,7 +322,7 @@ bool FakeVoiceMediaSendChannel::CanInsertDtmf() {
   }
   return false;
 }
-bool FakeVoiceMediaSendChannel::InsertDtmf(uint32_t ssrc,
+bool FakeVoiceMediaSendChannel::InsertDtmf(std::optional<uint32_t> ssrc,
                                            int event_code,
                                            int duration) {
   dtmf_info_queue_.push_back(DtmfInfo(ssrc, event_code, duration));
@@ -384,7 +384,7 @@ bool FakeVoiceMediaSendChannel::SetLocalSource(uint32_t ssrc,
 }
 
 bool CompareDtmfInfo(const FakeVoiceMediaSendChannel::DtmfInfo& info,
-                     uint32_t ssrc,
+                     std::optional<uint32_t> ssrc,
                      int event_code,
                      int duration) {
   return (info.duration == duration && info.event_code == event_code &&

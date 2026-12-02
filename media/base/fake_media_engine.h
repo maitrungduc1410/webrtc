@@ -543,8 +543,8 @@ class FakeVoiceMediaSendChannel
     : public RtpSendChannelHelper<VoiceMediaSendChannelInterface> {
  public:
   struct DtmfInfo {
-    DtmfInfo(uint32_t ssrc, int event_code, int duration);
-    uint32_t ssrc;
+    DtmfInfo(std::optional<uint32_t> ssrc, int event_code, int duration);
+    std::optional<uint32_t> ssrc;
     int event_code;
     int duration;
   };
@@ -576,7 +576,9 @@ class FakeVoiceMediaSendChannel
                     AudioSource* source) override;
 
   bool CanInsertDtmf() override;
-  bool InsertDtmf(uint32_t ssrc, int event_code, int duration) override;
+  bool InsertDtmf(std::optional<uint32_t> ssrc,
+                  int event_code,
+                  int duration) override;
   bool SetOptions(const AudioOptions& options);
 
   bool SenderNackEnabled() const override { return false; }
@@ -622,7 +624,7 @@ class FakeVoiceMediaSendChannel
 
 // A helper function to compare the FakeVoiceMediaChannel::DtmfInfo.
 bool CompareDtmfInfo(const FakeVoiceMediaSendChannel::DtmfInfo& info,
-                     uint32_t ssrc,
+                     std::optional<uint32_t> ssrc,
                      int event_code,
                      int duration);
 
