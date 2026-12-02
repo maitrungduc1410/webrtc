@@ -15,18 +15,19 @@
 
 #include "modules/desktop_capture/desktop_capture_options.h"
 #include "modules/desktop_capture/desktop_capturer.h"
+#include "rtc_base/system/rtc_export.h"
 
 namespace webrtc {
 
 // Returns true if the ScreenCaptureKit capturer is available.
-bool ScreenCapturerSckAvailable();
+RTC_EXPORT bool ScreenCapturerSckAvailable();
 
 // Returns true if the ScreenCaptureKit capturer is available using
 // SCContentSharingPicker for picking a generic source.
 bool GenericCapturerSckWithPickerAvailable();
 
 // A DesktopCapturer implementation that uses ScreenCaptureKit.
-std::unique_ptr<DesktopCapturer> CreateScreenCapturerSck(
+RTC_EXPORT std::unique_ptr<DesktopCapturer> CreateScreenCapturerSck(
     const DesktopCaptureOptions& options);
 
 std::unique_ptr<DesktopCapturer> CreateGenericCapturerSck(

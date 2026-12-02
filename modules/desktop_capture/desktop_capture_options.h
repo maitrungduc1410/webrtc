@@ -98,6 +98,29 @@ class RTC_EXPORT DesktopCaptureOptions {
   void set_allow_sck_system_picker(bool allow) {
     allow_sck_system_picker_ = allow;
   }
+
+  // If ScreenCaptureKit is used for desktop capture (without
+  // `allow_sck_system_picker()`) and this flag is set, all windows owned by the
+  // current process are excluded from the captured stream via `SCContentFilter`
+  // `excludingApplications:`.
+  //
+  // Preconditions and error behavior:
+  // - Incompatible with `allow_sck_system_picker()`, and requires
+  //   ScreenCaptureKit (`allow_sck_capturer()` on macOS 14.0+); capturer
+  //   creation fails (returning nullptr) rather than falling back to a capturer
+  //   that does not exclude current-process windows.
+  // - macOS omits background/UIElement processes that own zero WindowServer
+  //   windows from `SCShareableContent.applications`. Callers must ensure at
+  //   least one `NSWindow` (created with `defer:NO` so `windowNumber > 0`,
+  //   even if ordered out) exists before `Start()` and remains unclosed while
+  //   capture is active; otherwise capture fails closed with
+  //   `Result::ERROR_PERMANENT`.
+  bool exclude_current_process_windows() const {
+    return exclude_current_process_windows_;
+  }
+  void set_exclude_current_process_windows(bool exclude) {
+    exclude_current_process_windows_ = exclude;
+  }
 #endif
 
   const scoped_refptr<FullScreenWindowDetector>& full_screen_window_detector()
@@ -309,6 +332,7 @@ class RTC_EXPORT DesktopCaptureOptions {
   bool allow_iosurface_ = false;
   bool allow_sck_capturer_ = false;
   bool allow_sck_system_picker_ = false;
+  bool exclude_current_process_windows_ = false;
 #endif
 
   scoped_refptr<FullScreenWindowDetector> full_screen_window_detector_;

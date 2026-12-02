@@ -469,8 +469,21 @@ if (rtc_include_tests) {
       ]
     }
 
+    rtc_cc_test("screen_capturer_sck_unittest") {
+      sources = [ "mac/screen_capturer_sck_unittest.mm" ]
+      deps = [
+        ":desktop_capture",
+        ":primitives",
+        "../../test:test_support",
+      ]
+      frameworks = [ "AppKit.framework" ]
+    }
+
     rtc_test_suite("desktop_capture_mac_unittests") {
-      tests = [ ":screen_capturer_mac_unittest" ]
+      tests = [
+        ":screen_capturer_mac_unittest",
+        ":screen_capturer_sck_unittest",
+      ]
     }
   }
 
@@ -676,6 +689,7 @@ rtc_library("desktop_capture") {
       "mac/desktop_frame_utils.h",
       "mac/full_screen_mac_application_handler.cc",
       "mac/full_screen_mac_application_handler.h",
+      "mac/screen_capturer_sck.h",
       "mac/window_list_utils.cc",
       "mac/window_list_utils.h",
     ]

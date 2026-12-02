@@ -11,6 +11,7 @@
 #include "modules/desktop_capture/mac/screen_capturer_sck.h"
 
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#include <unistd.h>
 
 #include <atomic>
 
@@ -18,6 +19,7 @@
 #include "api/sequence_checker.h"
 #include "modules/desktop_capture/mac/desktop_frame_iosurface.h"
 #include "modules/desktop_capture/shared_desktop_frame.h"
+#include "rtc_base/checks.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/synchronization/mutex.h"
 #include "rtc_base/thread_annotations.h"
@@ -218,6 +220,8 @@ ScreenCapturerSck::ScreenCapturerSck(const DesktopCaptureOptions& options,
     : api_checker_(SequenceChecker::kDetached),
       capture_options_(options),
       picker_modes_(modes) {
+  RTC_CHECK(!(capture_options_.allow_sck_system_picker() &&
+              capture_options_.exclude_current_process_windows()));
   helper_ = [[SckHelper alloc] initWithCapturer:this];
 }
 
@@ -478,6 +482,10 @@ bool ScreenCapturerSck::SelectSource(SourceId id) {
 
 void ScreenCapturerSck::OnShareableContentCreated(SCShareableContent* content,
                                                   NSError* error) {
+  if (permanent_error_) {
+    return;
+  }
+
   if (!content) {
     RTC_LOG(LS_ERROR) << "ScreenCapturerSck " << this
                       << " getShareableContent failed with error code "
@@ -519,9 +527,35 @@ void ScreenCapturerSck::OnShareableContentCreated(SCShareableContent* content,
     captured_display = content.displays.firstObject;
   }
 
-  SCContentFilter* filter =
-      [[SCContentFilter alloc] initWithDisplay:captured_display
-                              excludingWindows:@[]];
+  SCContentFilter* filter;
+  if (capture_options_.exclude_current_process_windows()) {
+    const pid_t current_pid = getpid();
+    SCRunningApplication* current_app = nil;
+    for (SCRunningApplication* app in content.applications) {
+      if (app.processID == current_pid) {
+        current_app = app;
+        break;
+      }
+    }
+    if (!current_app) {
+      RTC_LOG(LS_ERROR)
+          << "ScreenCapturerSck " << this
+          << " failed to find current process (pid=" << current_pid
+          << ") in SCShareableContent. macOS omits processes with zero "
+             "WindowServer windows from SCShareableContent.applications; "
+             "ensure at least one unclosed NSWindow (defer:NO, "
+             "windowNumber > 0) exists before Start() and remains unclosed "
+             "while capture is active.";
+      permanent_error_ = true;
+      return;
+    }
+    filter = [[SCContentFilter alloc] initWithDisplay:captured_display
+                                excludingApplications:@[ current_app ]
+                                     exceptingWindows:@[]];
+  } else {
+    filter = [[SCContentFilter alloc] initWithDisplay:captured_display
+                                     excludingWindows:@[]];
+  }
   StartWithFilter(filter);
 }
 
@@ -745,6 +779,20 @@ void ScreenCapturerSck::StartOrReconfigureCapturer() {
   [SCShareableContent getShareableContentWithCompletionHandler:handler];
 }
 
+namespace {
+
+bool AreSckOptionsValid(const DesktopCaptureOptions& options) {
+  if (options.allow_sck_system_picker() &&
+      options.exclude_current_process_windows()) {
+    RTC_LOG(LS_ERROR) << "exclude_current_process_windows is incompatible with "
+                         "allow_sck_system_picker.";
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
 bool ScreenCapturerSckAvailable() {
   static bool available = ([] {
     if (@available(macOS 14.0, *)) {
@@ -758,6 +806,9 @@ bool ScreenCapturerSckAvailable() {
 std::unique_ptr<DesktopCapturer> CreateScreenCapturerSck(
     const DesktopCaptureOptions& options) {
   if (@available(macOS 14.0, *)) {
+    if (!AreSckOptionsValid(options)) {
+      return nullptr;
+    }
     return std::make_unique<ScreenCapturerSck>(options);
   }
   return nullptr;
@@ -774,7 +825,7 @@ bool GenericCapturerSckWithPickerAvailable() {
 std::unique_ptr<DesktopCapturer> CreateGenericCapturerSck(
     const DesktopCaptureOptions& options) {
   if (@available(macOS 14.0, *)) {
-    if (options.allow_sck_system_picker()) {
+    if (options.allow_sck_system_picker() && AreSckOptionsValid(options)) {
       return std::make_unique<ScreenCapturerSck>(
           options,
           SCContentSharingPickerModeSingleDisplay |

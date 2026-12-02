@@ -35,6 +35,13 @@ std::unique_ptr<DesktopCapturer> DesktopCapturer::CreateRawScreenCapturer(
     }
   }
 
+  if (options.exclude_current_process_windows()) {
+    RTC_LOG(LS_ERROR) << "video capture: exclude_current_process_windows "
+                         "requires ScreenCapturerSck; refusing fallback to "
+                         "ScreenCapturerMac.";
+    return nullptr;
+  }
+
   RTC_LOG(LS_INFO)
       << "video capture: DesktopCapturer::CreateRawScreenCapturer creates "
          "DesktopCapturer of type ScreenCapturerMac";
