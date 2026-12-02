@@ -1774,12 +1774,10 @@ void RTCStatsCollector::ProduceMediaSourceStats_s(
         // TODO(https://crbug.com/webrtc/10771): We shouldn't need to have an
         // SSRC assigned (there shouldn't need to exist a send-stream, created
         // by an O/A exchange) in order to read audio media-source stats.
-        // TODO(https://crbug.com/webrtc/8694): SSRC 0 shouldn't be a magic
-        // value indicating no SSRC.
-        if (sender_internal->ssrc() != 0) {
+        if (std::optional<uint32_t> ssrc = sender_internal->ssrc_optional();
+            ssrc.has_value()) {
           auto* voice_sender_info =
-              track_media_info_map.GetVoiceSenderInfoBySsrc(
-                  sender_internal->ssrc());
+              track_media_info_map.GetVoiceSenderInfoBySsrc(*ssrc);
           if (voice_sender_info) {
             audio_source_stats->audio_level = DoubleAudioLevelFromIntAudioLevel(
                 voice_sender_info->audio_level);
@@ -1819,12 +1817,10 @@ void RTCStatsCollector::ProduceMediaSourceStats_s(
         // TODO(https://crbug.com/webrtc/10771): We shouldn't need to have an
         // SSRC assigned (there shouldn't need to exist a send-stream, created
         // by an O/A exchange) in order to get framesPerSecond.
-        // TODO(https://crbug.com/webrtc/8694): SSRC 0 shouldn't be a magic
-        // value indicating no SSRC.
-        if (sender_internal->ssrc() != 0) {
+        if (std::optional<uint32_t> ssrc = sender_internal->ssrc_optional();
+            ssrc.has_value()) {
           auto* video_sender_info =
-              track_media_info_map.GetVideoSenderInfoBySsrc(
-                  sender_internal->ssrc());
+              track_media_info_map.GetVideoSenderInfoBySsrc(*ssrc);
           if (video_sender_info) {
             video_source_stats->frames_per_second =
                 video_sender_info->framerate_input;
@@ -2316,7 +2312,7 @@ RTCStatsCollector::PrepareTransceiverStatsInfosAndCallStats_s_n(
     RTC_ALLOW_PLAN_B_DEPRECATION_BEGIN()
     for (const auto& sender : transceiver->senders()) {
       stats.sender_infos.push_back(
-          {.ssrc = sender->ssrc(),
+          {.ssrc = sender->internal()->ssrc_optional(),
            .attachment_id = sender->internal()->AttachmentId(),
            .media_type = sender->media_type()});
     }
@@ -2393,8 +2389,8 @@ RTCStatsCollector::PrepareTransceiverStatsInfosAndCallStats_s_n(
       std::vector<RtpParameters> sender_parameters;
       for (const auto& sender : stats.sender_infos) {
         RtpParameters params;
-        if (sender.ssrc != 0 && stats.has_channel) {
-          params = refs.get_send_parameters(sender.ssrc);
+        if (sender.ssrc.has_value() && stats.has_channel) {
+          params = refs.get_send_parameters(*sender.ssrc);
         }
         // `sender_parameters` must be the same size as `stats.sender_infos` to
         // allow 1:1 mapping when TrackMediaInfoMap is constructed. Empty params

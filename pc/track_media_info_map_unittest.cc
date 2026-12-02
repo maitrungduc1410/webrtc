@@ -56,16 +56,15 @@ scoped_refptr<MockRtpSenderInternal> CreateMockRtpSender(
     MediaType media_type,
     std::initializer_list<uint32_t> ssrcs,
     scoped_refptr<MediaStreamTrackInterface> track) {
-  uint32_t first_ssrc;
+  std::optional<uint32_t> first_ssrc;
   if (ssrcs.size()) {
     first_ssrc = *ssrcs.begin();
-  } else {
-    first_ssrc = 0;
   }
   auto sender = make_ref_counted<MockRtpSenderInternal>();
   EXPECT_CALL(*sender, track())
       .WillRepeatedly(::testing::Return(std::move(track)));
-  EXPECT_CALL(*sender, ssrc()).WillRepeatedly(::testing::Return(first_ssrc));
+  EXPECT_CALL(*sender, ssrc_optional())
+      .WillRepeatedly(::testing::Return(first_ssrc));
   EXPECT_CALL(*sender, media_type())
       .WillRepeatedly(::testing::Return(media_type));
   EXPECT_CALL(*sender, GetParameters())
@@ -179,7 +178,7 @@ class TrackMediaInfoMapTest : public ::testing::Test {
     std::vector<RtpParameters> sender_params;
     for (const auto& sender : rtp_senders_) {
       sender_infos.push_back({
-          .ssrc = sender->ssrc(),
+          .ssrc = sender->ssrc_optional(),
           .attachment_id = sender->AttachmentId(),
           .media_type = sender->media_type(),
       });
@@ -380,6 +379,20 @@ TEST_F(TrackMediaInfoMapTest, SsrcZeroLookupFunction) {
   TrackMediaInfoMap map = InitializeMap();
   EXPECT_TRUE(map.GetVoiceSenderInfoBySsrc(0));
   EXPECT_TRUE(map.GetVideoSenderInfoBySsrc(0));
+  EXPECT_EQ(map.GetAttachmentIdBySsrc(0, MediaType::AUDIO, /*is_sender=*/true),
+            rtp_senders_[0]->AttachmentId());
+  EXPECT_EQ(map.GetAttachmentIdBySsrc(0, MediaType::VIDEO, /*is_sender=*/true),
+            rtp_senders_[1]->AttachmentId());
+}
+
+TEST_F(TrackMediaInfoMapTest, UnconnectedSenderDoesNotMapToSsrcZero) {
+  AddRtpSenderWithSsrcs({}, local_audio_track_.get());
+  AddRtpSenderWithSsrcs({}, local_video_track_.get());
+  TrackMediaInfoMap map = InitializeMap();
+  EXPECT_EQ(map.GetAttachmentIdBySsrc(0, MediaType::AUDIO, /*is_sender=*/true),
+            std::nullopt);
+  EXPECT_EQ(map.GetAttachmentIdBySsrc(0, MediaType::VIDEO, /*is_sender=*/true),
+            std::nullopt);
 }
 
 }  // namespace webrtc

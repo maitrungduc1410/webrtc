@@ -32,7 +32,7 @@ class RtpReceiverInternal;
 class TrackMediaInfoMap {
  public:
   struct RtpSenderSignalInfo {
-    uint32_t ssrc = 0;
+    std::optional<uint32_t> ssrc;
     int attachment_id = 0;
     MediaType media_type = MediaType::AUDIO;
   };

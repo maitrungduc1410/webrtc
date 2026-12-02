@@ -51,8 +51,8 @@ flat_map<uint32_t, int> GetSenderAttachmentIds(
       continue;
     }
     const RtpParameters& parameters = sender_parameters[i];
-    if (sender.ssrc != 0) {
-      result[sender.ssrc] = sender.attachment_id;
+    if (sender.ssrc.has_value()) {
+      result[*sender.ssrc] = sender.attachment_id;
     }
     for (const RtpEncodingParameters& encoding : parameters.encodings) {
       if (encoding.ssrc) {

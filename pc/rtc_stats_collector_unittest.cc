@@ -240,7 +240,7 @@ scoped_refptr<MediaStreamTrackInterface> CreateFakeTrack(
 scoped_refptr<MockRtpSenderInternal> CreateMockSender(
     MediaType media_type,
     scoped_refptr<MediaStreamTrackInterface> track,
-    uint32_t ssrc,
+    std::optional<uint32_t> ssrc,
     int attachment_id) {
   RTC_DCHECK(!track ||
              (track->kind() == MediaStreamTrackInterface::kAudioKind &&
@@ -249,7 +249,8 @@ scoped_refptr<MockRtpSenderInternal> CreateMockSender(
               media_type == MediaType::VIDEO));
   auto sender = make_ref_counted<MockRtpSenderInternal>();
   EXPECT_CALL(*sender, track()).WillRepeatedly(Return(track));
-  EXPECT_CALL(*sender, ssrc()).WillRepeatedly(Return(ssrc));
+  EXPECT_CALL(*sender, ssrc()).WillRepeatedly(Return(ssrc.value_or(0)));
+  EXPECT_CALL(*sender, ssrc_optional()).WillRepeatedly(Return(ssrc));
   EXPECT_CALL(*sender, media_type()).WillRepeatedly(Return(media_type));
   EXPECT_CALL(*sender, GetParameters()).WillRepeatedly([s = sender.get()]() {
     return s->GetParametersInternal(false);
@@ -333,6 +334,7 @@ class RTCStatsCollectorWrapper {
         make_ref_counted<MockRtpSenderInternal>();
     EXPECT_CALL(*sender, track()).WillRepeatedly(Return(track));
     EXPECT_CALL(*sender, ssrc()).WillRepeatedly(Return(ssrc));
+    EXPECT_CALL(*sender, ssrc_optional()).WillRepeatedly(Return(ssrc));
     EXPECT_CALL(*sender, media_type()).WillRepeatedly([media_type]() {
       return media_type;
     });
@@ -3232,9 +3234,7 @@ TEST_P(RTCStatsCollectorTest, RTCVideoSourceStatsCollectedForSenderWithTrack) {
 // expectations of this test.
 TEST_P(RTCStatsCollectorTest,
        RTCVideoSourceStatsMissingFrameRateWhenSenderHasNoSsrc) {
-  // TODO(https://crbug.com/webrtc/8694): When 0 is no longer a magic value for
-  // "none", update this test.
-  const uint32_t kNoSsrc = 0;
+  const std::optional<uint32_t> kNoSsrc = std::nullopt;
   const int kAttachmentId = 42;
   const int kVideoSourceWidth = 12;
   const int kVideoSourceHeight = 34;
@@ -3264,6 +3264,98 @@ TEST_P(RTCStatsCollectorTest,
   auto video_stats = report->Get("SV42")->cast_to<RTCVideoSourceStats>();
   EXPECT_FALSE(video_stats.frames_per_second.has_value());
   EXPECT_FALSE(video_stats.frames.has_value());
+}
+
+TEST_P(RTCStatsCollectorTest, RTCAudioAndVideoStatsCollectedForSsrcZero) {
+  const uint32_t kSsrcZero = 0;
+  const int kAudioAttachmentId = 42;
+  const int kVideoAttachmentId = 43;
+
+  VoiceMediaInfo voice_media_info;
+  voice_media_info.senders.push_back(VoiceSenderInfo());
+  voice_media_info.senders[0].local_stats.push_back(SsrcSenderInfo());
+  voice_media_info.senders[0].local_stats[0].ssrc = kSsrcZero;
+  voice_media_info.senders[0].audio_level = 32767;
+  voice_media_info.senders[0].total_input_energy = 2.0;
+  voice_media_info.senders[0].total_input_duration = 3.0;
+  voice_media_info.receivers.push_back(VoiceReceiverInfo());
+  voice_media_info.receivers[0].local_stats.push_back(SsrcReceiverInfo());
+  voice_media_info.receivers[0].local_stats[0].ssrc = kSsrcZero;
+  voice_media_info.receivers[0].packets_received = 1;
+
+  scoped_refptr<MockRtpSenderInternal> audio_sender =
+      stats_->CreateLocalTrackAndSender(MediaType::AUDIO, "LocalAudioTrackID",
+                                        kSsrcZero, kAudioAttachmentId);
+  scoped_refptr<MockRtpReceiverInternal> audio_receiver =
+      stats_->CreateRemoteTrackAndReceiver(MediaType::AUDIO,
+                                           "RemoteAudioTrackID", kSsrcZero);
+  pc_->AddRtpTransceiver(MediaType::AUDIO, audio_sender, audio_receiver);
+  pc_->AddVoiceChannel("AudioMid", "TransportName", voice_media_info);
+  pc_->GetTransceiversInternal()[0]->internal()->set_current_direction(
+      RtpTransceiverDirection::kSendRecv);
+
+  VideoMediaInfo video_media_info;
+  video_media_info.senders.push_back(VideoSenderInfo());
+  video_media_info.senders[0].local_stats.push_back(SsrcSenderInfo());
+  video_media_info.senders[0].local_stats[0].ssrc = kSsrcZero;
+  video_media_info.senders[0].framerate_input = 29.0;
+  video_media_info.aggregated_senders.push_back(VideoSenderInfo());
+  video_media_info.aggregated_senders[0].local_stats.push_back(
+      SsrcSenderInfo());
+  video_media_info.aggregated_senders[0].local_stats[0].ssrc = kSsrcZero;
+  video_media_info.aggregated_senders[0].framerate_input = 29.0;
+  video_media_info.aggregated_senders[0].frames = 10001;
+  video_media_info.receivers.push_back(VideoReceiverInfo());
+  video_media_info.receivers[0].local_stats.push_back(SsrcReceiverInfo());
+  video_media_info.receivers[0].local_stats[0].ssrc = kSsrcZero;
+  video_media_info.receivers[0].packets_received = 1;
+
+  auto video_source = FakeVideoTrackSource::Create(false);
+  video_source->SetSize(640, 480);
+  auto video_track = CreateFakeVideoTrackForStats(
+      "LocalVideoTrackID", MediaStreamTrackInterface::kLive, video_source);
+  scoped_refptr<MockRtpSenderInternal> video_sender = CreateMockSender(
+      MediaType::VIDEO, video_track, kSsrcZero, kVideoAttachmentId);
+  EXPECT_CALL(*video_sender, DetachTrackAndGetStopTask()).WillRepeatedly([] {
+    return nullptr;
+  });
+  EXPECT_CALL(*video_sender, SetMediaChannel(_)).WillRepeatedly(Return());
+  EXPECT_CALL(*video_sender, SetSendCodecs(_));
+  scoped_refptr<MockRtpReceiverInternal> video_receiver =
+      stats_->CreateRemoteTrackAndReceiver(MediaType::VIDEO,
+                                           "RemoteVideoTrackID", kSsrcZero);
+  pc_->AddRtpTransceiver(MediaType::VIDEO, video_sender, video_receiver);
+  pc_->AddVideoChannel("VideoMid", "TransportName", video_media_info);
+  pc_->GetTransceiversInternal()[1]->internal()->set_current_direction(
+      RtpTransceiverDirection::kSendRecv);
+
+  scoped_refptr<const RTCStatsReport> report =
+      stats_->GetStatsReport(main_thread_);
+
+  ASSERT_TRUE(report->Get("SA42"));
+  auto audio_source = report->Get("SA42")->cast_to<RTCAudioSourceStats>();
+  EXPECT_EQ(audio_source.audio_level, 1.0);
+  EXPECT_EQ(audio_source.total_audio_energy, 2.0);
+  EXPECT_EQ(audio_source.total_samples_duration, 3.0);
+
+  ASSERT_TRUE(report->Get("SV43"));
+  auto video_source_stats = report->Get("SV43")->cast_to<RTCVideoSourceStats>();
+  EXPECT_EQ(video_source_stats.frames_per_second, 29.0);
+  EXPECT_EQ(video_source_stats.frames, 10001u);
+
+  auto outbound_stats = report->GetStatsOfType<RTCOutboundRtpStreamStats>();
+  ASSERT_EQ(outbound_stats.size(), 2u);
+  for (const auto* outbound : outbound_stats) {
+    EXPECT_EQ(outbound->ssrc, 0u);
+    EXPECT_TRUE(outbound->media_source_id.has_value());
+  }
+
+  auto inbound_stats = report->GetStatsOfType<RTCInboundRtpStreamStats>();
+  ASSERT_EQ(inbound_stats.size(), 2u);
+  for (const auto* inbound : inbound_stats) {
+    EXPECT_EQ(inbound->ssrc, 0u);
+    EXPECT_TRUE(inbound->track_identifier.has_value());
+  }
 }
 
 // The track not having a source is not expected to be true in practise, but
