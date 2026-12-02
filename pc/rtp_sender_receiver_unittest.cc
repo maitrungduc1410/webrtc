@@ -689,7 +689,7 @@ class RtpSenderReceiverTest
 
   // `layer_count` is the number of send layers the local description would
   // describe for the stream; the default covers the single layer case.
-  void SetSsrc(uint32_t ssrc,
+  void SetSsrc(std::optional<uint32_t> ssrc,
                RtpSenderInternal& sender,
                size_t layer_count = 1) {
     ScopedOperationsBatcher network_tasks(network_thread_.get());
@@ -1011,22 +1011,77 @@ TEST_F(RtpSenderReceiverTest, VideoSenderEarlyWarmupTrackThenSsrc) {
   DestroyVideoRtpSender();
 }
 
-// Test that the media channel stops sending when the audio sender's SSRC is set
-// to 0.
-TEST_F(RtpSenderReceiverTest, AudioSenderSsrcSetToZero) {
+// Test that the media channel stops sending when the audio sender's SSRC is
+// cleared.
+TEST_F(RtpSenderReceiverTest, AudioSenderSsrcSetToNullopt) {
   CreateAudioRtpSender();
 
-  SetSsrc(0, *audio_rtp_sender_);
-  VerifyVoiceChannelNoInput();
+  SetSsrc(std::nullopt, *audio_rtp_sender_);
+  EXPECT_EQ(audio_rtp_sender_->ssrc_optional(), std::nullopt);
+  EXPECT_FALSE(voice_media_send_channel()->HasSource(kAudioSsrc));
 }
 
-// Test that the media channel stops sending when the video sender's SSRC is set
-// to 0.
-TEST_F(RtpSenderReceiverTest, VideoSenderSsrcSetToZero) {
+// Test that the media channel stops sending when the video sender's SSRC is
+// cleared.
+TEST_F(RtpSenderReceiverTest, VideoSenderSsrcSetToNullopt) {
+  CreateVideoRtpSender();
+
+  SetSsrc(std::nullopt, *video_rtp_sender_);
+  EXPECT_EQ(video_rtp_sender_->ssrc_optional(), std::nullopt);
+  EXPECT_FALSE(video_media_send_channel()->HasSource(kVideoSsrc));
+}
+
+// Test that SSRC 0 is treated as a valid SSRC for audio senders (including
+// sending, parameters, and DTMF), distinct from an unset SSRC.
+TEST_F(RtpSenderReceiverTest, AudioSenderWithSsrcZero) {
+  AddDtmfCodec();
+  voice_media_send_channel_->AddSendStream(StreamParams::CreateLegacy(0));
   CreateAudioRtpSender();
 
-  SetSsrc(0, *audio_rtp_sender_);
-  VerifyVideoChannelNoInput();
+  SetSsrc(0u, *audio_rtp_sender_);
+  EXPECT_EQ(audio_rtp_sender_->ssrc_optional(), std::make_optional(0u));
+  EXPECT_EQ(audio_rtp_sender_->ssrc(), 0u);
+  EXPECT_FALSE(voice_media_send_channel()->HasSource(kAudioSsrc));
+  VerifyVoiceChannelInput(0u);
+  RtpParameters params = audio_rtp_sender_->GetParameters();
+  ASSERT_EQ(params.encodings.size(), 1u);
+  EXPECT_EQ(params.encodings[0].ssrc, std::make_optional(0u));
+
+  auto dtmf_sender = audio_rtp_sender_->GetDtmfSender();
+  ASSERT_NE(nullptr, dtmf_sender);
+  EXPECT_TRUE(dtmf_sender->CanInsertDtmf());
+  EXPECT_TRUE(dtmf_sender->InsertDtmf("1", 100, 100));
+  ASSERT_THAT(
+      WaitUntil(
+          [&] { return voice_media_send_channel()->dtmf_info_queue().size(); },
+          ::testing::Eq(1u)),
+      IsRtcOk());
+  EXPECT_TRUE(CompareDtmfInfo(voice_media_send_channel()->dtmf_info_queue()[0],
+                              0u, 1, 100));
+
+  SetSsrc(std::nullopt, *audio_rtp_sender_);
+  EXPECT_EQ(audio_rtp_sender_->ssrc_optional(), std::nullopt);
+  EXPECT_FALSE(voice_media_send_channel()->HasSource(0u));
+  EXPECT_FALSE(dtmf_sender->CanInsertDtmf());
+}
+
+// Test that SSRC 0 is treated as a valid SSRC for video senders (including
+// sending, parameters, and keyframe generation), distinct from an unset SSRC.
+TEST_F(RtpSenderReceiverTest, VideoSenderWithSsrcZero) {
+  video_media_send_channel_->AddSendStream(StreamParams::CreateLegacy(0));
+  CreateVideoRtpSender(/*is_screencast=*/false, 0u);
+
+  EXPECT_EQ(video_rtp_sender_->ssrc_optional(), std::make_optional(0u));
+  EXPECT_EQ(video_rtp_sender_->ssrc(), 0u);
+  VerifyVideoChannelInput(0u);
+  RtpParameters params = video_rtp_sender_->GetParameters();
+  ASSERT_EQ(params.encodings.size(), 1u);
+  EXPECT_EQ(params.encodings[0].ssrc, std::make_optional(0u));
+  EXPECT_TRUE(video_rtp_sender_->GenerateKeyFrame({}).ok());
+
+  SetSsrc(std::nullopt, *video_rtp_sender_);
+  EXPECT_EQ(video_rtp_sender_->ssrc_optional(), std::nullopt);
+  EXPECT_FALSE(video_media_send_channel()->HasSource(0u));
 }
 
 // Test that the media channel stops sending when the audio sender's track is
@@ -1043,7 +1098,7 @@ TEST_F(RtpSenderReceiverTest, AudioSenderTrackSetToNull) {
 TEST_F(RtpSenderReceiverTest, VideoSenderTrackSetToNull) {
   CreateVideoRtpSender();
 
-  SetSsrc(0, *video_rtp_sender_);
+  EXPECT_TRUE(video_rtp_sender_->SetTrack(nullptr));
   VerifyVideoChannelNoInput();
 }
 

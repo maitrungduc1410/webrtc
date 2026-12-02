@@ -172,7 +172,12 @@ RtpSenderInternal::SsrcAndLayerCount GetLocalSendStreamSsrc(
   // `CreateRtpParametersWithEncodings()`).
   std::vector<uint32_t> primary_ssrcs;
   streams[0].GetPrimarySsrcs(&primary_ssrcs);
-  return {.ssrc = streams[0].first_ssrc(), .layer_count = primary_ssrcs.size()};
+  return {
+      .ssrc = streams[0].has_ssrcs()
+                  ? std::make_optional(streams[0].first_ssrc())
+                  : std::nullopt,
+      .layer_count = primary_ssrcs.size(),
+  };
 }
 
 struct DtlsTransportAndName {
@@ -2519,13 +2524,10 @@ void SdpOfferAnswerHandler::UpdateSenderSsrcsFromLocalDescription(
     const std::vector<StreamParams>& streams =
         content->media_description()->streams();
     if (content->rejected || !transceiver->HasChannel() || streams.empty()) {
-      // 0 is a special value meaning "this sender has no associated send
-      // stream". Need to call this so the sender won't attempt to configure
-      // a no longer existing stream and run into DCHECKs in the lower
-      // layers.
-      // TODO: https://crbug.com/webrtc/42233839 - When SSRC is no longer a
-      // special value, change this to `has_value()`.
-      if (sender->ssrc() != 0) {
+      // std::nullopt indicates "this sender has no associated send stream".
+      // Need to call this so the sender won't attempt to configure a no longer
+      // existing stream and run into DCHECKs in the lower layers.
+      if (sender->ssrc_optional().has_value()) {
         network_tasks.AddWithFinalizer(sender->SetSsrcTask(
             [] { return RtpSenderInternal::SsrcAndLayerCount(); }));
       }
@@ -2536,7 +2538,7 @@ void SdpOfferAnswerHandler::UpdateSenderSsrcsFromLocalDescription(
       // is looked up when the task runs, since the channel generates the SSRCs
       // of a stream that only has RIDs.
       if (!streams[0].has_ssrcs() ||
-          streams[0].first_ssrc() != sender->ssrc()) {
+          streams[0].first_ssrc() != sender->ssrc_optional()) {
         network_tasks.AddWithFinalizer(sender->SetSsrcTask(
             [transceiver] { return GetLocalSendStreamSsrc(*transceiver); }));
       }
@@ -4143,7 +4145,7 @@ RTCError SdpOfferAnswerHandler::Rollback(SdpType desc_type) {
     // un-negotiated state instead of holding on to an ssrc that no longer
     // exists.
     network_tasks.AddWithFinalizer(
-        sender_internal->SetSsrcTask(0, /*layer_count=*/0));
+        sender_internal->SetSsrcTask(std::nullopt, /*layer_count=*/0));
     network_tasks.Add(transceiver->internal()->GetTeardownChannelTask());
 
     if (signaling_state() == PeerConnectionInterface::kHaveRemoteOffer &&

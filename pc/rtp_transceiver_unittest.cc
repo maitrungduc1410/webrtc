@@ -382,7 +382,7 @@ TEST_F(RtpTransceiverUnifiedPlanTest,
        UpdatesSenderParametersWhenSettingContentFails) {
   constexpr uint32_t kSsrc = 1234;
   scoped_refptr<MockRtpSenderInternal> sender = MockSender(MediaType::AUDIO);
-  EXPECT_CALL(*sender, ssrc()).WillRepeatedly(Return(kSsrc));
+  EXPECT_CALL(*sender, ssrc_optional()).WillRepeatedly(Return(kSsrc));
   scoped_refptr<RtpTransceiver> transceiver =
       CreateTransceiver(sender, MockReceiver(MediaType::AUDIO));
 

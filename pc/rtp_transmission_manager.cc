@@ -648,7 +648,7 @@ PLAN_B_ONLY void RtpTransmissionManager::OnLocalSenderRemoved(
     return;
   }
 
-  sender->internal()->SetSsrc(0);
+  sender->internal()->SetSsrc(std::nullopt);
 }
 
 std::vector<RtpSenderInfo>* RtpTransmissionManager::GetRemoteSenderInfos(

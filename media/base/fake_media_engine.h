@@ -343,13 +343,7 @@ class RtpSendChannelHelper : public Base, public MediaChannelUtil {
   }
 
   bool IsStreamMuted(uint32_t ssrc) const {
-    bool ret = muted_streams_.find(ssrc) != muted_streams_.end();
-    // If |ssrc = 0| check if the first send stream is muted.
-    if (!ret && ssrc == 0 && !send_streams_.empty()) {
-      return muted_streams_.find(send_streams_[0].first_ssrc()) !=
-             muted_streams_.end();
-    }
-    return ret;
+    return muted_streams_.find(ssrc) != muted_streams_.end();
   }
   const std::vector<StreamParams>& send_streams() const {
     return send_streams_;
@@ -397,7 +391,7 @@ class RtpSendChannelHelper : public Base, public MediaChannelUtil {
 
  protected:
   bool MuteStream(uint32_t ssrc, bool mute) {
-    if (!HasSendStream(ssrc) && ssrc != 0) {
+    if (!HasSendStream(ssrc)) {
       return false;
     }
     if (mute) {

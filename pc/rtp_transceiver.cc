@@ -1469,7 +1469,7 @@ void RtpTransceiver::SetChannelContent(
   RTC_DCHECK_RUN_ON(context()->signaling_thread());
 
   struct SenderParameters {
-    const uint32_t ssrc;
+    const std::optional<uint32_t> ssrc;
     RtpSenderInternal* const sender;
     std::optional<RtpParameters> parameters;
   };
@@ -1477,8 +1477,8 @@ void RtpTransceiver::SetChannelContent(
   std::vector<SenderParameters> sender_parameters;
   sender_parameters.reserve(senders_.size());
   for (const auto& sender : senders_) {
-    sender_parameters.push_back(
-        {.ssrc = sender->ssrc(), .sender = sender->internal()});
+    sender_parameters.push_back({.ssrc = sender->internal()->ssrc_optional(),
+                                 .sender = sender->internal()});
   }
 
   batcher.AddWithFinalizer(
@@ -1494,10 +1494,10 @@ void RtpTransceiver::SetChannelContent(
         // applying the content failed, since the media channel may have been
         // partially updated before the failure.
         for (auto& entry : sender_parameters) {
-          if (entry.ssrc != 0) {
+          if (entry.ssrc.has_value()) {
             entry.parameters =
                 channel_->media_send_channel()->GetRtpSendParameters(
-                    entry.ssrc);
+                    *entry.ssrc);
           }
         }
         ScopedOperationsBatcher::FinalizerTask finalizer(

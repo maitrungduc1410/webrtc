@@ -119,15 +119,16 @@ class MockRtpSenderInternal : public RtpSenderInternal {
               SetMediaChannel,
               (webrtc::MediaSendChannelInterface*),
               (override));
-  MOCK_METHOD(void, SetSsrc, (uint32_t), (override));
+  MOCK_METHOD(void, SetSsrc, (std::optional<uint32_t>), (override));
   MOCK_METHOD(ScopedOperationsBatcher::BatchTaskWithFinalizer,
               SetSsrcTask,
-              (uint32_t, size_t),
+              (std::optional<uint32_t>, size_t),
               (override));
   MOCK_METHOD(ScopedOperationsBatcher::BatchTaskWithFinalizer,
               SetSsrcTask,
               (absl::AnyInvocable<SsrcAndLayerCount() &&>),
               (override));
+  MOCK_METHOD(std::optional<uint32_t>, ssrc_optional, (), (const, override));
   MOCK_METHOD(void,
               set_stream_ids,
               (const std::vector<std::string>&),

@@ -75,10 +75,10 @@ class RtpSenderInternal : public RtpSenderInterface {
   virtual void SetMediaChannel(MediaSendChannelInterface* media_channel) = 0;
 
   // Used to set the SSRC of the sender, once a local description has been set.
-  // If `ssrc` is 0, this indiates that the sender should disconnect from the
-  // underlying transport (this occurs if the sender isn't seen in a local
-  // description).
-  PLAN_B_ONLY virtual void SetSsrc(uint32_t ssrc) = 0;
+  // If `ssrc` is std::nullopt, this indicates that the sender should disconnect
+  // from the underlying transport (this occurs if the sender isn't seen in a
+  // local description).
+  PLAN_B_ONLY virtual void SetSsrc(std::optional<uint32_t> ssrc) = 0;
 
   // Same as `SetSsrc()` but performs the network thread part of the work in a
   // task that the caller must run on the network thread.
@@ -88,13 +88,17 @@ class RtpSenderInternal : public RtpSenderInterface {
   // the same value that the media channel derives its encodings from (see
   // `CreateRtpParametersWithEncodings()`), which allows the sender to
   // reconcile the encodings the application asked for with what was negotiated
-  // without querying the media channel. Must be 0 when `ssrc` is 0.
+  // without querying the media channel. Must be 0 when `ssrc` is std::nullopt.
   [[nodiscard]] virtual ScopedOperationsBatcher::BatchTaskWithFinalizer
-  SetSsrcTask(uint32_t ssrc, size_t layer_count) = 0;
+  SetSsrcTask(std::optional<uint32_t> ssrc, size_t layer_count) = 0;
+
+  // Returns primary SSRC used by this sender for sending media, or std::nullopt
+  // if not yet determined.
+  virtual std::optional<uint32_t> ssrc_optional() const = 0;
 
   // The arguments of the `SetSsrcTask()` overload above.
   struct SsrcAndLayerCount {
-    uint32_t ssrc = 0;
+    std::optional<uint32_t> ssrc;
     size_t layer_count = 0;
   };
 
@@ -202,17 +206,21 @@ class RtpSenderBase : public RtpSenderInternal, public ObserverInterface {
       const RtpParameters& parameters) RTC_RUN_ON(signaling_thread_);
 
   // Used to set the SSRC of the sender, once a local description has been set.
-  // If `ssrc` is 0, this indiates that the sender should disconnect from the
-  // underlying transport (this occurs if the sender isn't seen in a local
-  // description).
-  PLAN_B_ONLY void SetSsrc(uint32_t ssrc) override;
+  // If `ssrc` is std::nullopt, this indicates that the sender should disconnect
+  // from the underlying transport (this occurs if the sender isn't seen in a
+  // local description).
+  PLAN_B_ONLY void SetSsrc(std::optional<uint32_t> ssrc) override;
   ScopedOperationsBatcher::BatchTaskWithFinalizer SetSsrcTask(
-      uint32_t ssrc,
+      std::optional<uint32_t> ssrc,
       size_t layer_count) override;
   ScopedOperationsBatcher::BatchTaskWithFinalizer SetSsrcTask(
       absl::AnyInvocable<SsrcAndLayerCount() &&> get_ssrc) override;
 
   uint32_t ssrc() const override {
+    RTC_DCHECK_RUN_ON(signaling_thread_);
+    return ssrc_.value_or(0);
+  }
+  std::optional<uint32_t> ssrc_optional() const override {
     RTC_DCHECK_RUN_ON(signaling_thread_);
     return ssrc_;
   }
@@ -329,10 +337,8 @@ class RtpSenderBase : public RtpSenderInternal, public ObserverInterface {
                 std::vector<RtpEncodingParameters> init_send_encodings,
                 std::vector<Codec> send_codecs);
 
-  // TODO(bugs.webrtc.org/8694): Since SSRC == 0 is technically valid, figure
-  // out some other way to test if we have a valid SSRC.
   bool can_send_track() const RTC_RUN_ON(signaling_thread_) {
-    return track_ && ssrc_;
+    return track_ && ssrc_.has_value();
   }
 
   virtual std::string track_kind() const = 0;
@@ -386,7 +392,8 @@ class RtpSenderBase : public RtpSenderInternal, public ObserverInterface {
   // sending on `clear_send_ssrc`, calls `set_send` and applies the
   // configuration that the sender holds to the send stream for the SSRC that
   // the task is called with.
-  absl::AnyInvocable<ScopedOperationsBatcher::BatchTaskResult(uint32_t ssrc) &&>
+  absl::AnyInvocable<
+      ScopedOperationsBatcher::BatchTaskResult(std::optional<uint32_t> ssrc) &&>
   GetSetSsrcTask(std::optional<uint32_t> clear_send_ssrc,
                  absl::AnyInvocable<bool(uint32_t ssrc) &&> set_send)
       RTC_RUN_ON(signaling_thread_);
@@ -394,9 +401,7 @@ class RtpSenderBase : public RtpSenderInternal, public ObserverInterface {
   const Environment env_;
   TaskQueueBase* const signaling_thread_;
   Thread* const network_thread_;
-  // TODO(tommi): The type for ssrc_ should be `std::optional<uint32_t>`
-  // since 0 is a legal SSRC value.
-  uint32_t ssrc_ RTC_GUARDED_BY(signaling_thread_) = 0;
+  std::optional<uint32_t> ssrc_ RTC_GUARDED_BY(signaling_thread_);
   bool stopped_ RTC_GUARDED_BY(signaling_thread_) = false;
   int attachment_id_ = 0;
   const std::string id_;
