@@ -40,10 +40,11 @@
 import argparse
 import re
 import pathlib
-import os
 import subprocess
 import sys
 from typing import List, Tuple
+
+import gn_lib
 
 _CLEANER_BINARY_PATH = pathlib.Path(
     "third_party/llvm-build/Release+Asserts/bin/clang-include-cleaner")
@@ -88,22 +89,6 @@ _IGNORED_HEADERS = [
     "libavutil\\/.*\\.h",  # ffmpeg.
 ]
 
-_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-_SRC_DIR = os.path.abspath(os.path.join(_SCRIPT_DIR, os.pardir, os.pardir))
-sys.path.append(os.path.join(_SRC_DIR, "build"))
-import find_depot_tools
-
-_GN_BINARY_PATH = os.path.join(find_depot_tools.DEPOT_TOOLS_PATH, "gn.py")
-
-
-# Check that the file is part of a build target on this platform.
-def _is_built(filename, work_dir):
-    gn_cmd = (_GN_BINARY_PATH, "refs", "-C", work_dir, filename)
-    gn_result = subprocess.run(gn_cmd,
-                               capture_output=True,
-                               text=True,
-                               check=False)
-    return gn_result.returncode == 0
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -313,10 +298,12 @@ def main() -> None:
 
     changes_generated = False
     files = args.files
+    revision = "@{upstream}"
     if not files:
-        files = _fetch_modified_files("@{upstream}")
+        files = _fetch_modified_files(revision)
     if not files:
-        files = _fetch_modified_files("main")
+        revision = "main"
+        files = _fetch_modified_files(revision)
     # TODO(dorhen@meta): Ideally don't iterate on the files
     # and execute cleaner on each, but instead execute the
     # cleaner binary once - passing in all files.
@@ -325,13 +312,16 @@ def main() -> None:
     for file in files:
         if not file.suffix in _SUFFICES:
             continue
-        if not _is_built(file, args.work_dir):
+        if not gn_lib.is_built(file, args.work_dir):
             print(
                 f"Skipping include cleaner as {file} is not referenced by GN.")
             continue
         changes_generated = bool(
             apply_include_cleaner_to_file(file, should_modify, tuple(cmd))
             or changes_generated)
+
+    if should_modify:
+        gn_lib.prune_unused_deps(revision, files, args.work_dir)
 
     print("Finished. Check diff, compile, gn gen --check",
           "(tools_webrtc/gn_check_autofix.py can fix most of the issues)")

@@ -35,6 +35,12 @@ tools_webrtc/iwyu/apply-include-cleaner
 
 Note: This is as expensive as a build for each file, so use it sparingly.
 
+When it modifies files, it also removes deps that became unused: for each
+`#include` removed since the upstream branch, by the tool or by hand, it drops
+the owning target from the `deps` of the file's target if nothing in that target
+includes one of its headers anymore. It uses `gn edit` and prints a warning
+instead for deps inside conditionals.
+
 ## Options
 
 - `-p`, `--print`: Don't modify the files, just print the proposed changes.
