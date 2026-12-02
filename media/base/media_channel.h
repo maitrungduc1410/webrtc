@@ -1079,16 +1079,20 @@ class VideoMediaReceiveChannelInterface : public MediaReceiveChannelInterface {
   virtual bool SetSink(uint32_t ssrc, VideoSinkInterface<VideoFrame>* sink) = 0;
   // The sink is used for the 'default' stream.
   virtual void SetDefaultSink(VideoSinkInterface<VideoFrame>* sink) = 0;
-  // Request generation of a keyframe for `ssrc` on a receiving channel via
-  // RTCP feedback.
-  virtual void RequestRecvKeyFrame(uint32_t ssrc) = 0;
+  // Request generation of a keyframe for `ssrc` (or the default unsignaled
+  // stream when `ssrc` is std::nullopt) on a receiving channel via RTCP
+  // feedback.
+  virtual void RequestRecvKeyFrame(std::optional<uint32_t> ssrc) = 0;
 
-  // Set recordable encoded frame callback for `ssrc`
+  // Set recordable encoded frame callback for `ssrc` (or the default unsignaled
+  // stream when `ssrc` is std::nullopt).
   virtual void SetRecordableEncodedFrameCallback(
-      uint32_t ssrc,
+      std::optional<uint32_t> ssrc,
       std::function<void(const RecordableEncodedFrame&)> callback) = 0;
-  // Clear recordable encoded frame callback for `ssrc`
-  virtual void ClearRecordableEncodedFrameCallback(uint32_t ssrc) = 0;
+  // Clear recordable encoded frame callback for `ssrc` (or the default
+  // unsignaled stream when `ssrc` is std::nullopt).
+  virtual void ClearRecordableEncodedFrameCallback(
+      std::optional<uint32_t> ssrc) = 0;
   virtual bool GetStats(VideoMediaReceiveInfo* stats) = 0;
   // Returns a callback that can be used to retrieve stats.
   // The purpose is to allow binding state as it exists on the signaling thread

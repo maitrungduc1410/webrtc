@@ -72,13 +72,17 @@ class VideoRtpReceiverTest : public testing::Test {
         : FakeVideoMediaReceiveChannel(options, network_thread) {}
     MOCK_METHOD(void,
                 SetRecordableEncodedFrameCallback,
-                (uint32_t, std::function<void(const RecordableEncodedFrame&)>),
+                (std::optional<uint32_t>,
+                 std::function<void(const RecordableEncodedFrame&)>),
                 (override));
     MOCK_METHOD(void,
                 ClearRecordableEncodedFrameCallback,
-                (uint32_t),
+                (std::optional<uint32_t>),
                 (override));
-    MOCK_METHOD(void, RequestRecvKeyFrame, (uint32_t), (override));
+    MOCK_METHOD(void,
+                RequestRecvKeyFrame,
+                (std::optional<uint32_t>),
+                (override));
     MOCK_METHOD(void,
                 SetDepacketizerToDecoderFrameTransformer,
                 (std::optional<uint32_t>,
@@ -135,7 +139,14 @@ TEST_F(VideoRtpReceiverTest, SupportsEncodedOutput) {
 }
 
 TEST_F(VideoRtpReceiverTest, GeneratesKeyFrame) {
-  EXPECT_CALL(channel_, RequestRecvKeyFrame(0));
+  EXPECT_CALL(channel_, RequestRecvKeyFrame(std::optional<uint32_t>()));
+  Source()->GenerateKeyFrame();
+}
+
+TEST_F(VideoRtpReceiverTest, GeneratesKeyFrameWithZeroSsrc) {
+  auto setup_media_channel = receiver_->GetSetupForMediaChannel(0u);
+  worker_thread_->BlockingCall([&]() { std::move(setup_media_channel)(); });
+  EXPECT_CALL(channel_, RequestRecvKeyFrame(std::make_optional(0u)));
   Source()->GenerateKeyFrame();
 }
 
@@ -167,14 +178,16 @@ TEST_F(VideoRtpReceiverTest,
 }
 
 TEST_F(VideoRtpReceiverTest, EnablesEncodedOutput) {
-  EXPECT_CALL(channel_, SetRecordableEncodedFrameCallback(/*ssrc=*/0, _));
+  EXPECT_CALL(channel_,
+              SetRecordableEncodedFrameCallback(std::optional<uint32_t>(), _));
   EXPECT_CALL(channel_, ClearRecordableEncodedFrameCallback).Times(0);
   MockVideoSink sink;
   Source()->AddEncodedSink(&sink);
 }
 
 TEST_F(VideoRtpReceiverTest, DisablesEncodedOutput) {
-  EXPECT_CALL(channel_, ClearRecordableEncodedFrameCallback(/*ssrc=*/0));
+  EXPECT_CALL(channel_,
+              ClearRecordableEncodedFrameCallback(std::optional<uint32_t>()));
   MockVideoSink sink;
   Source()->AddEncodedSink(&sink);
   Source()->RemoveEncodedSink(&sink);
@@ -224,11 +237,14 @@ TEST_F(VideoRtpReceiverTest, EnablesEncodedOutputOnChannelRestart) {
   InSequence s;
   MockVideoSink sink;
   Source()->AddEncodedSink(&sink);
-  EXPECT_CALL(channel_, SetRecordableEncodedFrameCallback(4711, _));
+  EXPECT_CALL(channel_,
+              SetRecordableEncodedFrameCallback(std::make_optional(4711u), _));
   auto setup_media_channel = receiver_->GetSetupForMediaChannel(4711);
   worker_thread_->BlockingCall([&]() { std::move(setup_media_channel)(); });
-  EXPECT_CALL(channel_, ClearRecordableEncodedFrameCallback(4711));
-  EXPECT_CALL(channel_, SetRecordableEncodedFrameCallback(0, _));
+  EXPECT_CALL(channel_,
+              ClearRecordableEncodedFrameCallback(std::make_optional(4711u)));
+  EXPECT_CALL(channel_,
+              SetRecordableEncodedFrameCallback(std::optional<uint32_t>(), _));
   auto setup_task = receiver_->GetSetupForUnsignaledMediaChannel();
   worker_thread_->BlockingCall([&]() { std::move(setup_task)(); });
 }

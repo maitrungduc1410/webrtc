@@ -669,10 +669,11 @@ class FakeVideoMediaReceiveChannel
       std::optional<uint32_t> ssrc) const override;
 
   void SetRecordableEncodedFrameCallback(
-      uint32_t ssrc,
+      std::optional<uint32_t> ssrc,
       std::function<void(const RecordableEncodedFrame&)> callback) override;
-  void ClearRecordableEncodedFrameCallback(uint32_t ssrc) override;
-  void RequestRecvKeyFrame(uint32_t ssrc) override;
+  void ClearRecordableEncodedFrameCallback(
+      std::optional<uint32_t> ssrc) override;
+  void RequestRecvKeyFrame(std::optional<uint32_t> ssrc) override;
   bool GetStats(VideoMediaReceiveInfo* info) override;
   absl::AnyInvocable<std::optional<VideoMediaReceiveInfo>()> GetStatsTask()
       override;

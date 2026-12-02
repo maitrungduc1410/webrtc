@@ -573,13 +573,14 @@ bool FakeVideoMediaReceiveChannel::SetMaxSendBandwidth(int bps) {
 }
 
 void FakeVideoMediaReceiveChannel::SetRecordableEncodedFrameCallback(
-    uint32_t /* ssrc */,
+    std::optional<uint32_t> /* ssrc */,
     std::function<void(const RecordableEncodedFrame&)> /* callback */) {}
 
 void FakeVideoMediaReceiveChannel::ClearRecordableEncodedFrameCallback(
-    uint32_t /* ssrc */) {}
+    std::optional<uint32_t> /* ssrc */) {}
 
-void FakeVideoMediaReceiveChannel::RequestRecvKeyFrame(uint32_t /* ssrc */) {}
+void FakeVideoMediaReceiveChannel::RequestRecvKeyFrame(
+    std::optional<uint32_t> /* ssrc */) {}
 
 bool FakeVideoMediaReceiveChannel::GetStats(VideoMediaReceiveInfo* /* info */) {
   return false;

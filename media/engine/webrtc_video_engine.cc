@@ -4138,15 +4138,14 @@ void WebRtcVideoReceiveChannel::WebRtcVideoReceiveStream::UpdateRtxSsrc(
   stream_->UpdateRtxSsrc(ssrc);
 }
 WebRtcVideoReceiveChannel::WebRtcVideoReceiveStream*
-WebRtcVideoReceiveChannel::FindReceiveStream(uint32_t ssrc) {
-  if (ssrc == 0) {
-    std::optional<uint32_t> default_ssrc = GetUnsignaledSsrc();
-    if (!default_ssrc) {
+WebRtcVideoReceiveChannel::FindReceiveStream(std::optional<uint32_t> ssrc) {
+  if (!ssrc.has_value()) {
+    ssrc = GetUnsignaledSsrc();
+    if (!ssrc.has_value()) {
       return nullptr;
     }
-    ssrc = *default_ssrc;
   }
-  auto it = receive_streams_.find(ssrc);
+  auto it = receive_streams_.find(*ssrc);
   if (it != receive_streams_.end()) {
     return it->second;
   }
@@ -4154,7 +4153,7 @@ WebRtcVideoReceiveChannel::FindReceiveStream(uint32_t ssrc) {
 }
 
 void WebRtcVideoReceiveChannel::SetRecordableEncodedFrameCallback(
-    uint32_t ssrc,
+    std::optional<uint32_t> ssrc,
     std::function<void(const RecordableEncodedFrame&)> callback) {
   RTC_DCHECK_RUN_ON(&thread_checker_);
   WebRtcVideoReceiveStream* stream = FindReceiveStream(ssrc);
@@ -4163,12 +4162,13 @@ void WebRtcVideoReceiveChannel::SetRecordableEncodedFrameCallback(
   } else {
     RTC_LOG(LS_ERROR) << "Absent receive stream; ignoring setting encoded "
                          "frame sink for ssrc "
-                      << ssrc;
+                      << (ssrc.has_value() ? std::to_string(*ssrc)
+                                           : "unsignaled");
   }
 }
 
 void WebRtcVideoReceiveChannel::ClearRecordableEncodedFrameCallback(
-    uint32_t ssrc) {
+    std::optional<uint32_t> ssrc) {
   RTC_DCHECK_RUN_ON(&thread_checker_);
   WebRtcVideoReceiveStream* stream = FindReceiveStream(ssrc);
   if (stream) {
@@ -4176,11 +4176,13 @@ void WebRtcVideoReceiveChannel::ClearRecordableEncodedFrameCallback(
   } else {
     RTC_LOG(LS_ERROR) << "Absent receive stream; ignoring clearing encoded "
                          "frame sink for ssrc "
-                      << ssrc;
+                      << (ssrc.has_value() ? std::to_string(*ssrc)
+                                           : "unsignaled");
   }
 }
 
-void WebRtcVideoReceiveChannel::RequestRecvKeyFrame(uint32_t ssrc) {
+void WebRtcVideoReceiveChannel::RequestRecvKeyFrame(
+    std::optional<uint32_t> ssrc) {
   RTC_DCHECK_RUN_ON(&thread_checker_);
   WebRtcVideoReceiveStream* stream = FindReceiveStream(ssrc);
   if (stream) {
@@ -4188,7 +4190,7 @@ void WebRtcVideoReceiveChannel::RequestRecvKeyFrame(uint32_t ssrc) {
   } else {
     RTC_LOG(LS_ERROR)
         << "Absent receive stream; ignoring key frame generation for ssrc "
-        << ssrc;
+        << (ssrc.has_value() ? std::to_string(*ssrc) : "unsignaled");
   }
 }
 

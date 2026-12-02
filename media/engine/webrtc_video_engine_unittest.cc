@@ -1750,12 +1750,29 @@ TEST_F(WebRtcVideoChannelEncodedFrameCallbackTest,
   EXPECT_CALL(callback, Call);
   EXPECT_TRUE(receive_channel_->AddDefaultRecvStreamForTesting(
       StreamParams::CreateLegacy(kSsrc)));
-  receive_channel_->SetRecordableEncodedFrameCallback(/*ssrc=*/0,
+  receive_channel_->SetRecordableEncodedFrameCallback(std::nullopt,
                                                       callback.AsStdFunction());
   EXPECT_TRUE(receive_channel_->SetSink(kSsrc, &renderer_));
   DeliverKeyFrame(kSsrc);
   time_controller_.AdvanceTime(kFrameDuration);
   EXPECT_EQ(renderer_.num_rendered_frames(), 1);
+  receive_channel_->RemoveRecvStream(kSsrc);
+}
+
+TEST_F(WebRtcVideoChannelEncodedFrameCallbackTest,
+       SetEncodedFrameBufferFunction_MatchSsrcZeroWithDefaultStream) {
+  testing::MockFunction<void(const RecordableEncodedFrame&)> callback;
+  EXPECT_CALL(callback, Call);
+  EXPECT_TRUE(receive_channel_->AddDefaultRecvStreamForTesting(
+      StreamParams::CreateLegacy(kSsrc)));
+  EXPECT_TRUE(receive_channel_->AddRecvStream(StreamParams::CreateLegacy(0)));
+  EXPECT_TRUE(receive_channel_->SetSink(0, &renderer_));
+  receive_channel_->SetRecordableEncodedFrameCallback(0u,
+                                                      callback.AsStdFunction());
+  DeliverKeyFrame(0);
+  time_controller_.AdvanceTime(kFrameDuration);
+  EXPECT_EQ(renderer_.num_rendered_frames(), 1);
+  receive_channel_->RemoveRecvStream(0);
   receive_channel_->RemoveRecvStream(kSsrc);
 }
 
@@ -1825,7 +1842,7 @@ TEST_F(WebRtcVideoChannelEncodedFrameCallbackTest, DoesNotDecodeWhenDisabled) {
   EXPECT_CALL(callback, Call);
   EXPECT_TRUE(receive_channel_->AddDefaultRecvStreamForTesting(
       StreamParams::CreateLegacy(kSsrc)));
-  receive_channel_->SetRecordableEncodedFrameCallback(/*ssrc=*/0,
+  receive_channel_->SetRecordableEncodedFrameCallback(std::nullopt,
                                                       callback.AsStdFunction());
   EXPECT_TRUE(receive_channel_->SetSink(kSsrc, &renderer_));
   receive_channel_->SetReceive(false);

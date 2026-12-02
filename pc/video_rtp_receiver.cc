@@ -287,8 +287,7 @@ void VideoRtpReceiver::SetMediaChannel_n(
   if (media_channel) {
     VideoMediaReceiveChannelInterface* video_channel = video_media_channel();
     if (saved_generate_keyframe_) {
-      // TODO(bugs.webrtc.org/8694): Stop using 0 to mean unsignalled SSRC
-      video_channel->RequestRecvKeyFrame(signaled_ssrc_.value_or(0));
+      video_channel->RequestRecvKeyFrame(signaled_ssrc_);
       saved_generate_keyframe_ = false;
     }
     if (encoded_sink_enabled) {
@@ -323,8 +322,7 @@ void VideoRtpReceiver::OnGenerateKeyFrame() {
         << "VideoRtpReceiver::OnGenerateKeyFrame: No video channel exists.";
     return;
   }
-  // TODO(bugs.webrtc.org/8694): Stop using 0 to mean unsignalled SSRC
-  video_channel->RequestRecvKeyFrame(signaled_ssrc_.value_or(0));
+  video_channel->RequestRecvKeyFrame(signaled_ssrc_);
   // We need to remember to request generation of a new key frame if the media
   // channel changes, because there's no feedback whether the keyframe
   // generation has completed on the channel.
@@ -345,16 +343,14 @@ void VideoRtpReceiver::SetEncodedSinkEnabled(bool enable) {
   if (!video_channel)
     return;
 
-  // TODO(bugs.webrtc.org/8694): Stop using 0 to mean unsignalled SSRC
-  const auto ssrc = signaled_ssrc_.value_or(0);
-
   if (enable) {
     video_channel->SetRecordableEncodedFrameCallback(
-        ssrc, [source = source_](const RecordableEncodedFrame& frame) {
+        signaled_ssrc_,
+        [source = source_](const RecordableEncodedFrame& frame) {
           source->BroadcastRecordableEncodedFrame(frame);
         });
   } else {
-    video_channel->ClearRecordableEncodedFrameCallback(ssrc);
+    video_channel->ClearRecordableEncodedFrameCallback(signaled_ssrc_);
   }
 }
 

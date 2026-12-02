@@ -584,10 +584,11 @@ class WebRtcVideoReceiveChannel : public MediaChannelUtil,
       std::optional<uint32_t> ssrc,
       scoped_refptr<FrameDecryptorInterface> frame_decryptor) override;
   void SetRecordableEncodedFrameCallback(
-      uint32_t ssrc,
+      std::optional<uint32_t> ssrc,
       std::function<void(const RecordableEncodedFrame&)> callback) override;
-  void ClearRecordableEncodedFrameCallback(uint32_t ssrc) override;
-  void RequestRecvKeyFrame(uint32_t ssrc) override;
+  void ClearRecordableEncodedFrameCallback(
+      std::optional<uint32_t> ssrc) override;
+  void RequestRecvKeyFrame(std::optional<uint32_t> ssrc) override;
   void SetDepacketizerToDecoderFrameTransformer(
       std::optional<uint32_t> ssrc,
       scoped_refptr<FrameTransformerInterface> frame_transformer) override;
@@ -611,9 +612,8 @@ class WebRtcVideoReceiveChannel : public MediaChannelUtil,
 
   // Finds VideoReceiveStreamInterface corresponding to ssrc. Aware of
   // unsignalled ssrc handling.
-  WebRtcVideoReceiveStream* FindReceiveStream(uint32_t ssrc)
+  WebRtcVideoReceiveStream* FindReceiveStream(std::optional<uint32_t> ssrc)
       RTC_EXCLUSIVE_LOCKS_REQUIRED(thread_checker_);
-
 
   // Expected to be invoked once per packet that belongs to this channel that
   // can not be demuxed.
