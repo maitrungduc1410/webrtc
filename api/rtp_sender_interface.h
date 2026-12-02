@@ -65,10 +65,10 @@ class RTC_EXPORT RtpSenderInterface : public RefCountInterface,
   // https://w3c.github.io/webrtc-pc/#dom-rtcrtpsender-transport
   virtual scoped_refptr<DtlsTransportInterface> dtls_transport() const = 0;
 
-  // Returns primary SSRC used by this sender for sending media.
-  // Returns 0 if not yet determined.
-  // TODO(deadbeef): Change to std::optional.
-  // TODO(deadbeef): Remove? With GetParameters this should be redundant.
+  // Returns primary SSRC used by this sender for sending media, or 0 if not
+  // yet determined. Deprecated because 0 is a valid SSRC; use
+  // GetParameters().encodings[0].ssrc instead.
+  [[deprecated("Use GetParameters().encodings[0].ssrc")]]
   virtual uint32_t ssrc() const = 0;
 
   // Audio or video sender?

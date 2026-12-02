@@ -42,7 +42,10 @@ PROXY_PRIMARY_THREAD_DESTRUCTOR()
 PROXY_METHOD1(bool, SetTrack, MediaStreamTrackInterface*)
 PROXY_CONSTMETHOD0(scoped_refptr<MediaStreamTrackInterface>, track)
 PROXY_CONSTMETHOD0(scoped_refptr<DtlsTransportInterface>, dtls_transport)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 PROXY_CONSTMETHOD0(uint32_t, ssrc)
+#pragma clang diagnostic pop
 BYPASS_PROXY_CONSTMETHOD0(webrtc::MediaType, media_type)
 BYPASS_PROXY_CONSTMETHOD0(std::string, id)
 PROXY_CONSTMETHOD0(std::vector<std::string>, stream_ids)

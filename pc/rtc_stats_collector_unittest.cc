@@ -249,7 +249,6 @@ scoped_refptr<MockRtpSenderInternal> CreateMockSender(
               media_type == MediaType::VIDEO));
   auto sender = make_ref_counted<MockRtpSenderInternal>();
   EXPECT_CALL(*sender, track()).WillRepeatedly(Return(track));
-  EXPECT_CALL(*sender, ssrc()).WillRepeatedly(Return(ssrc.value_or(0)));
   EXPECT_CALL(*sender, ssrc_optional()).WillRepeatedly(Return(ssrc));
   EXPECT_CALL(*sender, media_type()).WillRepeatedly(Return(media_type));
   EXPECT_CALL(*sender, GetParameters()).WillRepeatedly([s = sender.get()]() {
@@ -333,7 +332,6 @@ class RTCStatsCollectorWrapper {
     scoped_refptr<MockRtpSenderInternal> sender =
         make_ref_counted<MockRtpSenderInternal>();
     EXPECT_CALL(*sender, track()).WillRepeatedly(Return(track));
-    EXPECT_CALL(*sender, ssrc()).WillRepeatedly(Return(ssrc));
     EXPECT_CALL(*sender, ssrc_optional()).WillRepeatedly(Return(ssrc));
     EXPECT_CALL(*sender, media_type()).WillRepeatedly([media_type]() {
       return media_type;

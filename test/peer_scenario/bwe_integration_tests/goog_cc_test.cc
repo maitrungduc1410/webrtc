@@ -67,7 +67,7 @@ TEST(GoogCcPeerScenarioTest, MAYBE_NoBweChangeFromVideoUnmute) {
     auto parameters = rtp_sender->GetParameters();
     ASSERT_EQ(parameters.encodings.size(), 1u);  // 1 stream per sender.
     for (auto& encoding_parameters : parameters.encodings) {
-      if (encoding_parameters.ssrc == video.sender->ssrc()) {
+      if (rtp_sender->id() == video.sender->id()) {
         num_video_streams++;
         encoding_parameters.max_bitrate_bps = 220000;
         encoding_parameters.max_framerate = 15;

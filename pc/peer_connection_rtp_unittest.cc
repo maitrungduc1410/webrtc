@@ -257,11 +257,16 @@ class PeerConnectionRtpTestUnifiedPlan : public PeerConnectionRtpBaseTest {
   // of `sender`, read on the worker thread.
   RtpParameters GetMediaChannelParameters(PeerConnectionWrapper* pc,
                                           const RtpSenderInterface& sender) {
-    const uint32_t ssrc = sender.ssrc();
     for (const auto& transceiver :
          pc->GetInternalPeerConnection()->GetTransceiversInternal()) {
       if (transceiver->sender()->id() != sender.id()) {
         continue;
+      }
+      std::optional<uint32_t> ssrc =
+          transceiver->internal()->sender_internal()->ssrc_optional();
+      if (!ssrc.has_value()) {
+        ADD_FAILURE() << "No SSRC for sender " << sender.id();
+        return RtpParameters();
       }
       MediaSendChannelInterface* media_channel =
           transceiver->internal()->media_send_channel();
@@ -270,7 +275,7 @@ class PeerConnectionRtpTestUnifiedPlan : public PeerConnectionRtpBaseTest {
         return RtpParameters();
       }
       return pc->GetInternalPeerConnection()->network_thread()->BlockingCall(
-          [&] { return media_channel->GetRtpSendParameters(ssrc); });
+          [&] { return media_channel->GetRtpSendParameters(*ssrc); });
     }
     ADD_FAILURE() << "No transceiver for sender " << sender.id();
     return RtpParameters();
@@ -2213,14 +2218,19 @@ TEST_F(PeerConnectionRtpTestUnifiedPlan,
 
   auto sender = caller->AddAudioTrack("a", {"stream1"});
   ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
-  const uint32_t ssrc = sender->ssrc();
+  auto params = sender->GetParameters();
+  ASSERT_EQ(params.encodings.size(), 1u);
+  const std::optional<uint32_t> ssrc = params.encodings[0].ssrc;
+  ASSERT_TRUE(ssrc.has_value());
 
   sender->SetStreams({"stream2"});
   caller->observer()->clear_legacy_renegotiation_needed();
   caller->observer()->clear_latest_negotiation_needed_event();
   ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
 
-  EXPECT_EQ(ssrc, sender->ssrc());
+  auto new_params = sender->GetParameters();
+  ASSERT_EQ(new_params.encodings.size(), 1u);
+  EXPECT_EQ(ssrc, new_params.encodings[0].ssrc);
   EXPECT_THAT(sender->stream_ids(), ElementsAre("stream2"));
   EXPECT_FALSE(caller->observer()->legacy_renegotiation_needed());
   EXPECT_FALSE(caller->observer()->has_negotiation_needed_event());

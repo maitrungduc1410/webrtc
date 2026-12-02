@@ -2395,13 +2395,17 @@ TEST_F(PeerConnectionJsepTest,
   ASSERT_EQ(1u, callee->pc()->GetTransceivers().size());
   ASSERT_TRUE(
       caller->SetRemoteDescription(callee->CreateAnswerAndSetAsLocal()));
-  const uint32_t ssrc = sender->ssrc();
-  ASSERT_NE(0u, ssrc);
+  auto params = sender->GetParameters();
+  ASSERT_EQ(params.encodings.size(), 1u);
+  const std::optional<uint32_t> ssrc = params.encodings[0].ssrc;
+  ASSERT_TRUE(ssrc.has_value());
 
   ASSERT_TRUE(callee->CreateOfferAndSetAsLocal());
   ASSERT_TRUE(callee->SetRemoteDescription(callee->CreateRollback()));
 
-  EXPECT_EQ(ssrc, sender->ssrc());
+  auto new_params = sender->GetParameters();
+  ASSERT_EQ(new_params.encodings.size(), 1u);
+  EXPECT_EQ(ssrc, new_params.encodings[0].ssrc);
   EXPECT_TRUE(callee->pc()->GetTransceivers()[0]->mid().has_value());
 }
 

@@ -477,7 +477,6 @@ scoped_refptr<MockRtpSenderInternal> CreateMockSender(
     std::optional<uint32_t> ssrc) {
   auto sender = make_ref_counted<MockRtpSenderInternal>();
   EXPECT_CALL(*sender, track()).WillRepeatedly(Return(track));
-  EXPECT_CALL(*sender, ssrc()).WillRepeatedly(Return(ssrc.value_or(0)));
   EXPECT_CALL(*sender, ssrc_optional()).WillRepeatedly(Return(ssrc));
   EXPECT_CALL(*sender, media_type())
       .WillRepeatedly(
