@@ -8,9 +8,15 @@
 
 import("//build/dotfile_settings.gni")
 
-# Defines check_includes_strict_exceptions, the exceptions to the strict include
-# checks that GN enables by default (see "gn help check_includes_strict").
-import("//build/strict_deps_failures.gni")
+# Exceptions to strict header include checking, which GN enables by default
+# (see "gn help check_includes_strict"). Chromium's
+# //build/strict_deps_failures.gni only lists Chromium's own top-level
+# directories (including //third_party/webrtc/*), not standalone WebRTC's.
+check_includes_strict_exceptions = [
+  {
+    includer = "//*"
+  },
+]
 
 # The location of the build configuration file.
 buildconfig = "//build/config/BUILDCONFIG.gn"
