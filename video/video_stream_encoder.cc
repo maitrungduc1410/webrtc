@@ -3108,23 +3108,4 @@ void VideoStreamEncoder::OnBitrateUpdated(DataRate target_bitrate,
                           round_trip_time_ms, cwnd_reduce_ratio);
 }
 
-DataRate VideoStreamEncoder::UpdateTargetBitrate(DataRate target_bitrate,
-                                                 double cwnd_reduce_ratio) {
-  return impl_->UpdateTargetBitrate(target_bitrate, cwnd_reduce_ratio);
-}
-
-void VideoStreamEncoder::OnFramePrepared(size_t frame_identifier) {
-  impl_->OnFramePrepared(frame_identifier);
-}
-
-void VideoStreamEncoder::OnVideoSourceRestrictionsUpdated(
-    VideoSourceRestrictions restrictions,
-    const VideoAdaptationCounters& adaptation_counters,
-    scoped_refptr<Resource> reason,
-    const VideoSourceRestrictions& unfiltered_restrictions) {
-  impl_->OnVideoSourceRestrictionsUpdated(
-      std::move(restrictions), adaptation_counters, std::move(reason),
-      unfiltered_restrictions);
-}
-
 }  // namespace webrtc

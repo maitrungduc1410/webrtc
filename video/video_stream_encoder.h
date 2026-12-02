@@ -580,8 +580,7 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
   std::deque<PreparingFrame> pending_mapped_frames_;
 };
 
-class VideoStreamEncoder : public VideoStreamEncoderInterface,
-                           public VideoSourceRestrictionsListener {
+class VideoStreamEncoder : public VideoStreamEncoderInterface {
  public:
   using BitrateAllocationCallbackType =
       VideoStreamEncoderImpl::BitrateAllocationCallbackType;
@@ -651,21 +650,9 @@ class VideoStreamEncoder : public VideoStreamEncoderInterface,
                         int64_t round_trip_time_ms,
                         double cwnd_reduce_ratio) override;
 
-  DataRate UpdateTargetBitrate(DataRate target_bitrate,
-                               double cwnd_reduce_ratio);
-
-  void OnFramePrepared(size_t frame_identifier);
-
- protected:
+ private:
   friend class VideoStreamEncoderFrameCadenceRestrictionTest;
 
-  void OnVideoSourceRestrictionsUpdated(
-      VideoSourceRestrictions restrictions,
-      const VideoAdaptationCounters& adaptation_counters,
-      scoped_refptr<Resource> reason,
-      const VideoSourceRestrictions& unfiltered_restrictions) override;
-
- private:
   std::unique_ptr<VideoStreamEncoderImpl> impl_;
 };
 

@@ -11713,12 +11713,13 @@ class VideoStreamEncoderFrameCadenceRestrictionTest : public ::testing::Test {
   }
 
   void UpdateVideoSourceRestrictions(VideoSourceRestrictions restrictions) {
-    encoder_queue_->PostTask([this, restrictions] {
-      RTC_DCHECK_RUN_ON(encoder_queue_);
-      video_stream_encoder_->OnVideoSourceRestrictionsUpdated(
-          restrictions, VideoAdaptationCounters(), fake_resource_,
-          VideoSourceRestrictions());
-    });
+    encoder_queue_->PostTask(
+        [this, restrictions, impl = video_stream_encoder_->impl_.get()] {
+          RTC_DCHECK_RUN_ON(encoder_queue_);
+          impl->OnVideoSourceRestrictionsUpdated(
+              restrictions, VideoAdaptationCounters(), fake_resource_,
+              VideoSourceRestrictions());
+        });
   }
 
  protected:
