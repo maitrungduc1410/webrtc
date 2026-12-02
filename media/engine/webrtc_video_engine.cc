@@ -1536,7 +1536,6 @@ bool WebRtcVideoSendChannel::SetVideoSend(
     VideoSourceInterface<VideoFrame>* source) {
   RTC_DCHECK_RUN_ON(network_thread_);
   TRACE_EVENT0("webrtc", "SetVideoSend");
-  RTC_DCHECK(ssrc != 0);
   RTC_LOG(LS_INFO) << "SetVideoSend (ssrc= " << ssrc << ", options: "
                    << (options ? options->ToString() : "nullptr")
                    << ", source = " << (source ? "(source)" : "nullptr") << ")";
@@ -1604,7 +1603,6 @@ bool WebRtcVideoSendChannel::AddSendStream(const StreamParams& sp) {
       send_codec(), send_codecs_, send_rtp_extensions_, send_params_);
 
   uint32_t ssrc = sp.first_ssrc();
-  RTC_DCHECK(ssrc != 0);
   send_streams_[ssrc] = stream;
 
   if (ssrc_list_changed_callback_) {

@@ -201,8 +201,7 @@ class MediaSendChannelInterface {
   virtual bool AddSendStream(const StreamParams& sp) = 0;
   // Removes an outgoing media stream.
   // SSRC must be the first SSRC of the media stream if the stream uses
-  // multiple SSRCs. In the case of an ssrc of 0, the possibly cached
-  // StreamParams is removed.
+  // multiple SSRCs.
   virtual bool RemoveSendStream(uint32_t ssrc) = 0;
   // Called on the network thread after a transport has finished sending a
   // packet.

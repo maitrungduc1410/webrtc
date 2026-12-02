@@ -1694,8 +1694,11 @@ bool WebRtcVoiceSendChannel::AddSendStream(const StreamParams& sp) {
   RTC_DCHECK_RUN_ON(network_thread_);
   RTC_LOG(LS_INFO) << "AddSendStream: " << sp.ToString();
 
+  if (!sp.has_ssrcs()) {
+    RTC_LOG(LS_ERROR) << "AddSendStream: StreamParams has no SSRCs.";
+    return false;
+  }
   uint32_t ssrc = sp.first_ssrc();
-  RTC_DCHECK(0 != ssrc);
 
   if (send_streams_.find(ssrc) != send_streams_.end()) {
     RTC_LOG(LS_ERROR) << "Stream already exists with ssrc " << ssrc;

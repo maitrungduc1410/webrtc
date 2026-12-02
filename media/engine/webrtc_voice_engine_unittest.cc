@@ -3313,6 +3313,20 @@ TEST_P(WebRtcVoiceEngineTestFake, TestAddRecvStreamSuccessWithZeroSsrc) {
   EXPECT_TRUE(AddRecvStream(0));
 }
 
+TEST_P(WebRtcVoiceEngineTestFake, AddSendStreamWithSsrcZero) {
+  ASSERT_TRUE(SetupChannel());
+  EXPECT_FALSE(send_channel_->AddSendStream(StreamParams()));
+  EXPECT_TRUE(send_channel_->AddSendStream(StreamParams::CreateLegacy(0)));
+  EXPECT_EQ(1u, call_.GetAudioSendStreams().size());
+  if (!use_null_apm_) {
+    EXPECT_CALL(*apm_, set_output_will_be_muted(false));
+  }
+  SetAudioSend(0, true, &fake_source_);
+  SetAudioSend(0, false, nullptr);
+  EXPECT_TRUE(send_channel_->RemoveSendStream(0));
+  EXPECT_EQ(0u, call_.GetAudioSendStreams().size());
+}
+
 TEST_P(WebRtcVoiceEngineTestFake,
        SetFrameTransformerWithZeroSsrcUpdatesSignaledZeroSsrcStream) {
   ASSERT_TRUE(SetupChannel());

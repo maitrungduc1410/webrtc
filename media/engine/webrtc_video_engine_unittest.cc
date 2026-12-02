@@ -10827,5 +10827,16 @@ TEST_F(WebRtcVideoChannelTest,
   EXPECT_EQ(RtpExtension::kAbsSendTimeUri, config.rtp.extensions[0].uri);
 }
 
+TEST_F(WebRtcVideoChannelTest, AddSendStreamWithSsrcZero) {
+  FakeVideoSendStream* stream = AddSendStream(StreamParams::CreateLegacy(0));
+  ASSERT_NE(stream, nullptr);
+  EXPECT_EQ(stream->GetConfig().rtp.ssrcs, std::vector<uint32_t>{0});
+
+  test::FrameForwarder frame_forwarder;
+  EXPECT_TRUE(send_channel_->SetVideoSend(0, nullptr, &frame_forwarder));
+  EXPECT_TRUE(send_channel_->SetVideoSend(0, nullptr, nullptr));
+  EXPECT_TRUE(send_channel_->RemoveSendStream(0));
+}
+
 }  // namespace
 }  // namespace webrtc
