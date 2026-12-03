@@ -1114,6 +1114,219 @@ TEST_F(TurnPortTest, TestTurnBadCredentials) {
   EXPECT_EQ(error_event_.error_text, "Unauthorized.");
 }
 
+// A fake TURN server that answers unauthenticated Allocate requests with a 401
+// carrying the given REALM and NONCE, and records all Allocate requests it
+// receives. Authenticated Allocate requests are left unanswered.
+class TurnPortFakeChallengeTest : public TurnPortTest {
+ public:
+  struct AllocateRequest {
+    size_t size;
+    bool authenticated;
+  };
+
+  TurnPortFakeChallengeTest() : TurnPortFakeChallengeTest("") {}
+  explicit TurnPortFakeChallengeTest(absl::string_view field_trials)
+      : TurnPortTest(field_trials) {}
+
+  // Starts the fake server and the allocation. Returns false if the TURN port
+  // could not be created.
+  [[nodiscard]] bool StartAllocation(
+      absl::string_view realm,
+      std::optional<absl::string_view> nonce,
+      absl::string_view username = kTurnUsername) {
+    const SocketAddress server_addr("99.99.99.99", 3478);
+    server_socket_ = socket_factory()->CreateUdpSocket(env_, server_addr, 0, 0);
+    server_socket_->RegisterReceivedPacketCallback(
+        [this, realm = std::string(realm),
+         nonce = nonce ? std::optional<std::string>(*nonce) : std::nullopt](
+            AsyncPacketSocket* socket, const ReceivedIpPacket& packet) {
+          ByteBufferReader reader(packet.payload());
+          TurnMessage msg;
+          if (!msg.Read(&reader) || msg.type() != STUN_ALLOCATE_REQUEST) {
+            return;
+          }
+          const bool authenticated =
+              msg.GetByteString(STUN_ATTR_USERNAME) != nullptr;
+          allocate_requests_.push_back({.size = packet.payload().size(),
+                                        .authenticated = authenticated});
+          if (authenticated) {
+            return;
+          }
+          TurnMessage challenge(STUN_ALLOCATE_ERROR_RESPONSE,
+                                msg.transaction_id());
+          challenge.AddAttribute(std::make_unique<StunErrorCodeAttribute>(
+              STUN_ATTR_ERROR_CODE, STUN_ERROR_UNAUTHORIZED, "Unauthorized"));
+          // StunMessage::Write() enforces the RFC 8489 length limits, which a
+          // malicious server doesn't have to. Write REALM and NONCE with
+          // placeholder types and rewrite the types afterwards.
+          constexpr uint16_t kRealmPlaceholder = 0xFF80;
+          constexpr uint16_t kNoncePlaceholder = 0xFF81;
+          challenge.AddAttribute(std::make_unique<StunByteStringAttribute>(
+              kRealmPlaceholder, realm));
+          if (nonce) {
+            challenge.AddAttribute(std::make_unique<StunByteStringAttribute>(
+                kNoncePlaceholder, *nonce));
+          }
+          ByteBufferWriter buf;
+          RTC_CHECK(challenge.Write(&buf));
+          std::vector<uint8_t> bytes(buf.Data(), buf.Data() + buf.Length());
+          for (size_t pos = kStunHeaderSize;
+               pos + kStunAttributeHeaderSize <= bytes.size();) {
+            const uint16_t type = (bytes[pos] << 8) | bytes[pos + 1];
+            const size_t length = (bytes[pos + 2] << 8) | bytes[pos + 3];
+            const uint16_t new_type =
+                type == kRealmPlaceholder   ? STUN_ATTR_REALM
+                : type == kNoncePlaceholder ? STUN_ATTR_NONCE
+                                            : type;
+            bytes[pos] = new_type >> 8;
+            bytes[pos + 1] = new_type & 0xFF;
+            pos += kStunAttributeHeaderSize + ((length + 3) & ~size_t{3});
+          }
+          socket->SendTo(bytes.data(), bytes.size(), packet.source_address(),
+                         AsyncSocketPacketOptions());
+        });
+    if (!CreateTurnPort(username, kTurnPassword,
+                        ProtocolAddress(server_addr, PROTO_UDP))) {
+      return false;
+    }
+    turn_port_->PrepareAddress();
+    return true;
+  }
+
+  // Waits for the authenticated Allocate request sent in reply to the 401.
+  bool WaitForAuthenticatedAllocate() {
+    return WaitUntil(
+        [&] {
+          return allocate_requests_.size() >= 2 &&
+                 allocate_requests_[1].authenticated;
+        },
+        {.timeout = kSimulatedRtt * 3, .clock = &time_controller_});
+  }
+
+  // Waits for the allocation to fail right after the 401, without retrying.
+  void ExpectChallengeRejected(absl::string_view error_text) {
+    EXPECT_TRUE(
+        WaitUntil([&] { return turn_error_ && error_event_.error_code != 0; },
+                  {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+    EXPECT_EQ(error_event_.error_code, STUN_ERROR_UNAUTHORIZED);
+    EXPECT_EQ(error_event_.error_text, error_text);
+    // Give a retry sent in reply to the 401 time to reach the server.
+    time_controller_.AdvanceTime(kSimulatedRtt * 3);
+    EXPECT_EQ(allocate_requests_.size(), 1u);
+  }
+
+ protected:
+  std::unique_ptr<AsyncPacketSocket> server_socket_;
+  std::vector<AllocateRequest> allocate_requests_;
+};
+
+// U+1F600, which takes four bytes in UTF-8.
+constexpr char kFourByteCharacter[] = "\xF0\x9F\x98\x80";
+
+// Returns a REALM/NONCE value of `count` four-byte characters.
+std::string FourByteCharacters(int count) {
+  std::string s;
+  for (int i = 0; i < count; ++i) {
+    s += kFourByteCharacter;
+  }
+  return s;
+}
+
+// Printable text followed by binary data, here a UDP header (source port 8000,
+// destination port 69, length 8, no checksum).
+constexpr char kNonceWithBinaryData[] =
+    "nonce"
+    "\x1F\x40\x00\x45\x00\x08\x00\x00";
+
+class TurnPortValidChallengeTest
+    : public TurnPortFakeChallengeTest,
+      public ::testing::WithParamInterface<std::string> {};
+
+TEST_P(TurnPortValidChallengeTest, SendsAuthenticatedAllocate) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/GetParam(), /*nonce=*/GetParam()));
+  EXPECT_TRUE(WaitForAuthenticatedAllocate());
+  EXPECT_FALSE(turn_error_);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Rfc8489,
+    TurnPortValidChallengeTest,
+    ::testing::Values("example.org",
+                      "realm with spaces",
+                      "f//499k954d6OL34oL9FSTvy64sA=",
+                      "r\xC3\xA9"
+                      "alm \xE2\x9C\x93 \xF0\x9F\x98\x80",
+                      std::string(127, 'x'),
+                      // 508 bytes, the longest valid value.
+                      FourByteCharacters(127)));
+
+class TurnPortInvalidChallengeTest
+    : public TurnPortFakeChallengeTest,
+      public ::testing::WithParamInterface<std::string> {};
+
+TEST_P(TurnPortInvalidChallengeTest, RejectsInvalidRealm) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/GetParam(), /*nonce=*/"nonce"));
+  ExpectChallengeRejected("Invalid REALM or NONCE in TURN challenge.");
+}
+
+TEST_P(TurnPortInvalidChallengeTest, RejectsInvalidNonce) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/"example.org", /*nonce=*/GetParam()));
+  ExpectChallengeRejected("Invalid REALM or NONCE in TURN challenge.");
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Rfc8489,
+    TurnPortInvalidChallengeTest,
+    ::testing::Values(std::string(509, 'x'),        // Too long.
+                      std::string("nul\0byte", 8),  // Control characters.
+                      "bare\rcr",
+                      "line\nfeed",
+                      "del\x7F",
+                      std::string(kNonceWithBinaryData,
+                                  sizeof(kNonceWithBinaryData) - 1)));
+
+TEST_F(TurnPortFakeChallengeTest, MissingNonceDoesNotApplyRealm) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/"example.org", /*nonce=*/std::nullopt));
+  EXPECT_TRUE(
+      WaitUntil([&] { return allocate_requests_.size() == 1u; },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  time_controller_.AdvanceTime(kSimulatedRtt * 3);
+  EXPECT_EQ(allocate_requests_.size(), 1u);
+  EXPECT_TRUE(turn_port_->hash().empty());
+}
+
+class TurnPortChallengeValidationKillSwitchTest
+    : public TurnPortFakeChallengeTest {
+ public:
+  TurnPortChallengeValidationKillSwitchTest()
+      : TurnPortFakeChallengeTest(
+            "WebRTC-TurnChallengeValidationKillSwitch/Enabled/") {}
+};
+
+TEST_F(TurnPortChallengeValidationKillSwitchTest,
+       AcceptsControlCharactersInRealmAndNonce) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/
+                              "control\x01"
+                              "character",
+                              /*nonce=*/
+                              "control\x02"
+                              "character"));
+  EXPECT_TRUE(WaitForAuthenticatedAllocate());
+  EXPECT_FALSE(turn_error_);
+}
+
+TEST_F(TurnPortChallengeValidationKillSwitchTest, StillRejectsOverlongRealm) {
+  ASSERT_TRUE(
+      StartAllocation(/*realm=*/std::string(509, 'x'), /*nonce=*/"nonce"));
+  ExpectChallengeRejected("Invalid REALM or NONCE in TURN challenge.");
+}
+
+TEST_F(TurnPortChallengeValidationKillSwitchTest, StillRejectsOverlongNonce) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/"example.org",
+                              /*nonce=*/std::string(509, 'x')));
+  ExpectChallengeRejected("Invalid REALM or NONCE in TURN challenge.");
+}
+
 // Test that we fail without emitting an error if we try to get an address from
 // a TURN server with a different address family. IPv4 local, IPv6 TURN.
 TEST_F(TurnPortTest, TestServerAddressFamilyMismatch) {
@@ -3224,6 +3437,167 @@ TEST_F(TurnPortPasswordAlgorithmsTest,
   // Both the redirected request and the request to the alternate server were
   // authenticated.
   EXPECT_THAT(Authenticated(STUN_ALLOCATE_REQUEST), SizeIs(2));
+}
+
+TEST_F(TurnPortPasswordAlgorithmsTest, RejectsInvalidRealmOnStaleNonce) {
+  Allocate();
+  const std::string old_nonce = turn_port_->nonce();
+  const std::string old_hash = turn_port_->hash();
+  turn_server_.server()->set_realm("bad\x01realm");
+  turn_server_.server()->ExpireNonceForNextRequest();
+  time_controller_.AdvanceTime(TimeDelta::Millis(10));
+  Refresh();
+  EXPECT_EQ(Authenticated(TURN_REFRESH_REQUEST).size(), 1u);
+  EXPECT_FALSE(turn_port_->connected());
+  EXPECT_FALSE(turn_port_->HasRequests());
+  EXPECT_EQ(turn_port_->nonce(), old_nonce);
+  EXPECT_EQ(turn_port_->hash(), old_hash);
+}
+
+TEST_F(TurnPortPasswordAlgorithmsTest,
+       RejectsInvalidRealmOnCreatePermissionStaleNonce) {
+  Allocate();
+  const std::string old_nonce = turn_port_->nonce();
+  const std::string old_hash = turn_port_->hash();
+  turn_server_.server()->set_realm("bad\x01realm");
+  turn_server_.server()->ExpireNonceForNextRequest();
+  time_controller_.AdvanceTime(TimeDelta::Millis(10));
+  Connection* conn = turn_port_->CreateConnection(udp_port_->Candidates()[0],
+                                                  Port::ORIGIN_MESSAGE);
+  ASSERT_TRUE(conn != nullptr);
+  EXPECT_TRUE(
+      WaitUntil([&] { return CheckConnectionFailedAndPruned(conn); },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  time_controller_.AdvanceTime(kSimulatedRtt * 3);
+  EXPECT_EQ(Authenticated(TURN_CREATE_PERMISSION_REQUEST).size(), 1u);
+  EXPECT_FALSE(HasPermission(udp_port_->Candidates()[0].address().ipaddr()));
+  EXPECT_EQ(turn_port_->nonce(), old_nonce);
+  EXPECT_EQ(turn_port_->hash(), old_hash);
+}
+
+TEST_F(TurnPortPasswordAlgorithmsTest,
+       RejectsInvalidRealmOnChannelBindStaleNonce) {
+  Allocate();
+  Connection* conn1 = turn_port_->CreateConnection(udp_port_->Candidates()[0],
+                                                   Port::ORIGIN_MESSAGE);
+  Connection* conn2 = udp_port_->CreateConnection(turn_port_->Candidates()[0],
+                                                  Port::ORIGIN_MESSAGE);
+  ASSERT_TRUE(conn1 != nullptr);
+  ASSERT_TRUE(conn2 != nullptr);
+  conn1->Ping();
+  ASSERT_TRUE(
+      WaitUntil([&] { return conn1->writable(); },
+                {.timeout = kSimulatedRtt * 2, .clock = &time_controller_}));
+  const std::string old_nonce = turn_port_->nonce();
+  const std::string old_hash = turn_port_->hash();
+  turn_server_.server()->set_realm("bad\x01realm");
+  turn_server_.server()->ExpireNonceForNextRequest();
+
+  // Sending data starts a ChannelBind, which gets the 438.
+  auto data = std::to_array<uint8_t>({'A', 'B', 'C'});
+  conn1->Send(data, options);
+  EXPECT_TRUE(
+      WaitUntil([&] { return CheckConnectionFailedAndPruned(conn1); },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  time_controller_.AdvanceTime(kSimulatedRtt * 3);
+  EXPECT_EQ(Authenticated(TURN_CHANNEL_BIND_REQUEST).size(), 1u);
+  EXPECT_EQ(turn_port_->nonce(), old_nonce);
+  EXPECT_EQ(turn_port_->hash(), old_hash);
+}
+
+TEST_F(TurnPortPasswordAlgorithmsTest, RejectsInvalidRealmOnTryAlternate) {
+  std::unique_ptr<Socket> alternate_socket = ss_->Create(AF_INET, SOCK_DGRAM);
+  ASSERT_EQ(alternate_socket->Bind(kTurnAlternateIntAddr), 0);
+
+  turn_server_.server()->set_realm("bad\x01realm");
+  turn_server_.server()->set_add_challenge_to_try_alternate(true);
+  std::vector<SocketAddress> redirect_addresses = {kTurnAlternateIntAddr};
+  TestTurnRedirector redirector(redirect_addresses);
+  turn_server_.set_redirect_hook(&redirector);
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnUdpProtoAddr);
+  const SocketAddress old_addr = turn_port_->server_address().address;
+  turn_port_->PrepareAddress();
+  EXPECT_TRUE(
+      WaitUntil([&] { return turn_error_; },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  time_controller_.AdvanceTime(kSimulatedRtt * 3);
+  EXPECT_FALSE(turn_ready_);
+  EXPECT_EQ(turn_port_->server_address().address, old_addr);
+  EXPECT_EQ(error_event_.error_code, STUN_ERROR_TRY_ALTERNATE);
+  EXPECT_EQ(error_event_.error_text,
+            "Invalid REALM or NONCE in TURN challenge.");
+  // Nothing was sent to the alternate address.
+  char buf[1];
+  EXPECT_EQ(alternate_socket->Recv(&buf, 1, nullptr), -1);
+}
+
+TEST_F(TurnPortPasswordAlgorithmsTest,
+       RejectsOversizedPasswordAlgorithmsOverUdp) {
+  turn_server_.set_password_algorithms({StunPasswordAlgorithm::kSha256});
+  // 4-byte SHA-256 entry + 508-byte unknown entry = 512 bytes (> 508).
+  const std::string oversized_algorithms =
+      EncodeStunPasswordAlgorithm(
+          static_cast<uint16_t>(StunPasswordAlgorithm::kSha256)) +
+      EncodeStunPasswordAlgorithm(0x7777, std::string(504, 'x'));
+  ASSERT_EQ(oversized_algorithms.size(), 512u);
+  turn_server_.server()->set_raw_password_algorithms_override(
+      oversized_algorithms);
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnUdpProtoAddr);
+  turn_port_->PrepareAddress();
+  EXPECT_TRUE(
+      WaitUntil([&] { return turn_error_; },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  time_controller_.AdvanceTime(kSimulatedRtt * 3);
+  EXPECT_FALSE(turn_ready_);
+  EXPECT_EQ(error_event_.error_code, STUN_ERROR_UNAUTHORIZED);
+  EXPECT_EQ(error_event_.error_text, "Password algorithm negotiation failed.");
+  EXPECT_TRUE(Authenticated(STUN_ALLOCATE_REQUEST).empty());
+}
+
+TEST_F(TurnPortPasswordAlgorithmsTest,
+       RejectsOversizedPasswordAlgorithmsOverTcp) {
+  turn_server_.AddInternalSocket(kTurnTcpIntAddr, PROTO_TCP);
+  turn_server_.set_password_algorithms({StunPasswordAlgorithm::kSha256});
+  const std::string oversized_algorithms =
+      EncodeStunPasswordAlgorithm(
+          static_cast<uint16_t>(StunPasswordAlgorithm::kSha256)) +
+      EncodeStunPasswordAlgorithm(0x7777, std::string(504, 'x'));
+  ASSERT_EQ(oversized_algorithms.size(), 512u);
+  turn_server_.server()->set_raw_password_algorithms_override(
+      oversized_algorithms);
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnTcpProtoAddr);
+  turn_port_->PrepareAddress();
+  EXPECT_TRUE(
+      WaitUntil([&] { return turn_error_; },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  time_controller_.AdvanceTime(kSimulatedRtt * 3);
+  EXPECT_FALSE(turn_ready_);
+  EXPECT_EQ(error_event_.error_code, STUN_ERROR_UNAUTHORIZED);
+  EXPECT_EQ(error_event_.error_text, "Password algorithm negotiation failed.");
+  EXPECT_TRUE(Authenticated(STUN_ALLOCATE_REQUEST).empty());
+}
+
+TEST_F(TurnPortPasswordAlgorithmsTest,
+       AcceptsMaxLengthPasswordAlgorithmsOverTcp) {
+  turn_server_.AddInternalSocket(kTurnTcpIntAddr, PROTO_TCP);
+  turn_server_.set_password_algorithms({StunPasswordAlgorithm::kSha256});
+  // 4-byte SHA-256 entry + 504-byte unknown entry = 508 bytes (at the limit).
+  const std::string max_algorithms =
+      EncodeStunPasswordAlgorithm(
+          static_cast<uint16_t>(StunPasswordAlgorithm::kSha256)) +
+      EncodeStunPasswordAlgorithm(0x7777, std::string(500, 'x'));
+  ASSERT_EQ(max_algorithms.size(), 508u);
+  turn_server_.server()->set_raw_password_algorithms_override(max_algorithms);
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnTcpProtoAddr);
+  turn_port_->PrepareAddress();
+  // The server rejects the mismatched echo with 400 (not 401), confirming the
+  // client accepted the 508-byte attribute and retried with it.
+  EXPECT_TRUE(
+      WaitUntil([&] { return turn_error_; },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  EXPECT_EQ(error_event_.error_code, STUN_ERROR_BAD_REQUEST);
+  ASSERT_EQ(Authenticated(STUN_ALLOCATE_REQUEST).size(), 1u);
+  EXPECT_EQ(Authenticated(STUN_ALLOCATE_REQUEST)[0].algorithms, max_algorithms);
 }
 
 }  // namespace webrtc

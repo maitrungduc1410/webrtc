@@ -320,6 +320,9 @@ class TurnPort : public Port {
     // RFC 8489 section 9.2.5: password algorithm negotiation failed; the
     // request must not be retried. The previous state is kept unchanged.
     kNegotiationFailed,
+    // RFC 8489 sections 14.9/14.10: REALM or NONCE is malformed; the request
+    // is not retried. The previous state is kept unchanged.
+    kInvalidAttribute,
   };
   struct PasswordAlgorithmChoice {
     // nullopt: legacy MD5 with MESSAGE-INTEGRITY.

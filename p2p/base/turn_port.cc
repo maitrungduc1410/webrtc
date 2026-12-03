@@ -24,6 +24,7 @@
 #include "absl/algorithm/container.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/memory/memory.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/string_view.h"
 #include "api/candidate.h"
 #include "api/local_network_access_permission.h"
@@ -80,6 +81,35 @@ static const size_t TURN_CHANNEL_HEADER_SIZE = 4U;
 // Retry at most twice (i.e. three different ALLOCATE requests) on
 // STUN_ERROR_ALLOCATION_MISMATCH error per rfc5766.
 static const size_t MAX_ALLOCATE_MISMATCH_RETRIES = 2;
+
+namespace {
+
+constexpr absl::string_view kTurnChallengeValidationKillSwitch =
+    "WebRTC-TurnChallengeValidationKillSwitch";
+
+bool ChallengeAttributeExceedsMaxLength(const StunByteStringAttribute* attr) {
+  // RFC 8489 sections 14.9 and 14.10 limit REALM and NONCE to fewer than 128
+  // characters, i.e. at most 508 bytes in UTF-8. Also used to check
+  // PASSWORD-ALGORITHMS, which is not explicitly bounded but is echoed
+  // unchanged (section 9.2.5) and so should also not exceed the limit.
+  constexpr size_t kMaxChallengeAttributeLength = 127 * 4;
+
+  return attr && attr->string_view().size() > kMaxChallengeAttributeLength;
+}
+
+// Returns true if a challenge attribute value contains any ASCII control
+// character (0x00-0x1F or 0x7F). RFC 8489 sections 14.9 and 14.10 require REALM
+// and NONCE to be RFC 3261 quoted-string content, and REALM must also satisfy
+// RFC 8265 OpaqueString (which disallows all control code points). Plain HTAB,
+// line folding, and escaped control characters are allowed in NONCE by RFC 3261
+// but not used in practice, and are rejected as well for simplicity.
+bool ChallengeAttributeHasControlCharacters(
+    const StunByteStringAttribute* attr) {
+  return attr && absl::c_any_of(attr->string_view(),
+                                [](char c) { return absl::ascii_iscntrl(c); });
+}
+
+}  // namespace
 
 inline bool IsTurnChannelData(uint16_t msg_type) {
   return ((msg_type & 0xC000) == 0x4000);  // MSB are 0b01
@@ -1296,6 +1326,25 @@ TurnPort::AuthChallengeResult TurnPort::ApplyAuthChallenge(
       response.GetByteString(STUN_ATTR_REALM);
   const StunByteStringAttribute* nonce_attr =
       response.GetByteString(STUN_ATTR_NONCE);
+
+  if (ChallengeAttributeExceedsMaxLength(realm_attr) ||
+      ChallengeAttributeExceedsMaxLength(nonce_attr)) {
+    RTC_LOG(LS_ERROR) << ToString() << ": Invalid REALM or NONCE length in "
+                      << what << ".";
+    return AuthChallengeResult::kInvalidAttribute;
+  }
+  // Reject control characters in REALM and NONCE (RFC 8489 sections 14.9 and
+  // 14.10). For 401, retrying is a SHOULD (section 9.2.5); for 438, declining
+  // avoids echoing malformed values.
+  if (!env().field_trials().IsEnabled(kTurnChallengeValidationKillSwitch) &&
+      (ChallengeAttributeHasControlCharacters(realm_attr) ||
+       ChallengeAttributeHasControlCharacters(nonce_attr))) {
+    RTC_LOG(LS_ERROR) << ToString()
+                      << ": Invalid control character in REALM or NONCE in "
+                      << what << ".";
+    return AuthChallengeResult::kInvalidAttribute;
+  }
+
   if (attributes_required) {
     if (!realm_attr) {
       RTC_LOG(LS_ERROR) << ToString()
@@ -1304,7 +1353,6 @@ TurnPort::AuthChallengeResult TurnPort::ApplyAuthChallenge(
       return AuthChallengeResult::kMissingAttribute;
     }
     if (!nonce_attr) {
-      set_realm(realm_attr->string_view());
       RTC_LOG(LS_ERROR) << ToString()
                         << ": Missing STUN_ATTR_NONCE attribute in " << what
                         << ".";
@@ -1363,6 +1411,12 @@ TurnPort::NegotiatePasswordAlgorithm(const StunMessage& response,
     RTC_LOG(LS_ERROR) << ToString()
                       << ": Nonce signals password algorithms but "
                          "PASSWORD-ALGORITHMS is missing.";
+    return std::nullopt;
+  }
+  if (ChallengeAttributeExceedsMaxLength(algorithms_attr)) {
+    RTC_LOG(LS_ERROR) << ToString()
+                      << ": PASSWORD-ALGORITHMS attribute is too large ("
+                      << algorithms_attr->string_view().size() << " bytes).";
     return std::nullopt;
   }
   std::optional<std::vector<StunPasswordAlgorithmEntry>> algorithms =
@@ -1644,6 +1698,10 @@ void TurnAllocateRequest::OnAuthChallenge(StunMessage* response, int code) {
       port_->OnAllocateError(STUN_ERROR_UNAUTHORIZED,
                              "Password algorithm negotiation failed.");
       return;
+    case TurnPort::AuthChallengeResult::kInvalidAttribute:
+      port_->OnAllocateError(STUN_ERROR_UNAUTHORIZED,
+                             "Invalid REALM or NONCE in TURN challenge.");
+      return;
   }
 
   // Send another allocate request, with the received realm and nonce values.
@@ -1669,23 +1727,22 @@ void TurnAllocateRequest::OnTryAlternate(StunMessage* response, int code) {
                            "Missing alternate server attribute.");
     return;
   }
-  // With the password algorithms trial, a nonce signalling password
-  // algorithms without a usable PASSWORD-ALGORITHMS must not be acted upon
-  // (RFC 8489 section 9.2.5), so the redirect is not followed. This check has
-  // no side effects.
-  const StunByteStringAttribute* nonce_check_attr =
-      response->GetByteString(STUN_ATTR_NONCE);
-  if (nonce_check_attr) {
-    const StunByteStringAttribute* realm_check_attr =
-        response->GetByteString(STUN_ATTR_REALM);
-    if (!port_->NegotiatePasswordAlgorithm(
-            *response, nonce_check_attr->string_view(),
-            realm_check_attr ? realm_check_attr->string_view()
-                             : absl::string_view(port_->realm_))) {
+  // Apply the realm, nonce and (with the trial) password algorithm if present
+  // before SetAlternateServer() so a rejected challenge does not mutate
+  // server_address_.
+  switch (port_->ApplyAuthChallenge(*response, /*attributes_required=*/false,
+                                    "try alternate error response")) {
+    case TurnPort::AuthChallengeResult::kOk:
+    case TurnPort::AuthChallengeResult::kMissingAttribute:
+      break;
+    case TurnPort::AuthChallengeResult::kNegotiationFailed:
       port_->OnAllocateError(STUN_ERROR_TRY_ALTERNATE,
                              "Password algorithm negotiation failed.");
       return;
-    }
+    case TurnPort::AuthChallengeResult::kInvalidAttribute:
+      port_->OnAllocateError(STUN_ERROR_TRY_ALTERNATE,
+                             "Invalid REALM or NONCE in TURN challenge.");
+      return;
   }
 
   if (!port_->SetAlternateServer(alternate_server_attr->GetAddress())) {
@@ -1693,10 +1750,6 @@ void TurnAllocateRequest::OnTryAlternate(StunMessage* response, int code) {
                            "Failed to set alternate server.");
     return;
   }
-
-  // Apply the realm, nonce and (with the trial) password algorithm if present.
-  port_->ApplyAuthChallenge(*response, /*attributes_required=*/false,
-                            "try alternate error response");
 
   // For TCP, we can't close the original Tcp socket during handling a 300 as
   // we're still inside that socket's event handler. Doing so will cause
@@ -1772,6 +1825,7 @@ void TurnRefreshRequest::OnErrorResponse(StunMessage* response) {
       case TurnPort::AuthChallengeResult::kMissingAttribute:
         break;
       case TurnPort::AuthChallengeResult::kNegotiationFailed:
+      case TurnPort::AuthChallengeResult::kInvalidAttribute:
         port_->OnRefreshError();
         break;
     }
@@ -2041,6 +2095,7 @@ void TurnEntry::OnCreatePermissionError(StunMessage* response, int code) {
       case TurnPort::AuthChallengeResult::kMissingAttribute:
         break;
       case TurnPort::AuthChallengeResult::kNegotiationFailed:
+      case TurnPort::AuthChallengeResult::kInvalidAttribute:
         port_->FailAndPruneConnection(ext_addr_);
         break;
     }
@@ -2078,6 +2133,7 @@ void TurnEntry::OnChannelBindError(StunMessage* response, int code) {
       case TurnPort::AuthChallengeResult::kMissingAttribute:
         break;
       case TurnPort::AuthChallengeResult::kNegotiationFailed:
+      case TurnPort::AuthChallengeResult::kInvalidAttribute:
         state_ = STATE_UNBOUND;
         port_->FailAndPruneConnection(ext_addr_);
         break;
