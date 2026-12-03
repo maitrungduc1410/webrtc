@@ -148,11 +148,9 @@ class RtpRtcpRtxNackTest : public ::testing::Test {
   ~RtpRtcpRtxNackTest() override {}
 
   void SetUp() override {
-    CreateSendModule(kRtxRetransmitted);
+    CreateSendModule(kRtxOff);
     media_receiver_ = transport_.stream_receiver_controller_.CreateReceiver(
         kTestSsrc, &media_stream_);
-    rtx_receiver_ = transport_.stream_receiver_controller_.CreateReceiver(
-        kTestRtxSsrc, &rtx_stream_);
 
     for (size_t n = 0; n < sizeof(payload_data); n++) {
       payload_data[n] = n % 10;
@@ -229,6 +227,8 @@ class RtpRtcpRtxNackTest : public ::testing::Test {
   }
 
   void RunRtxTest(RtxMode rtx_method, int loss) {
+    rtx_receiver_ = transport_.stream_receiver_controller_.CreateReceiver(
+        kTestRtxSsrc, &rtx_stream_);
     CreateSendModule(rtx_method);
     transport_.DropEveryNthPacket(loss);
     uint32_t timestamp = 3000;

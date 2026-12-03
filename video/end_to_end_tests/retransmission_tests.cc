@@ -18,7 +18,6 @@
 
 #include "api/call/transport.h"
 #include "api/environment/environment.h"
-#include "api/field_trials.h"
 #include "api/rtp_header_extension_id.h"
 #include "api/rtp_parameters.h"
 #include "api/task_queue/task_queue_base.h"
@@ -62,20 +61,18 @@ class RetransmissionEndToEndTest : public test::CallTest {
   }
 
  protected:
-  void ReceivesNack(bool expect_retransmission);
   void DecodesRetransmittedFrame(bool enable_rtx, bool enable_red);
   void ReceivesPliAndRecovers(int rtp_history_ms);
 };
 
-void RetransmissionEndToEndTest::ReceivesNack(bool expect_retransmission) {
+TEST_F(RetransmissionEndToEndTest, ReceivesAndRetransmitsNack) {
   static const int kNumberOfNacksToObserve = 2;
   static const int kLossBurstSize = 2;
   static const int kPacketsBetweenLossBursts = 9;
   class NackObserver : public test::EndToEndTest {
    public:
-    explicit NackObserver(bool expect_retransmission)
+    NackObserver()
         : EndToEndTest(test::VideoTestConstants::kLongTimeout),
-          expect_retransmission_(expect_retransmission),
           sent_rtp_packets_(0),
           packets_left_to_drop_(0),
           nacks_left_(kNumberOfNacksToObserve) {}
@@ -89,14 +86,12 @@ void RetransmissionEndToEndTest::ReceivesNack(bool expect_retransmission) {
       // Never drop retransmitted packets.
       if (dropped_packets_.find(rtp_packet.SequenceNumber()) !=
           dropped_packets_.end()) {
-        EXPECT_TRUE(expect_retransmission_);
         retransmitted_packets_.insert(rtp_packet.SequenceNumber());
         return SEND_PACKET;
       }
 
       if (nacks_left_ <= 0 &&
-          (!expect_retransmission_ ||
-           retransmitted_packets_.size() == dropped_packets_.size())) {
+          retransmitted_packets_.size() == dropped_packets_.size()) {
         observation_complete_.Set();
       }
 
@@ -140,35 +135,22 @@ void RetransmissionEndToEndTest::ReceivesNack(bool expect_retransmission) {
 
     void PerformTest() override {
       EXPECT_TRUE(Wait())
-          << (expect_retransmission_
-                  ? "Timed out waiting for packets to be NACKed, retransmitted "
-                    "and rendered."
-                  : "Timed out waiting for NACKs to be observed.");
+          << "Timed out waiting for packets to be NACKed, retransmitted and "
+             "rendered.";
     }
 
     Mutex mutex_;
-    const bool expect_retransmission_;
     std::set<uint16_t> dropped_packets_;
     std::set<uint16_t> retransmitted_packets_;
     uint64_t sent_rtp_packets_;
     int packets_left_to_drop_;
     int nacks_left_ RTC_GUARDED_BY(&mutex_);
-  } test(expect_retransmission);
+  } test;
 
   RunBaseTest(&test);
 }
 
-TEST_F(RetransmissionEndToEndTest, ReceivesAndRetransmitsNack) {
-  field_trials().Set("WebRTC-SameSsrcRetransmission", "Enabled");
-  ReceivesNack(/*expect_retransmission=*/true);
-}
-
-TEST_F(RetransmissionEndToEndTest, ReceivesNackAndDoesNotRetransmitWithoutRtx) {
-  ReceivesNack(/*expect_retransmission=*/false);
-}
-
 TEST_F(RetransmissionEndToEndTest, ReceivesNackAndRetransmitsAudio) {
-  field_trials().Set("WebRTC-SameSsrcRetransmission", "Enabled");
   class NackObserver : public test::EndToEndTest {
    public:
     NackObserver()
@@ -547,7 +529,6 @@ void RetransmissionEndToEndTest::DecodesRetransmittedFrame(bool enable_rtx,
 }
 
 TEST_F(RetransmissionEndToEndTest, DecodesRetransmittedFrame) {
-  field_trials().Set("WebRTC-SameSsrcRetransmission", "Enabled");
   DecodesRetransmittedFrame(false, false);
 }
 
@@ -556,7 +537,6 @@ TEST_F(RetransmissionEndToEndTest, DecodesRetransmittedFrameOverRtx) {
 }
 
 TEST_F(RetransmissionEndToEndTest, DecodesRetransmittedFrameByRed) {
-  field_trials().Set("WebRTC-SameSsrcRetransmission", "Enabled");
   DecodesRetransmittedFrame(false, true);
 }
 

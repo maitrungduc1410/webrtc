@@ -108,10 +108,6 @@ class RTPSender {
 
   int32_t ReSendPacket(uint16_t packet_id) RTC_LOCKS_EXCLUDED(send_mutex_);
 
-  // Returns whether retransmitting packets on this sender is allowed.
-  // Same-SSRC retransmission (without RTX) is disabled by default.
-  bool AllowsRetransmission() const;
-
   // ACK.
   void OnReceivedAckOnSsrc(int64_t extended_highest_sequence_number)
       RTC_LOCKS_EXCLUDED(send_mutex_);
@@ -198,7 +194,6 @@ class RTPSender {
   Clock* const clock_;
 
   const bool audio_configured_;
-  const bool allow_same_ssrc_retransmission_;
 
   const uint32_t ssrc_;
   const std::optional<uint32_t> rtx_ssrc_;

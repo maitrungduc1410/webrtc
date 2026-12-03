@@ -1307,7 +1307,6 @@ if (rtc_include_tests) {
   rtc_cc_test("retransmission_tests") {
     sources = [ "end_to_end_tests/retransmission_tests.cc" ]
     deps = [
-      "../api:field_trials",
       "../api:rtp_header_extension_id",
       "../api:rtp_parameters",
       "../api:transport_api",
