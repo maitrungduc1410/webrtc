@@ -28,6 +28,7 @@ import android.net.wifi.WifiManager;
 import android.net.wifi.p2p.WifiP2pGroup;
 import android.net.wifi.p2p.WifiP2pManager;
 import android.os.Build;
+import android.os.ext.SdkExtensions;
 import android.telephony.TelephonyManager;
 import androidx.annotation.GuardedBy;
 import androidx.annotation.NonNull;
@@ -226,7 +227,10 @@ public class NetworkMonitorAutoDetect extends BroadcastReceiver implements Netwo
     }
 
     // TODO: webrtc:466507512 - Remove after this is defined in NetworkCapabilities.java
-    private static final int NET_CAPABILITY_PRIORITIZE_UNIFIED_COMMUNICATIONS = 38;
+    @VisibleForTesting static final int NET_CAPABILITY_PRIORITIZE_UNIFIED_COMMUNICATIONS = 38;
+    // Capability 38 is @SdkExtensionApi(U), extension 21 (also in Android 17 / API 37).
+    private static final int UNIFIED_COMMUNICATIONS_MIN_SDK = 37;
+    private static final int UNIFIED_COMMUNICATIONS_MIN_U_EXTENSION = 21;
 
     @VisibleForTesting
     ConnectivityManagerDelegate(
@@ -426,9 +430,24 @@ public class NetworkMonitorAutoDetect extends BroadcastReceiver implements Netwo
       return defaultNetId;
     }
 
+    @VisibleForTesting
+    static boolean isUnifiedCommunicationsSupported() {
+      if (Build.VERSION.SDK_INT >= UNIFIED_COMMUNICATIONS_MIN_SDK) {
+        return true;
+      }
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        return SdkExtensions.getExtensionVersion(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+            >= UNIFIED_COMMUNICATIONS_MIN_U_EXTENSION;
+      }
+      return false;
+    }
+
     @SuppressLint("WrongConstant")
     private static NetworkChangeDetector.NetworkSlice getNetworkSlice(
-        NetworkCapabilities capabilities) {
+        @Nullable NetworkCapabilities capabilities) {
+      if (capabilities == null) {
+        return NetworkChangeDetector.NetworkSlice.NO_SLICE;
+      }
       try {
         if (capabilities.hasCapability(NET_CAPABILITY_PRIORITIZE_UNIFIED_COMMUNICATIONS)) {
           return NetworkChangeDetector.NetworkSlice.UNIFIED_COMMUNICATIONS;
@@ -537,13 +556,17 @@ public class NetworkMonitorAutoDetect extends BroadcastReceiver implements Netwo
 
     @SuppressLint("WrongConstant")
     @VisibleForTesting
+    @Nullable
     NetworkRequest createUnifiedCommunicationsNetworkRequest() {
+      if (!isUnifiedCommunicationsSupported()) {
+        return null;
+      }
       try {
         return new NetworkRequest.Builder()
             .addCapability(NET_CAPABILITY_PRIORITIZE_UNIFIED_COMMUNICATIONS)
             .build();
       } catch (Exception ex) {}
-      return new NetworkRequest.Builder().build();
+      return null;
     }
 
     public void registerNetworkCallback(NetworkCallback networkCallback) {
@@ -779,13 +802,15 @@ public class NetworkMonitorAutoDetect extends BroadcastReceiver implements Netwo
       connectivityManagerDelegate.registerNetworkCallback(allNetworkCallback);
       if (ConnectivityManagerDelegate.checkFieldTrial(
           fieldTrialsString, "unifiedCommunications", /* defaultValue= */ false)) {
-        unifiedCommunicationsCb = new SimpleNetworkCallback("slice", availableNetworks);
-        try {
-          var request = connectivityManagerDelegate.createUnifiedCommunicationsNetworkRequest();
-          connectivityManagerDelegate.registerNetworkCallback(request, unifiedCommunicationsCb);
-        } catch (Exception ex) {
-          Logging.e(TAG, "Failed to registerNetworkCallback for unifiedCommunications");
-          unifiedCommunicationsCb = null;
+        var request = connectivityManagerDelegate.createUnifiedCommunicationsNetworkRequest();
+        if (request != null) {
+          unifiedCommunicationsCb = new SimpleNetworkCallback("slice", availableNetworks);
+          try {
+            connectivityManagerDelegate.registerNetworkCallback(request, unifiedCommunicationsCb);
+          } catch (Exception ex) {
+            Logging.e(TAG, "Failed to registerNetworkCallback for unifiedCommunications");
+            unifiedCommunicationsCb = null;
+          }
         }
       }
     } else {

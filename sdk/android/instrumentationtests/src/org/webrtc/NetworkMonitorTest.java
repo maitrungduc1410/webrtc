@@ -16,13 +16,18 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.net.ConnectivityManager;
+import android.net.ConnectivityManager.NetworkCallback;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
@@ -169,10 +174,10 @@ public class NetworkMonitorTest {
     public void onNetworkPreference(List<ConnectionType> types, @NetworkPreference int preference) {
     }
 
-    // @Override
-    // public String getFieldTrialsString() {
-    //   return fieldTrialsString;
-    // }
+    @Override
+    public String getFieldTrialsString() {
+      return fieldTrialsString;
+    }
   }
 
   private NetworkMonitorAutoDetect receiver;
@@ -361,6 +366,46 @@ public class NetworkMonitorTest {
     return new ConnectivityManagerDelegate(
         (ConnectivityManager) null, new HashSet<>(), fieldTrialsString)
         .createNetworkRequest();
+  }
+
+  @Test
+  @SmallTest
+  public void testUnifiedCommunicationsNetworkRequestAndCallback() {
+    boolean supported = ConnectivityManagerDelegate.isUnifiedCommunicationsSupported();
+    ConnectivityManagerDelegate delegate =
+        new ConnectivityManagerDelegate((ConnectivityManager) null, new HashSet<>(), "");
+    NetworkRequest ucRequest = delegate.createUnifiedCommunicationsNetworkRequest();
+    if (supported) {
+      assertNotNull(ucRequest);
+      assertEquals(
+          new NetworkRequest.Builder()
+              .addCapability(
+                  ConnectivityManagerDelegate.NET_CAPABILITY_PRIORITIZE_UNIFIED_COMMUNICATIONS)
+              .build(),
+          ucRequest);
+    } else {
+      assertNull(ucRequest);
+    }
+
+    ConnectivityManager mockCm = mock(ConnectivityManager.class);
+    Context context =
+        new ContextWrapper(InstrumentationRegistry.getTargetContext()) {
+          @Override
+          public Object getSystemService(String name) {
+            return Context.CONNECTIVITY_SERVICE.equals(name)
+                ? mockCm
+                : super.getSystemService(name);
+          }
+        };
+    NetworkMonitorAutoDetect ncn =
+        new NetworkMonitorAutoDetect(
+            new TestNetworkMonitorAutoDetectObserver("unifiedCommunications:true"), context);
+    try {
+      verify(mockCm, times(supported ? 2 : 1))
+          .registerNetworkCallback(any(NetworkRequest.class), any(NetworkCallback.class));
+    } finally {
+      ncn.destroy();
+    }
   }
 
   /**
