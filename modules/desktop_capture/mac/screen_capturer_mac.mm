@@ -198,6 +198,15 @@ void ScreenCapturerMac::Start(Callback* callback) {
   ScreenConfigurationChanged();
 }
 
+void ScreenCapturerMac::SetSharedMemoryFactory(
+    std::unique_ptr<SharedMemoryFactory> shared_memory_factory) {
+  // Drop buffers allocated with the previous factory so that the next capture
+  // allocates frames with the new factory and blits the full screen into them.
+  ReleaseBuffers();
+  shared_memory_factory_ = std::move(shared_memory_factory);
+  helper_.InvalidateScreen(screen_pixel_bounds_.size());
+}
+
 void ScreenCapturerMac::CaptureFrame() {
   RTC_DCHECK(thread_checker_.IsCurrent());
   TRACE_EVENT0("webrtc", "creenCapturerMac::CaptureFrame");
@@ -224,6 +233,27 @@ void ScreenCapturerMac::CaptureFrame() {
     ScreenConfigurationChanged();
   }
 
+  if (current_display_ &&
+      !desktop_config_.FindDisplayConfigurationById(current_display_)) {
+    RTC_LOG(LS_ERROR) << "The selected screen cannot be found for capturing.";
+    callback_->OnCaptureResult(Result::ERROR_PERMANENT, nullptr);
+    return;
+  }
+
+  // If the current buffer is from an older generation then allocate a new
+  // one. Note that we can't reallocate other buffers at this point, since
+  // the caller may still be reading from them.
+  if (!queue_.current_frame()) {
+    std::unique_ptr<DesktopFrame> frame = CreateFrame();
+    if (!frame) {
+      ReleaseBuffers();
+      helper_.InvalidateScreen(screen_pixel_bounds_.size());
+      callback_->OnCaptureResult(Result::ERROR_TEMPORARY, nullptr);
+      return;
+    }
+    queue_.ReplaceCurrentFrame(SharedDesktopFrame::Wrap(std::move(frame)));
+  }
+
   // When screen is zoomed in/out, OSX only updates the part of Rects currently
   // displayed on screen, with relative location to current top-left on screen.
   // This will cause problems when we copy the dirty regions to the captured
@@ -237,12 +267,6 @@ void ScreenCapturerMac::CaptureFrame() {
 
   DesktopRegion region;
   helper_.TakeInvalidRegion(&region);
-
-  // If the current buffer is from an older generation then allocate a new one.
-  // Note that we can't reallocate other buffers at this point, since the caller
-  // may still be reading from them.
-  if (!queue_.current_frame())
-    queue_.ReplaceCurrentFrame(SharedDesktopFrame::Wrap(CreateFrame()));
 
   DesktopFrame* current_frame = queue_.current_frame();
 
@@ -580,8 +604,22 @@ void ScreenCapturerMac::ScreenRefresh(CGDirectDisplayID display_id,
 }
 
 std::unique_ptr<DesktopFrame> ScreenCapturerMac::CreateFrame() {
-  std::unique_ptr<DesktopFrame> frame(
-      new BasicDesktopFrame(screen_pixel_bounds_.size()));
+  std::unique_ptr<DesktopFrame> frame;
+  if (shared_memory_factory_) {
+    if (screen_pixel_bounds_.is_empty()) {
+      RTC_LOG(LS_WARNING)
+          << "Cannot create shared memory frame for empty screen bounds.";
+      return nullptr;
+    }
+    frame = SharedMemoryDesktopFrame::Create(
+        screen_pixel_bounds_.size(), FOURCC_ARGB, shared_memory_factory_.get());
+    if (!frame) {
+      RTC_LOG(LS_WARNING) << "Failed to create shared memory frame.";
+      return nullptr;
+    }
+  } else {
+    frame = std::make_unique<BasicDesktopFrame>(screen_pixel_bounds_.size());
+  }
   frame->set_dpi(DesktopVector(kStandardDPI * dip_to_pixel_scale_,
                                kStandardDPI * dip_to_pixel_scale_));
   return frame;

@@ -14,11 +14,16 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstdint>
+#include <memory>
+#include <utility>
 
 #include "absl/strings/str_format.h"
 #include "api/sequence_checker.h"
 #include "modules/desktop_capture/mac/desktop_frame_iosurface.h"
+#include "modules/desktop_capture/screen_capture_frame_queue.h"
 #include "modules/desktop_capture/shared_desktop_frame.h"
+#include "modules/desktop_capture/shared_memory.h"
 #include "rtc_base/checks.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/synchronization/mutex.h"
@@ -68,6 +73,8 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSck final
 
   // DesktopCapturer interface. All these methods run on the caller's thread.
   void Start(DesktopCapturer::Callback* callback) override;
+  void SetSharedMemoryFactory(
+      std::unique_ptr<SharedMemoryFactory> shared_memory_factory) override;
   void SetMaxFrameRate(uint32_t max_frame_rate) override;
   void CaptureFrame() override;
   bool GetSourceList(SourceList* sources) override;
@@ -105,6 +112,12 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSck final
   // either start a new stream, or reconfigure the existing stream. Runs on the
   // caller's thread.
   void StartOrReconfigureCapturer();
+
+  // Copies `source_frame` into a pooled `SharedMemoryDesktopFrame` allocated
+  // from `shared_memory_factory_`, or re-shares the cached buffer on idle
+  // captures. Returns nullptr if shared-memory allocation fails.
+  std::unique_ptr<DesktopFrame> CopyToSharedMemoryFrame(
+      const DesktopFrame& source_frame, bool frame_is_dirty);
 
   // Calls to the public API must happen on a single thread.
   webrtc::SequenceChecker api_checker_;
@@ -154,6 +167,13 @@ class API_AVAILABLE(macos(14.0)) ScreenCapturerSck final
 
   // Configured maximum frame rate in frames per second.
   uint32_t max_frame_rate_ RTC_GUARDED_BY(lock_) = 0;
+
+  // Optional factory for returning shared-memory-backed frames to callers such
+  // as multi-process hosts. Only accessed on the caller's thread (or before
+  // Start()). Declared before `shared_frame_queue_` so queued frames are
+  // destroyed before the factory.
+  std::unique_ptr<SharedMemoryFactory> shared_memory_factory_;
+  ScreenCaptureFrameQueue<SharedDesktopFrame> shared_frame_queue_;
 
   // Used by CaptureFrame() to detect if the screen configuration has changed.
   MacDesktopConfiguration desktop_config_ RTC_GUARDED_BY(api_checker_);
@@ -248,6 +268,12 @@ void ScreenCapturerSck::Start(DesktopCapturer::Callback* callback) {
   StartOrReconfigureCapturer();
 }
 
+void ScreenCapturerSck::SetSharedMemoryFactory(
+    std::unique_ptr<SharedMemoryFactory> shared_memory_factory) {
+  shared_frame_queue_.Reset();
+  shared_memory_factory_ = std::move(shared_memory_factory);
+}
+
 void ScreenCapturerSck::SetMaxFrameRate(uint32_t max_frame_rate) {
   RTC_DCHECK_RUN_ON(&api_checker_);
   RTC_LOG(LS_INFO) << "ScreenCapturerSck " << this << " SetMaxFrameRate("
@@ -285,17 +311,15 @@ void ScreenCapturerSck::CaptureFrame() {
     StartOrReconfigureCapturer();
   }
 
-  std::unique_ptr<DesktopFrame> frame;
+  std::unique_ptr<DesktopFrame> source_frame;
+  bool frame_is_dirty = false;
   bool needs_reconfigure = false;
   {
     MutexLock lock(&latest_frame_lock_);
     if (latest_frame_) {
-      frame = latest_frame_->Share();
-      if (frame_is_dirty_) {
-        frame->mutable_updated_region()->AddRect(
-            DesktopRect::MakeSize(frame->size()));
-        frame_is_dirty_ = false;
-      }
+      source_frame = latest_frame_->Share();
+      frame_is_dirty = frame_is_dirty_;
+      frame_is_dirty_ = false;
     }
     needs_reconfigure = frame_needs_reconfigure_;
     frame_needs_reconfigure_ = false;
@@ -303,6 +327,19 @@ void ScreenCapturerSck::CaptureFrame() {
 
   if (needs_reconfigure) {
     StartOrReconfigureCapturer();
+  }
+
+  std::unique_ptr<DesktopFrame> frame;
+  if (source_frame) {
+    if (shared_memory_factory_) {
+      frame = CopyToSharedMemoryFrame(*source_frame, frame_is_dirty);
+    } else {
+      frame = std::move(source_frame);
+      if (frame_is_dirty) {
+        frame->mutable_updated_region()->AddRect(
+            DesktopRect::MakeSize(frame->size()));
+      }
+    }
   }
 
   if (frame) {
@@ -315,6 +352,53 @@ void ScreenCapturerSck::CaptureFrame() {
                         << " CaptureFrame() -> ERROR_TEMPORARY";
     callback_->OnCaptureResult(Result::ERROR_TEMPORARY, nullptr);
   }
+}
+
+std::unique_ptr<DesktopFrame> ScreenCapturerSck::CopyToSharedMemoryFrame(
+    const DesktopFrame& source_frame, bool frame_is_dirty) {
+  if (!frame_is_dirty && shared_frame_queue_.current_frame()) {
+    return shared_frame_queue_.current_frame()->Share();
+  }
+
+  if (shared_frame_queue_.current_frame() &&
+      (!shared_frame_queue_.current_frame()->size().equals(
+           source_frame.size()) ||
+       shared_frame_queue_.current_frame()->pixel_format() !=
+           source_frame.pixel_format())) {
+    shared_frame_queue_.Reset();
+  }
+  shared_frame_queue_.MoveToNextFrame();
+  if (shared_frame_queue_.current_frame() &&
+      shared_frame_queue_.current_frame()->IsShared()) {
+    RTC_DLOG(LS_WARNING) << "Overwriting frame that is still shared.";
+  }
+
+  if (!shared_frame_queue_.current_frame()) {
+    std::unique_ptr<DesktopFrame> shared_frame =
+        SharedMemoryDesktopFrame::Create(source_frame.size(),
+                                         source_frame.pixel_format(),
+                                         shared_memory_factory_.get());
+    if (!shared_frame) {
+      RTC_LOG(LS_WARNING) << "ScreenCapturerSck " << this
+                          << " failed to create shared memory frame.";
+      shared_frame_queue_.Reset();
+      return nullptr;
+    }
+    shared_frame_queue_.ReplaceCurrentFrame(
+        SharedDesktopFrame::Wrap(std::move(shared_frame)));
+  }
+
+  SharedDesktopFrame* target_frame = shared_frame_queue_.current_frame();
+  target_frame->CopyPixelsFrom(source_frame,
+                               DesktopVector(),
+                               DesktopRect::MakeSize(source_frame.size()));
+  target_frame->CopyFrameInfoFrom(source_frame);
+  target_frame->mutable_updated_region()->Clear();
+
+  std::unique_ptr<DesktopFrame> frame = target_frame->Share();
+  frame->mutable_updated_region()->AddRect(
+      DesktopRect::MakeSize(frame->size()));
+  return frame;
 }
 
 void ScreenCapturerSck::EnsurePickerHandle() {

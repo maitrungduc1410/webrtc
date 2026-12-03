@@ -152,7 +152,7 @@ TEST_F(ScreenCapturerTest, MAYBE_Capture) {
   EXPECT_TRUE(it.IsAtEnd());
 }
 
-#if defined(WEBRTC_WIN)
+#if defined(WEBRTC_WIN) || (defined(WEBRTC_MAC) && !defined(WEBRTC_IOS))
 
 TEST_F(ScreenCapturerTest, UseSharedBuffers) {
   std::unique_ptr<DesktopFrame> frame;
@@ -169,6 +169,10 @@ TEST_F(ScreenCapturerTest, UseSharedBuffers) {
   ASSERT_TRUE(frame->shared_memory());
   EXPECT_EQ(frame->shared_memory()->id(), kTestSharedMemoryId);
 }
+
+#endif  // defined(WEBRTC_WIN) || (defined(WEBRTC_MAC) && !defined(WEBRTC_IOS))
+
+#if defined(WEBRTC_WIN)
 
 TEST_F(ScreenCapturerTest, GdiIsDefault) {
   std::unique_ptr<DesktopFrame> frame;
