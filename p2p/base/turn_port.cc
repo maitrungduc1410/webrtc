@@ -1287,7 +1287,12 @@ void TurnPort::AddRequestAuthInfo(StunMessage* msg) {
   } else {
     success = msg->AddMessageIntegrity(hash());
   }
-  RTC_DCHECK(success);
+  if (!success) {
+    // The request can't be sent and responses to it are discarded, so it will
+    // time out.
+    RTC_LOG(LS_ERROR) << ToString()
+                      << ": Failed to add MESSAGE-INTEGRITY to TURN request.";
+  }
 }
 
 int TurnPort::Send(std::span<const uint8_t> data,

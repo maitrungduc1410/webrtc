@@ -64,10 +64,11 @@ void StunRequestManager::Send(std::unique_ptr<StunRequest> request,
                               TimeDelta delay) {
   RTC_DCHECK_RUN_ON(thread_);
   RTC_DCHECK_EQ(this, request->manager());
-  RTC_DCHECK(!request->AuthenticationRequired() ||
-             request->msg()->integrity() !=
-                 StunMessage::IntegrityStatus::kNotSet)
-      << "Sending request w/o integrity!";
+  if (request->AuthenticationRequired() &&
+      request->msg()->integrity() == StunMessage::IntegrityStatus::kNotSet) {
+    // Responses to this request will be discarded, see CheckResponse().
+    RTC_LOG(LS_ERROR) << "Sending request w/o integrity!";
+  }
   auto [iter, was_inserted] =
       requests_.emplace(request->id(), std::move(request));
   RTC_DCHECK(was_inserted);
@@ -117,11 +118,8 @@ bool StunRequestManager::CheckResponse(StunMessage* msg) {
   // Now that we know the request, we can see if the response is
   // integrity-protected or not. Some requests explicitly disables
   // integrity checks using SetAuthenticationRequired.
-  // TODO(chromium:1177125): Remove below!
-  // And we suspect that for some tests, the message integrity is not set in the
-  // request. Complain, and then don't check.
-  bool skip_integrity_checking =
-      (request->msg()->integrity() == StunMessage::IntegrityStatus::kNotSet);
+  const bool request_has_integrity =
+      (request->msg()->integrity() != StunMessage::IntegrityStatus::kNotSet);
   if (!request->AuthenticationRequired()) {
     if (request->type() != STUN_BINDING_REQUEST) {
       if (msg->type() == GetStunSuccessResponseType(request->type())) {
@@ -145,14 +143,16 @@ bool StunRequestManager::CheckResponse(StunMessage* msg) {
         }
       }
     }
-  } else if (skip_integrity_checking) {
-    // TODO(chromium:1177125): Remove below!
-    // This indicates lazy test writing (not adding integrity attribute).
-    // Complain, but only in debug mode (while developing).
-    RTC_LOG(LS_ERROR)
-        << "CheckResponse called on a passwordless request. Fix test!";
-    RTC_DCHECK(false)
-        << "CheckResponse called on a passwordless request. Fix test!";
+  } else if (!request_has_integrity) {
+    // The request requires authentication but has no MESSAGE-INTEGRITY, e.g.
+    // because adding it failed. A response to it can't be authenticated, so
+    // it must not be acted upon.
+    RTC_LOG(LS_ERROR) << "Discarding response (0x" << ToHex(msg->type())
+                      << ") to request of type 0x" << ToHex(request->type())
+                      << " that requires authentication but has no "
+                         "MESSAGE-INTEGRITY, id="
+                      << hex_encode(msg->transaction_id());
+    return false;
   } else {
     // A request protected with MESSAGE-INTEGRITY-SHA256 (RFC 8489) must be
     // answered with MESSAGE-INTEGRITY-SHA256 as well.
@@ -202,7 +202,7 @@ bool StunRequestManager::CheckResponse(StunMessage* msg) {
     requests_.erase(iter);
     return false;
   } else if (msg->type() == GetStunSuccessResponseType(request->type())) {
-    if (!msg->IntegrityOk() && !skip_integrity_checking) {
+    if (!msg->IntegrityOk() && request_has_integrity) {
       return false;
     }
     // Erase element from hash before calling callback. This ensures
@@ -321,8 +321,14 @@ void StunRequest::SendInternal() {
   tstamp_ = env_.clock().CurrentTime();
 
   ByteBufferWriter buf;
-  msg_->Write(&buf);
-  manager_.SendPacket(buf.DataView(), this);
+  if (msg_->Write(&buf)) {
+    manager_.SendPacket(buf.DataView(), this);
+  } else {
+    // Don't send a partially serialized message. The request times out after
+    // the usual number of attempts.
+    RTC_LOG(LS_ERROR) << "Failed to serialize STUN request of type 0x"
+                      << ToHex(type()) << ", id=" << hex_encode(id());
+  }
 
   OnSent();
   SendDelayed(TimeDelta::Millis(resend_delay()));

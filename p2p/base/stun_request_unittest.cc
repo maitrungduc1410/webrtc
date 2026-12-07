@@ -144,8 +144,15 @@ class AuthenticatedStunRequestThunker : public StunRequest {
                                   StunRequestManager& manager,
                                   StunRequestTest* test,
                                   absl::string_view password)
-      : StunRequest(env, manager, CreateRequestMessage(type, password)),
-        test_(test) {
+      : AuthenticatedStunRequestThunker(env,
+                                        manager,
+                                        test,
+                                        CreateRequestMessage(type, password)) {}
+  AuthenticatedStunRequestThunker(const Environment& env,
+                                  StunRequestManager& manager,
+                                  StunRequestTest* test,
+                                  std::unique_ptr<StunMessage> message)
+      : StunRequest(env, manager, std::move(message)), test_(test) {
     SetAuthenticationRequired(true);
   }
 
@@ -500,6 +507,49 @@ TEST_F(StunRequestTest, UnauthenticatedStaleNonceToAuthenticatedRequest) {
   EXPECT_TRUE(manager_.CheckResponse(res.get()));
   EXPECT_EQ(response_, res.get());
   EXPECT_TRUE(failure_);
+}
+
+// A request that requires authentication but has no MESSAGE-INTEGRITY, here
+// because the USERNAME is too long to be serialized, is not sent and responses
+// to it are discarded.
+TEST_F(StunRequestTest,
+       RequestWithoutRequiredIntegrityIsNotSentAndResponsesAreDiscarded) {
+  constexpr absl::string_view kPassword = "password";
+
+  std::unique_ptr<StunMessage> message =
+      CreateStunMessage(STUN_ALLOCATE_REQUEST);
+  // One byte more than StunMessage::Write() accepts for USERNAME.
+  message->AddAttribute(std::make_unique<StunByteStringAttribute>(
+      STUN_ATTR_USERNAME, std::string(509, 'u')));
+  EXPECT_FALSE(message->AddMessageIntegrity(kPassword));
+  ASSERT_EQ(message->integrity(), StunMessage::IntegrityStatus::kNotSet);
+
+  auto request = std::make_unique<AuthenticatedStunRequestThunker>(
+      env_, manager_, this, std::move(message));
+  std::string transaction_id = request->id();
+  manager_.Send(std::move(request));
+  EXPECT_EQ(request_count_, 0);
+
+  std::unique_ptr<StunMessage> unsigned_res =
+      CreateStunMessage(STUN_ALLOCATE_RESPONSE, transaction_id);
+  EXPECT_FALSE(manager_.CheckResponse(unsigned_res.get()));
+
+  std::unique_ptr<StunMessage> signed_res = CreateParsedStunMessage(
+      STUN_ALLOCATE_RESPONSE, transaction_id, kPassword);
+  EXPECT_FALSE(manager_.CheckResponse(signed_res.get()));
+
+  std::unique_ptr<StunMessage> error_res =
+      CreateParsedErrorResponse(STUN_ALLOCATE_ERROR_RESPONSE, transaction_id,
+                                STUN_ERROR_UNAUTHORIZED, std::nullopt);
+  EXPECT_FALSE(manager_.CheckResponse(error_res.get()));
+
+  EXPECT_EQ(response_, nullptr);
+  EXPECT_FALSE(success_);
+  EXPECT_FALSE(failure_);
+
+  time_controller_.AdvanceTime(TimeDelta::Millis(STUN_TOTAL_TIMEOUT));
+  EXPECT_EQ(request_count_, 0);
+  EXPECT_TRUE(timeout_);
 }
 
 class StunRequestReentranceTest : public StunRequestTest {
