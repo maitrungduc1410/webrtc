@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "absl/base/macros.h"
+#include "absl/base/nullability.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/memory/memory.h"
 #include "absl/strings/string_view.h"
@@ -333,6 +334,10 @@ class TurnPort : public Port {
     // RFC 8489 sections 14.9/14.10: REALM or NONCE is malformed; the request
     // is not retried. The previous state is kept unchanged.
     kInvalidAttribute,
+    // RFC 8489 section 6.1: authenticated requests would not fit in the
+    // assumed path MTU; the request is not retried. The previous state is
+    // kept unchanged.
+    kRequestTooLarge,
   };
   struct PasswordAlgorithmChoice {
     // nullopt: legacy MD5 with MESSAGE-INTEGRITY.
@@ -354,6 +359,16 @@ class TurnPort : public Port {
       const StunMessage& response,
       absl::string_view nonce,
       absl::string_view realm) const;
+  // Returns whether every authenticated request TurnPort can send (Allocate,
+  // Refresh, CreatePermission, ChannelBind) would still fit in the maximum STUN
+  // message size after applying a 401, 438 or 300 challenge, checked before the
+  // challenge is actually applied. This enables early failure detection instead
+  // of attempting to send a request that is too large and failing due to a
+  // timeout.
+  bool AuthenticatedRequestFits(
+      const StunByteStringAttribute* absl_nullable realm_attr,
+      const StunByteStringAttribute* absl_nullable nonce_attr,
+      const std::optional<PasswordAlgorithmChoice>& negotiated_choice) const;
 
   bool HasPermission(const IPAddress& ipaddr) const;
   TurnEntry* FindEntry(const SocketAddress& address) const;

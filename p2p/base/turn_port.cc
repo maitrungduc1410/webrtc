@@ -10,6 +10,7 @@
 
 #include "p2p/base/turn_port.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -22,6 +23,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/memory/memory.h"
 #include "absl/strings/ascii.h"
@@ -52,9 +54,11 @@
 #include "rtc_base/ip_address.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/net_helper.h"
+#include "rtc_base/net_helpers.h"
 #include "rtc_base/network.h"
 #include "rtc_base/network/received_packet.h"
 #include "rtc_base/network/sent_packet.h"
+#include "rtc_base/numerics/divide_round.h"
 #include "rtc_base/socket.h"
 #include "rtc_base/socket_address.h"
 #include "rtc_base/ssl_certificate.h"
@@ -88,6 +92,84 @@ namespace {
 
 constexpr absl::string_view kTurnChallengeValidationKillSwitch =
     "WebRTC-TurnChallengeValidationKillSwitch";
+constexpr absl::string_view kTurnUdpSizeLimitKillSwitch =
+    "WebRTC-TurnUdpSizeLimitKillSwitch";
+
+// Size of a STUN attribute with a value of `value_length` bytes, including the
+// header and the padding that makes it end on a 32-bit boundary (RFC 8489
+// section 14).
+constexpr size_t StunAttributeSize(size_t value_length) {
+  return kStunAttributeHeaderSize + DivideRoundUp(value_length, 4) * 4;
+}
+
+// Returns the maximum size of STUN messages sent to `server_address`, or
+// nullopt if transport is not UDP and no limit applies.
+std::optional<size_t> MaxStunMessageSize(
+    const ProtocolAddress& server_address) {
+  // RFC 8489 section 6.1 requires STUN messages sent over UDP to fit in the
+  // path MTU (defaulting to 576 bytes for IPv4 and 1280 bytes for IPv6 when
+  // unknown). RFC 8656 section 3.7 specifies that a TURN client without path
+  // MTU discovery "MUST assume a Path MTU (PMTU) of 1280 bytes" and MAY assume
+  // 576 bytes for legacy IPv4; 576 bytes is too small for a username of the
+  // maximum length. TCP handles segmentation, and TLS/DTLS payloads are
+  // encrypted, so only plaintext UDP is limited.
+  constexpr size_t kAssumedPathMtu = 1280;
+
+  if (server_address.proto != PROTO_UDP) {
+    return std::nullopt;
+  }
+
+  RTC_DCHECK(server_address.address.family() == AF_INET ||
+             server_address.address.family() == AF_INET6);
+  return kAssumedPathMtu - server_address.address.ipaddr().overhead() -
+         kUdpHeaderSize;
+}
+
+// Returns the size of the largest request-specific attributes that TurnPort
+// adds to an authenticated request. See TURN request constructors below.
+size_t MaxRequestSpecificAttributesSize(size_t turn_logging_id_size) {
+  // ChannelBind: CHANNEL-NUMBER (8 bytes) and an IPv6 XOR-PEER-ADDRESS
+  // (24 bytes), 32 bytes in total.
+  const size_t channel_bind_size =
+      StunAttributeSize(StunUInt32Attribute::SIZE) +
+      StunAttributeSize(StunAddressAttribute::SIZE_IP6);
+  // Allocate: REQUESTED-TRANSPORT (8 bytes) and the optional TURN-LOGGING-ID,
+  // whose length is configurable.
+  const size_t allocate_size =
+      StunAttributeSize(StunUInt32Attribute::SIZE) +
+      (turn_logging_id_size > 0 ? StunAttributeSize(turn_logging_id_size) : 0);
+  // The other two request types have fixed sizes that are always smaller:
+  // - Refresh: LIFETIME (8 bytes), only included when releasing the
+  //     allocation, i.e. StunAttributeSize(StunUInt32Attribute::SIZE).
+  // - CreatePermission: one IPv6 XOR-PEER-ADDRESS (24 bytes), i.e.
+  //     StunAttributeSize(StunAddressAttribute::SIZE_IP6).
+  return std::max(channel_bind_size, allocate_size);
+}
+
+// Returns the size of the authentication attributes added to a request by
+// AddRequestAuthInfo().
+// `password_algorithms_size` is the size of the echoed PASSWORD-ALGORITHMS
+// value if a password algorithm is used, or nullopt for legacy MD5 with
+// MESSAGE-INTEGRITY.
+size_t AuthAttributesSize(size_t username_size,
+                          size_t realm_size,
+                          size_t nonce_size,
+                          std::optional<size_t> password_algorithms_size) {
+  // PASSWORD-ALGORITHM value: a 2-byte algorithm and a 2-byte parameters
+  // length, with no parameters for MD5 or SHA-256 (RFC 8489 section 14.12).
+  constexpr size_t kPasswordAlgorithmValueSize = 4;
+
+  size_t size = StunAttributeSize(username_size) +
+                StunAttributeSize(realm_size) + StunAttributeSize(nonce_size);
+  if (password_algorithms_size.has_value()) {
+    size += StunAttributeSize(*password_algorithms_size) +
+            StunAttributeSize(kPasswordAlgorithmValueSize) +
+            StunAttributeSize(kStunMessageIntegritySha256Size);
+  } else {
+    size += StunAttributeSize(kStunMessageIntegritySize);
+  }
+  return size;
+}
 
 bool ChallengeAttributeExceedsMaxLength(const StunByteStringAttribute* attr) {
   // RFC 8489 sections 14.9 and 14.10 limit REALM and NONCE to fewer than 128
@@ -1023,6 +1105,17 @@ void TurnPort::ResolveTurnAddress(const SocketAddress& address) {
 void TurnPort::OnSendStunPacket(std::span<const uint8_t> data,
                                 StunRequest* request) {
   RTC_DCHECK(connected());
+  if (!env().field_trials().IsEnabled(kTurnUdpSizeLimitKillSwitch)) {
+    std::optional<size_t> max_size = MaxStunMessageSize(server_address_);
+    if (max_size.has_value() && data.size() > *max_size) {
+      // RFC 8489 section 6.1: the MTU constraint MUST be followed. Treat the
+      // request as lost rather than risk IP fragmentation.
+      RTC_LOG(LS_WARNING) << ToString() << ": Not sending TURN request of "
+                          << data.size() << " bytes, which exceeds the maximum "
+                          << "STUN message size of " << *max_size << " bytes.";
+      return;
+    }
+  }
   AsyncSocketPacketOptions options(StunDscpValue());
   options.info_signaled_after_sent.packet_type = PacketType::kTurnMessage;
   CopyPortInformationToPacketInfo(&options.info_signaled_after_sent);
@@ -1429,6 +1522,13 @@ TurnPort::AuthChallengeResult TurnPort::ApplyAuthChallenge(
                         << what << ".";
       return AuthChallengeResult::kNegotiationFailed;
     }
+  }
+  if (!AuthenticatedRequestFits(realm_attr, nonce_attr, choice)) {
+    RTC_LOG(LS_ERROR) << ToString() << ": Authenticated requests would exceed "
+                      << "the maximum STUN message size for " << what << ".";
+    return AuthChallengeResult::kRequestTooLarge;
+  }
+  if (choice) {
     password_algorithms_value_ = std::move(choice->algorithms_value);
     if (choice->algorithm != password_algorithm_) {
       password_algorithm_ = choice->algorithm;
@@ -1444,6 +1544,50 @@ TurnPort::AuthChallengeResult TurnPort::ApplyAuthChallenge(
     set_nonce(nonce_attr->string_view());
   }
   return AuthChallengeResult::kOk;
+}
+
+bool TurnPort::AuthenticatedRequestFits(
+    const StunByteStringAttribute* absl_nullable realm_attr,
+    const StunByteStringAttribute* absl_nullable nonce_attr,
+    const std::optional<PasswordAlgorithmChoice>& negotiated_choice) const {
+  if (env().field_trials().IsEnabled(kTurnUdpSizeLimitKillSwitch)) {
+    return true;
+  }
+  std::optional<size_t> max_size = MaxStunMessageSize(server_address_);
+  if (!max_size.has_value()) {
+    return true;
+  }
+
+  // Estimate the request size after applying the auth challenge. Attributes
+  // that are absent from the response keep their current values.
+  size_t realm_size = realm_.size();
+  if (realm_attr && !realm_attr->string_view().empty()) {
+    realm_size = realm_attr->string_view().size();
+  }
+  const size_t nonce_size =
+      nonce_attr ? nonce_attr->string_view().size() : nonce_.size();
+
+  // `negotiated_choice` is the password algorithm negotiated from the response,
+  // or nullopt if the response has no NONCE and the current algorithm is kept.
+  std::optional<size_t> password_algorithms_size;
+  if (negotiated_choice.has_value()) {
+    if (negotiated_choice->algorithm.has_value()) {
+      password_algorithms_size = negotiated_choice->algorithms_value.size();
+    }
+    // A choice with missing algorithm is legacy behaviour, in which case MD5
+    // and MESSAGE-INTEGRITY are used instead of a password algorithm.
+  } else if (password_algorithm_.has_value()) {
+    password_algorithms_size = password_algorithms_value_.size();
+  }
+
+  // TurnCustomizer additions can't be known here and will be checked before
+  // sending instead.
+  const size_t size =
+      kStunHeaderSize +
+      MaxRequestSpecificAttributesSize(turn_logging_id_.size()) +
+      AuthAttributesSize(credentials_.username.size(), realm_size, nonce_size,
+                         password_algorithms_size);
+  return size <= *max_size;
 }
 
 std::optional<TurnPort::PasswordAlgorithmChoice>
@@ -1758,6 +1902,11 @@ void TurnAllocateRequest::OnAuthChallenge(StunMessage* response, int code) {
       port_->OnAllocateError(STUN_ERROR_UNAUTHORIZED,
                              "Invalid REALM or NONCE in TURN challenge.");
       return;
+    case TurnPort::AuthChallengeResult::kRequestTooLarge:
+      port_->OnAllocateError(STUN_ERROR_UNAUTHORIZED,
+                             "TURN challenge would exceed the maximum request "
+                             "size.");
+      return;
   }
 
   // Send another allocate request, with the received realm and nonce values.
@@ -1798,6 +1947,11 @@ void TurnAllocateRequest::OnTryAlternate(StunMessage* response, int code) {
     case TurnPort::AuthChallengeResult::kInvalidAttribute:
       port_->OnAllocateError(STUN_ERROR_TRY_ALTERNATE,
                              "Invalid REALM or NONCE in TURN challenge.");
+      return;
+    case TurnPort::AuthChallengeResult::kRequestTooLarge:
+      port_->OnAllocateError(
+          STUN_ERROR_TRY_ALTERNATE,
+          "TURN challenge would exceed the maximum request size.");
       return;
   }
 
@@ -1882,6 +2036,7 @@ void TurnRefreshRequest::OnErrorResponse(StunMessage* response) {
         break;
       case TurnPort::AuthChallengeResult::kNegotiationFailed:
       case TurnPort::AuthChallengeResult::kInvalidAttribute:
+      case TurnPort::AuthChallengeResult::kRequestTooLarge:
         port_->OnRefreshError();
         break;
     }
@@ -2152,6 +2307,7 @@ void TurnEntry::OnCreatePermissionError(StunMessage* response, int code) {
         break;
       case TurnPort::AuthChallengeResult::kNegotiationFailed:
       case TurnPort::AuthChallengeResult::kInvalidAttribute:
+      case TurnPort::AuthChallengeResult::kRequestTooLarge:
         port_->FailAndPruneConnection(ext_addr_);
         break;
     }
@@ -2190,6 +2346,7 @@ void TurnEntry::OnChannelBindError(StunMessage* response, int code) {
         break;
       case TurnPort::AuthChallengeResult::kNegotiationFailed:
       case TurnPort::AuthChallengeResult::kInvalidAttribute:
+      case TurnPort::AuthChallengeResult::kRequestTooLarge:
         state_ = STATE_UNBOUND;
         port_->FailAndPruneConnection(ext_addr_);
         break;

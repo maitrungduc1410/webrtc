@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "absl/functional/any_invocable.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "api/candidate.h"
 #include "api/environment/environment.h"
@@ -268,9 +269,11 @@ class TurnPortTest : public ::testing::Test {
   bool CreateTurnPort(const SocketAddress& local_address,
                       absl::string_view username,
                       absl::string_view password,
-                      const ProtocolAddress& server_address) {
+                      const ProtocolAddress& server_address,
+                      absl::string_view turn_logging_id = "") {
     return CreateTurnPortWithAllParams(MakeNetwork(local_address), username,
-                                       password, server_address);
+                                       password, server_address,
+                                       turn_logging_id);
   }
 
   bool CreateTurnPortWithNetwork(const Network* network,
@@ -1258,6 +1261,13 @@ TEST_F(TurnPortTest, TestTurnBadCredentials) {
   EXPECT_EQ(error_event_.error_text, "Unauthorized.");
 }
 
+struct FakeChallengeOptions {
+  std::string username = kTurnUsername;
+  SocketAddress server_addr = SocketAddress("99.99.99.99", 3478);
+  SocketAddress local_addr = kLocalAddr1;
+  std::string turn_logging_id;
+};
+
 // A fake TURN server that answers unauthenticated Allocate requests with a 401
 // carrying the given REALM and NONCE, and records all Allocate requests it
 // receives. Authenticated Allocate requests are left unanswered.
@@ -1277,9 +1287,9 @@ class TurnPortFakeChallengeTest : public TurnPortTest {
   [[nodiscard]] bool StartAllocation(
       absl::string_view realm,
       std::optional<absl::string_view> nonce,
-      absl::string_view username = kTurnUsername) {
-    const SocketAddress server_addr("99.99.99.99", 3478);
-    server_socket_ = socket_factory()->CreateUdpSocket(env_, server_addr, 0, 0);
+      const FakeChallengeOptions& allocation = {}) {
+    server_socket_ =
+        socket_factory()->CreateUdpSocket(env_, allocation.server_addr, 0, 0);
     server_socket_->RegisterReceivedPacketCallback(
         [this, realm = std::string(realm),
          nonce = nonce ? std::optional<std::string>(*nonce) : std::nullopt](
@@ -1329,8 +1339,10 @@ class TurnPortFakeChallengeTest : public TurnPortTest {
           socket->SendTo(bytes.data(), bytes.size(), packet.source_address(),
                          AsyncSocketPacketOptions());
         });
-    if (!CreateTurnPort(username, kTurnPassword,
-                        ProtocolAddress(server_addr, PROTO_UDP))) {
+    if (!CreateTurnPort(allocation.local_addr, allocation.username,
+                        kTurnPassword,
+                        ProtocolAddress(allocation.server_addr, PROTO_UDP),
+                        allocation.turn_logging_id)) {
       return false;
     }
     turn_port_->PrepareAddress();
@@ -1437,6 +1449,191 @@ TEST_F(TurnPortFakeChallengeTest, MissingNonceDoesNotApplyRealm) {
   time_controller_.AdvanceTime(kSimulatedRtt * 3);
   EXPECT_EQ(allocate_requests_.size(), 1u);
   EXPECT_TRUE(turn_port_->hash().empty());
+}
+
+// With a username and REALM of the maximum length (508 bytes each), the
+// authenticated requests take 1100 bytes plus the NONCE attribute. Over IPv4
+// UDP, STUN messages are limited to 1280 - 20 - 8 = 1252 bytes, which leaves
+// room for a NONCE of 148 bytes.
+TEST_F(TurnPortFakeChallengeTest, AcceptsChallengeAtUdpSizeLimit) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/FourByteCharacters(127),
+                              /*nonce=*/FourByteCharacters(37),
+                              {.username = std::string(508, 'u')}));
+  ASSERT_TRUE(WaitForAuthenticatedAllocate());
+  EXPECT_LE(allocate_requests_[1].size, 1252u);
+}
+
+TEST_F(TurnPortFakeChallengeTest, RejectsChallengeExceedingUdpSizeLimit) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/FourByteCharacters(127),
+                              /*nonce=*/FourByteCharacters(38),
+                              {.username = std::string(508, 'u')}));
+  ExpectChallengeRejected(
+      "TURN challenge would exceed the maximum request size.");
+}
+
+// Over IPv6 UDP, the limit is 1280 - 40 - 8 = 1232 bytes, leaving room for a
+// 128-byte NONCE (32 four-byte characters) with max-length username and REALM.
+TEST_F(TurnPortFakeChallengeTest, AcceptsChallengeAtIpv6UdpSizeLimit) {
+  ASSERT_TRUE(StartAllocation(
+      /*realm=*/FourByteCharacters(127),
+      /*nonce=*/FourByteCharacters(32),
+      {.username = std::string(508, 'u'),
+       .server_addr = SocketAddress(kTurnUdpIPv6IntAddr.ipaddr(), 3478),
+       .local_addr = kLocalIPv6Addr}));
+  ASSERT_TRUE(WaitForAuthenticatedAllocate());
+  EXPECT_LE(allocate_requests_[1].size, 1232u);
+}
+
+TEST_F(TurnPortFakeChallengeTest, RejectsChallengeExceedingIpv6UdpSizeLimit) {
+  ASSERT_TRUE(StartAllocation(
+      /*realm=*/FourByteCharacters(127),
+      /*nonce=*/FourByteCharacters(33),
+      {.username = std::string(508, 'u'),
+       .server_addr = SocketAddress(kTurnUdpIPv6IntAddr.ipaddr(), 3478),
+       .local_addr = kLocalIPv6Addr}));
+  ExpectChallengeRejected(
+      "TURN challenge would exceed the maximum request size.");
+}
+
+// Allocate requests include TURN-LOGGING-ID when configured. At 20 bytes it
+// matches the ChannelBind non-auth attribute overhead (32 bytes); at 24 bytes
+// Allocate exceeds the 1252-byte IPv4 UDP limit and fails fast at the 401.
+TEST_F(TurnPortFakeChallengeTest,
+       AcceptsChallengeAtUdpSizeLimitWithTurnLoggingId) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/FourByteCharacters(127),
+                              /*nonce=*/FourByteCharacters(37),
+                              {.username = std::string(508, 'u'),
+                               .turn_logging_id = std::string(20, 'x')}));
+  ASSERT_TRUE(WaitForAuthenticatedAllocate());
+  EXPECT_EQ(allocate_requests_[1].size, 1252u);
+}
+
+TEST_F(TurnPortFakeChallengeTest,
+       RejectsChallengeExceedingUdpSizeLimitWithTurnLoggingId) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/FourByteCharacters(127),
+                              /*nonce=*/FourByteCharacters(37),
+                              {.username = std::string(508, 'u'),
+                               .turn_logging_id = std::string(24, 'x')}));
+  ExpectChallengeRejected(
+      "TURN challenge would exceed the maximum request size.");
+}
+
+// Attribute values are padded to a multiple of four bytes. With a 21-byte
+// TURN-LOGGING-ID (28 bytes on the wire), the authenticated Allocate takes
+// 1104 bytes plus the NONCE attribute: a 141-byte NONCE (148 bytes on the wire)
+// fits exactly, while a 145-byte NONCE (152 bytes) does not, even though it
+// would (1250 bytes) if neither attribute were padded.
+TEST_F(TurnPortFakeChallengeTest, AcceptsUnalignedChallengeAtUdpSizeLimit) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/FourByteCharacters(127),
+                              /*nonce=*/std::string(141, 'n'),
+                              {.username = std::string(508, 'u'),
+                               .turn_logging_id = std::string(21, 'x')}));
+  ASSERT_TRUE(WaitForAuthenticatedAllocate());
+  EXPECT_EQ(allocate_requests_[1].size, 1252u);
+}
+
+TEST_F(TurnPortFakeChallengeTest,
+       RejectsUnalignedChallengeExceedingUdpSizeLimit) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/FourByteCharacters(127),
+                              /*nonce=*/std::string(145, 'n'),
+                              {.username = std::string(508, 'u'),
+                               .turn_logging_id = std::string(21, 'x')}));
+  ExpectChallengeRejected(
+      "TURN challenge would exceed the maximum request size.");
+}
+
+// The send path drops any request over the limit. The initial unauthenticated
+// Allocate takes 28 bytes plus the TURN-LOGGING-ID attribute, so a 1220-byte
+// TURN logging ID makes it exactly 1252 bytes and a 1221-byte one makes it
+// 1256 bytes. Over IPv6 the corresponding sizes are 1200 and 1201 bytes.
+TEST_F(TurnPortFakeChallengeTest, SendsRequestAtUdpSizeLimit) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/"example.org", /*nonce=*/"nonce",
+                              {.turn_logging_id = std::string(1220, 'x')}));
+  ASSERT_TRUE(
+      WaitUntil([&] { return !allocate_requests_.empty(); },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  EXPECT_EQ(allocate_requests_[0].size, 1252u);
+}
+
+TEST_F(TurnPortFakeChallengeTest, DropsRequestExceedingUdpSizeLimit) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/"example.org", /*nonce=*/"nonce",
+                              {.turn_logging_id = std::string(1221, 'x')}));
+  time_controller_.AdvanceTime(kSimulatedRtt * 3);
+  EXPECT_TRUE(allocate_requests_.empty());
+}
+
+TEST_F(TurnPortFakeChallengeTest, SendsRequestAtIpv6UdpSizeLimit) {
+  ASSERT_TRUE(StartAllocation(
+      /*realm=*/"example.org", /*nonce=*/"nonce",
+      {.server_addr = SocketAddress(kTurnUdpIPv6IntAddr.ipaddr(), 3478),
+       .local_addr = kLocalIPv6Addr,
+       .turn_logging_id = std::string(1200, 'x')}));
+  ASSERT_TRUE(
+      WaitUntil([&] { return !allocate_requests_.empty(); },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  EXPECT_EQ(allocate_requests_[0].size, 1232u);
+}
+
+TEST_F(TurnPortFakeChallengeTest, DropsRequestExceedingIpv6UdpSizeLimit) {
+  ASSERT_TRUE(StartAllocation(
+      /*realm=*/"example.org", /*nonce=*/"nonce",
+      {.server_addr = SocketAddress(kTurnUdpIPv6IntAddr.ipaddr(), 3478),
+       .local_addr = kLocalIPv6Addr,
+       .turn_logging_id = std::string(1201, 'x')}));
+  time_controller_.AdvanceTime(kSimulatedRtt * 3);
+  EXPECT_TRUE(allocate_requests_.empty());
+}
+
+class CountingObserver : public StunMessageObserver {
+ public:
+  explicit CountingObserver(int* count) : count_(count) {}
+  void ReceivedMessage(const TurnMessage* msg) override { ++(*count_); }
+  void ReceivedChannelData(std::span<const uint8_t> payload) override {}
+
+ private:
+  int* const count_;
+};
+
+// Requests made too large by local configuration (here the TURN logging ID on
+// the initial unauthenticated Allocate) are not sent over UDP, so the
+// allocation times out without sending anything to the server.
+TEST_F(TurnPortTest, DoesNotSendOversizedRequestOverUdp) {
+  int received_messages = 0;
+  turn_server_.server()->SetStunMessageObserver(
+      std::make_unique<CountingObserver>(&received_messages));
+
+  ASSERT_TRUE(CreateTurnPort(kTurnUsername, kTurnPassword, kTurnUdpProtoAddr,
+                             /*turn_logging_id=*/std::string(1300, 'x')));
+  turn_port_->PrepareAddress();
+  EXPECT_TRUE(WaitUntil(
+      [&] { return turn_error_; },
+      {.timeout = TimeDelta::Seconds(60), .clock = &time_controller_}));
+  EXPECT_EQ(error_event_.error_code, STUN_ERROR_SERVER_NOT_REACHABLE);
+  EXPECT_EQ(received_messages, 0);
+  EXPECT_TRUE(turn_server_.server()->allocations().empty());
+}
+
+// The limit only applies to UDP.
+TEST_F(TurnPortTest, SendsLargeRequestOverTcp) {
+  turn_server_.AddInternalSocket(kTurnTcpIntAddr, PROTO_TCP);
+  ASSERT_TRUE(CreateTurnPort(kTurnUsername, kTurnPassword, kTurnTcpProtoAddr,
+                             /*turn_logging_id=*/std::string(1300, 'x')));
+  TestTurnAllocateSucceeds(kSimulatedRtt * 3);
+}
+
+class TurnPortUdpSizeLimitKillSwitchTest : public TurnPortFakeChallengeTest {
+ public:
+  TurnPortUdpSizeLimitKillSwitchTest()
+      : TurnPortFakeChallengeTest(
+            "WebRTC-TurnUdpSizeLimitKillSwitch/Enabled/") {}
+};
+
+TEST_F(TurnPortUdpSizeLimitKillSwitchTest, SendsOversizedRequestOverUdp) {
+  ASSERT_TRUE(StartAllocation(/*realm=*/FourByteCharacters(127),
+                              /*nonce=*/FourByteCharacters(127),
+                              {.username = std::string(508, 'u')}));
+  ASSERT_TRUE(WaitForAuthenticatedAllocate());
+  EXPECT_GT(allocate_requests_[1].size, 1252u);
 }
 
 class TurnPortChallengeValidationKillSwitchTest
@@ -3764,6 +3961,181 @@ TEST_F(TurnPortPasswordAlgorithmsTest,
   EXPECT_EQ(error_event_.error_code, STUN_ERROR_BAD_REQUEST);
   ASSERT_EQ(Authenticated(STUN_ALLOCATE_REQUEST).size(), 1u);
   EXPECT_EQ(Authenticated(STUN_ALLOCATE_REQUEST)[0].algorithms, max_algorithms);
+}
+
+// A 64-byte PASSWORD-ALGORITHMS value: SHA-256 followed by an unknown algorithm
+// with 56 bytes of parameters. With a 508-byte username and REALM, it makes
+// authenticated requests exceed the 1252-byte IPv4 UDP limit.
+std::string OversizedPasswordAlgorithms() {
+  return absl::StrCat(
+      EncodeStunPasswordAlgorithm(
+          static_cast<uint16_t>(StunPasswordAlgorithm::kSha256)),
+      EncodeStunPasswordAlgorithm(0x7777, std::string(56, 'x')));
+}
+
+// With a 508-byte username, 508-byte REALM, and 61-byte TestTurnServer nonce
+// (cookie + 48 chars), SHA-256 auth leaves 64 bytes for PASSWORD-ALGORITHMS
+// (i.e. a 60-byte value) within the 1252-byte IPv4 UDP limit.
+TEST_F(TurnPortPasswordAlgorithmsTest,
+       AcceptsPasswordAlgorithmsAtUdpSizeLimit) {
+  const std::string username(508, 'u');
+  turn_server_.server()->set_realm(FourByteCharacters(127));
+  turn_server_.set_password_algorithms({StunPasswordAlgorithm::kSha256});
+  const std::string fitting_algorithms =
+      absl::StrCat(EncodeStunPasswordAlgorithm(
+                       static_cast<uint16_t>(StunPasswordAlgorithm::kSha256)),
+                   EncodeStunPasswordAlgorithm(0x7777, std::string(52, 'x')));
+  ASSERT_EQ(fitting_algorithms.size(), 60u);
+  turn_server_.server()->set_raw_password_algorithms_override(
+      fitting_algorithms);
+  CreateTurnPort(username, username, kTurnUdpProtoAddr);
+  turn_port_->PrepareAddress();
+  EXPECT_TRUE(
+      WaitUntil([&] { return turn_error_; },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  EXPECT_EQ(error_event_.error_code, STUN_ERROR_BAD_REQUEST);
+  ASSERT_EQ(Authenticated(STUN_ALLOCATE_REQUEST).size(), 1u);
+  EXPECT_EQ(Authenticated(STUN_ALLOCATE_REQUEST)[0].algorithms,
+            fitting_algorithms);
+}
+
+TEST_F(TurnPortPasswordAlgorithmsTest,
+       RejectsPasswordAlgorithmsExceedingUdpSizeLimit) {
+  const std::string username(508, 'u');
+  turn_server_.server()->set_realm(FourByteCharacters(127));
+  turn_server_.set_password_algorithms({StunPasswordAlgorithm::kSha256});
+  const std::string too_large_algorithms = OversizedPasswordAlgorithms();
+  ASSERT_EQ(too_large_algorithms.size(), 64u);
+  turn_server_.server()->set_raw_password_algorithms_override(
+      too_large_algorithms);
+  CreateTurnPort(username, username, kTurnUdpProtoAddr);
+  turn_port_->PrepareAddress();
+  EXPECT_TRUE(
+      WaitUntil([&] { return turn_error_; },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  time_controller_.AdvanceTime(kSimulatedRtt * 3);
+  EXPECT_FALSE(turn_ready_);
+  EXPECT_EQ(error_event_.error_code, STUN_ERROR_UNAUTHORIZED);
+  EXPECT_EQ(error_event_.error_text,
+            "TURN challenge would exceed the maximum request size.");
+  EXPECT_TRUE(Authenticated(STUN_ALLOCATE_REQUEST).empty());
+}
+
+TEST_F(TurnPortPasswordAlgorithmsTest, RejectsOversizedChallengeOnStaleNonce) {
+  const std::string username(508, 'u');
+  turn_server_.server()->set_realm(FourByteCharacters(127));
+  turn_server_.set_password_algorithms({StunPasswordAlgorithm::kSha256});
+  CreateTurnPort(username, username, kTurnUdpProtoAddr);
+  turn_port_->PrepareAddress();
+  EXPECT_TRUE(
+      WaitUntil([&] { return turn_ready_; },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+
+  const std::string old_nonce = turn_port_->nonce();
+  const std::string old_hash = turn_port_->hash();
+  turn_server_.server()->set_raw_password_algorithms_override(
+      OversizedPasswordAlgorithms());
+  turn_server_.server()->ExpireNonceForNextRequest();
+  time_controller_.AdvanceTime(TimeDelta::Millis(10));
+  Refresh();
+  EXPECT_EQ(Authenticated(TURN_REFRESH_REQUEST).size(), 1u);
+  EXPECT_FALSE(turn_port_->connected());
+  EXPECT_FALSE(turn_port_->HasRequests());
+  EXPECT_EQ(turn_port_->nonce(), old_nonce);
+  EXPECT_EQ(turn_port_->hash(), old_hash);
+}
+
+TEST_F(TurnPortPasswordAlgorithmsTest,
+       RejectsOversizedChallengeOnCreatePermissionStaleNonce) {
+  const std::string username(508, 'u');
+  turn_server_.server()->set_realm(FourByteCharacters(127));
+  turn_server_.set_password_algorithms({StunPasswordAlgorithm::kSha256});
+  CreateTurnPort(username, username, kTurnUdpProtoAddr);
+  PrepareTurnAndUdpPorts(PROTO_UDP);
+
+  const std::string old_nonce = turn_port_->nonce();
+  const std::string old_hash = turn_port_->hash();
+  turn_server_.server()->set_raw_password_algorithms_override(
+      OversizedPasswordAlgorithms());
+  turn_server_.server()->ExpireNonceForNextRequest();
+  time_controller_.AdvanceTime(TimeDelta::Millis(10));
+  Connection* conn = turn_port_->CreateConnection(udp_port_->Candidates()[0],
+                                                  Port::ORIGIN_MESSAGE);
+  ASSERT_TRUE(conn != nullptr);
+  EXPECT_TRUE(
+      WaitUntil([&] { return CheckConnectionFailedAndPruned(conn); },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  time_controller_.AdvanceTime(kSimulatedRtt * 3);
+  EXPECT_EQ(Authenticated(TURN_CREATE_PERMISSION_REQUEST).size(), 1u);
+  EXPECT_FALSE(HasPermission(udp_port_->Candidates()[0].address().ipaddr()));
+  EXPECT_EQ(turn_port_->nonce(), old_nonce);
+  EXPECT_EQ(turn_port_->hash(), old_hash);
+}
+
+TEST_F(TurnPortPasswordAlgorithmsTest,
+       RejectsOversizedChallengeOnChannelBindStaleNonce) {
+  const std::string username(508, 'u');
+  turn_server_.server()->set_realm(FourByteCharacters(127));
+  turn_server_.set_password_algorithms({StunPasswordAlgorithm::kSha256});
+  CreateTurnPort(username, username, kTurnUdpProtoAddr);
+  PrepareTurnAndUdpPorts(PROTO_UDP);
+  Connection* conn1 = turn_port_->CreateConnection(udp_port_->Candidates()[0],
+                                                   Port::ORIGIN_MESSAGE);
+  Connection* conn2 = udp_port_->CreateConnection(turn_port_->Candidates()[0],
+                                                  Port::ORIGIN_MESSAGE);
+  ASSERT_TRUE(conn1 != nullptr);
+  ASSERT_TRUE(conn2 != nullptr);
+  conn1->Ping();
+  ASSERT_TRUE(
+      WaitUntil([&] { return conn1->writable(); },
+                {.timeout = kSimulatedRtt * 2, .clock = &time_controller_}));
+
+  const std::string old_nonce = turn_port_->nonce();
+  const std::string old_hash = turn_port_->hash();
+  turn_server_.server()->set_raw_password_algorithms_override(
+      OversizedPasswordAlgorithms());
+  turn_server_.server()->ExpireNonceForNextRequest();
+  // Sending data starts a ChannelBind, which gets the 438.
+  auto data = std::to_array<uint8_t>({'A', 'B', 'C'});
+  conn1->Send(data, options);
+  EXPECT_TRUE(
+      WaitUntil([&] { return CheckConnectionFailedAndPruned(conn1); },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  time_controller_.AdvanceTime(kSimulatedRtt * 3);
+  EXPECT_EQ(Authenticated(TURN_CHANNEL_BIND_REQUEST).size(), 1u);
+  EXPECT_EQ(turn_port_->nonce(), old_nonce);
+  EXPECT_EQ(turn_port_->hash(), old_hash);
+}
+
+TEST_F(TurnPortPasswordAlgorithmsTest,
+       RejectsOversizedChallengeOnTryAlternate) {
+  std::unique_ptr<Socket> alternate_socket = ss_->Create(AF_INET, SOCK_DGRAM);
+  ASSERT_EQ(alternate_socket->Bind(kTurnAlternateIntAddr), 0);
+
+  const std::string username(508, 'u');
+  turn_server_.server()->set_realm(FourByteCharacters(127));
+  turn_server_.set_password_algorithms({StunPasswordAlgorithm::kSha256});
+  turn_server_.server()->set_raw_password_algorithms_override(
+      OversizedPasswordAlgorithms());
+  turn_server_.server()->set_add_challenge_to_try_alternate(true);
+  std::vector<SocketAddress> redirect_addresses = {kTurnAlternateIntAddr};
+  TestTurnRedirector redirector(redirect_addresses);
+  turn_server_.set_redirect_hook(&redirector);
+  CreateTurnPort(username, username, kTurnUdpProtoAddr);
+  const SocketAddress old_addr = turn_port_->server_address().address;
+  turn_port_->PrepareAddress();
+  EXPECT_TRUE(
+      WaitUntil([&] { return turn_error_; },
+                {.timeout = kSimulatedRtt * 3, .clock = &time_controller_}));
+  time_controller_.AdvanceTime(kSimulatedRtt * 3);
+  EXPECT_FALSE(turn_ready_);
+  EXPECT_EQ(turn_port_->server_address().address, old_addr);
+  EXPECT_EQ(error_event_.error_code, STUN_ERROR_TRY_ALTERNATE);
+  EXPECT_EQ(error_event_.error_text,
+            "TURN challenge would exceed the maximum request size.");
+  // Nothing was sent to the alternate address.
+  char buf[1];
+  EXPECT_EQ(alternate_socket->Recv(&buf, 1, nullptr), -1);
 }
 
 }  // namespace webrtc

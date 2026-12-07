@@ -885,10 +885,12 @@ rtc_library("turn_port") {
     "../rtc_base:byte_order",
     "../rtc_base:callback_list",
     "../rtc_base:checks",
+    "../rtc_base:divide_round",
     "../rtc_base:dscp",
     "../rtc_base:ip_address",
     "../rtc_base:logging",
     "../rtc_base:net_helper",
+    "../rtc_base:net_helpers",
     "../rtc_base:network",
     "../rtc_base:socket",
     "../rtc_base:socket_address",
@@ -899,6 +901,7 @@ rtc_library("turn_port") {
     "../system_wrappers:metrics",
     "//third_party/abseil-cpp/absl/algorithm:container",
     "//third_party/abseil-cpp/absl/base:core_headers",
+    "//third_party/abseil-cpp/absl/base:nullability",
     "//third_party/abseil-cpp/absl/functional:any_invocable",
     "//third_party/abseil-cpp/absl/memory",
     "//third_party/abseil-cpp/absl/strings",
@@ -1599,6 +1602,7 @@ if (rtc_include_tests) {
       "../test:wait_until",
       "../test/time_controller",
       "//third_party/abseil-cpp/absl/functional:any_invocable",
+      "//third_party/abseil-cpp/absl/strings",
       "//third_party/abseil-cpp/absl/strings:string_view",
     ]
   }
