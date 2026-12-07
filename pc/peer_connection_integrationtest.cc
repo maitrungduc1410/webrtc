@@ -5331,6 +5331,7 @@ TEST_P(PeerConnectionIntegrationTest, DtlsPqc) {
 }
 
 TEST_P(PeerConnectionIntegrationTest, DtlsPqcFieldTrial) {
+  metrics::Reset();
   SetFieldTrials("WebRTC-EnableDtlsPqc/Enabled/");
   PeerConnectionInterface::RTCConfiguration config;
   PeerConnectionFactoryInterface::Options options;
@@ -5365,6 +5366,16 @@ TEST_P(PeerConnectionIntegrationTest, DtlsPqcFieldTrial) {
   }
   EXPECT_EQ(caller()->dtls_transport_information().ssl_group_id(), expected);
   EXPECT_EQ(caller()->dtls_transport_information().ssl_group_id(), expected);
+  EXPECT_METRIC_TRUE(WaitUntil([&] {
+    return metrics::NumEvents(
+               "WebRTC.PeerConnection.DtlsKeyExchangeGroupClientRole",
+               expected) == 1;
+  }));
+  EXPECT_METRIC_TRUE(WaitUntil([&] {
+    return metrics::NumEvents(
+               "WebRTC.PeerConnection.DtlsKeyExchangeGroupServerRole",
+               expected) == 1;
+  }));
 }
 
 TEST_P(PeerConnectionIntegrationTest,

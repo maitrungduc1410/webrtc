@@ -2153,6 +2153,33 @@ void PeerConnection::ReportFirstConnectUsageMetrics() {
               transport_infos[0].description.identity_fingerprint->algorithm,
               "sha-1"));
     }
+
+    // Read on the network thread, the DTLS information may not be updated yet.
+    network_thread()->PostTask(SafeTask(
+        network_thread_safety_, [this, mid = transport_infos[0].content_name] {
+          RTC_DCHECK_RUN_ON(network_thread());
+          scoped_refptr<DtlsTransport> dtls_transport =
+              transport_controller_->LookupDtlsTransportByMid_n(mid);
+          if (!dtls_transport) {
+            return;
+          }
+          DtlsTransportInformation info = dtls_transport->Information();
+          int ssl_group_id = info.ssl_group_id().value_or(0);
+          if (info.role() && ssl_group_id != 0) {
+            switch (*info.role()) {
+              case DtlsTransportTlsRole::kClient:
+                RTC_HISTOGRAM_ENUMERATION_SPARSE(
+                    "WebRTC.PeerConnection.DtlsKeyExchangeGroupClientRole",
+                    ssl_group_id, kSslGroupIdMaxValue);
+                break;
+              case DtlsTransportTlsRole::kServer:
+                RTC_HISTOGRAM_ENUMERATION_SPARSE(
+                    "WebRTC.PeerConnection.DtlsKeyExchangeGroupServerRole",
+                    ssl_group_id, kSslGroupIdMaxValue);
+                break;
+            }
+          }
+        }));
   }
 
   // Record RtcpMuxPolicy setting.

@@ -51,6 +51,9 @@ constexpr int kSrtpCryptoSuiteMaxValue = 0xFFFF;
 constexpr int kSslSignatureAlgorithmUnknown = 0;
 constexpr int kSslSignatureAlgorithmMaxValue = 0xFFFF;
 
+// Constants for SSL key exchange groups.
+constexpr int kSslGroupIdMaxValue = 0xFFFF;
+
 // Names of SRTP profiles listed above.
 // 128-bit AES with 80-bit SHA-1 HMAC.
 extern const char kCsAesCm128HmacSha1_80[];
