@@ -11,6 +11,7 @@
 #include "api/video/video_frame.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <utility>
@@ -304,19 +305,20 @@ TYPED_TEST_SUITE_P(TestPlanarYuvBuffer);
 template <class T>
 scoped_refptr<T> CreateAndFillBuffer() {
   auto buf = T::Create(20, 10);
-  memset(buf->MutableDataY(), 1, 200);
+  constexpr size_t kSampleSize = sizeof(*buf->MutableDataY());
+  memset(buf->MutableDataY(), 1, 200 * kSampleSize);
 
   if (buf->type() == VideoFrameBuffer::Type::kI444 ||
       buf->type() == VideoFrameBuffer::Type::kI410) {
-    memset(buf->MutableDataU(), 2, 200);
-    memset(buf->MutableDataV(), 3, 200);
+    memset(buf->MutableDataU(), 2, 200 * kSampleSize);
+    memset(buf->MutableDataV(), 3, 200 * kSampleSize);
   } else if (buf->type() == VideoFrameBuffer::Type::kI422 ||
              buf->type() == VideoFrameBuffer::Type::kI210) {
-    memset(buf->MutableDataU(), 2, 100);
-    memset(buf->MutableDataV(), 3, 100);
+    memset(buf->MutableDataU(), 2, 100 * kSampleSize);
+    memset(buf->MutableDataV(), 3, 100 * kSampleSize);
   } else {
-    memset(buf->MutableDataU(), 2, 50);
-    memset(buf->MutableDataV(), 3, 50);
+    memset(buf->MutableDataU(), 2, 50 * kSampleSize);
+    memset(buf->MutableDataV(), 3, 50 * kSampleSize);
   }
 
   return buf;
