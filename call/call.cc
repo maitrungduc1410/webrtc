@@ -11,6 +11,7 @@
 #include "call/call.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -23,6 +24,8 @@
 #include <vector>
 
 #include "absl/base/nullability.h"
+#include "absl/cleanup/cleanup.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/functional/bind_front.h"
 #include "absl/strings/string_view.h"
 #include "api/adaptation/resource.h"
@@ -46,6 +49,7 @@
 #include "api/video/timing/video_jitter_timing_factory.h"
 #include "api/video/timing/video_jitter_timing_interface.h"
 #include "api/video/video_stream_encoder_settings.h"
+#include "api/video_codecs/video_encoder_factory.h"
 #include "audio/audio_receive_stream.h"
 #include "audio/audio_send_stream.h"
 #include "audio/audio_state.h"
@@ -56,6 +60,7 @@
 #include "call/flexfec_receive_stream_impl.h"
 #include "call/packet_receiver.h"
 #include "call/receive_stream.h"
+#include "call/retired_queue_tracker.h"
 #include "call/rtp_config.h"
 #include "call/rtp_stream_receiver_controller.h"
 #include "call/rtp_transport_controller_send.h"
@@ -79,6 +84,7 @@
 #include "rtc_base/checks.h"
 #include "rtc_base/copy_on_write_buffer.h"
 #include "rtc_base/cpu_info.h"
+#include "rtc_base/event.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/network/sent_packet.h"
 #include "rtc_base/strings/string_builder.h"
@@ -97,6 +103,10 @@
 #include "video/video_send_stream_impl.h"
 
 namespace webrtc {
+
+namespace internal {
+class Call;
+}  // namespace internal
 
 namespace {
 
@@ -155,6 +165,62 @@ std::unique_ptr<VideoJitterTimingInterface> MaybeCreateVideoJitterTiming(
   }
   return nullptr;  // DefaultVideoJitterTiming will be used.
 }
+
+// Owns encoder queues returned by asynchronous VideoStreamEncoder stops until
+// they have drained, together with any encoder factory that must outlive them,
+// and tracks drain progress so that new streams can defer attaching their
+// source and forwarding bitrate updates until previously retired encoders have
+// been released. May be constructed on any thread; must be used and destroyed
+// on `owner`.
+// Methods are defined after internal::Call so OnDrained() can invoke
+// internal::Call::OnEncoderQueuesDrained().
+class RetiredEncoderQueues {
+ public:
+  // Calls `call.OnEncoderQueuesDrained()` on `owner` each time a retired queue
+  // has drained and has been deleted, but not once destruction has started.
+  RetiredEncoderQueues(TaskQueueBase& owner, internal::Call& call);
+  RetiredEncoderQueues(const RetiredEncoderQueues&) = delete;
+  RetiredEncoderQueues& operator=(const RetiredEncoderQueues&) = delete;
+  ~RetiredEncoderQueues();
+
+  // Takes ownership of `queue` (if non-null) and deletes it on `owner` once
+  // the tasks already posted to it have run. Keeps `keep_alive` (if non-null)
+  // alive until `queue` and every previously retired queue have drained and
+  // been deleted (or destroys it immediately if no queue is draining).
+  void Retire(std::unique_ptr<TaskQueueBase, TaskQueueDeleter> queue,
+              std::unique_ptr<VideoEncoderFactory> keep_alive);
+
+  // Returns the set of queues currently retiring, or nullopt if none are.
+  std::optional<RetiredQueueTracker::Retiring> CurrentlyRetiring() const;
+
+  // Cancels pending drain notifications, blocks until the tasks already posted
+  // to every retired queue have run, and deletes the queues before releasing
+  // any pending keep-alive factories. Queues are flushed before they are
+  // deleted because some TaskQueueBase::Delete() implementations (such as
+  // Chromium's WebRtcTaskQueue) cancel queued-but-unstarted tasks rather than
+  // running them.
+  void Flush();
+
+ private:
+  struct PendingFactoryKeepAlive {
+    RetiredQueueTracker::Retiring retiring;
+    std::unique_ptr<VideoEncoderFactory> factory;
+  };
+
+  void OnDrained(RetiredQueueTracker::QueueId id);
+
+  TaskQueueBase& owner_;
+  internal::Call& call_;
+  RetiredQueueTracker tracker_ RTC_GUARDED_BY(owner_);
+  // Declared before `queues_` so member destruction deletes all queues before
+  // any keep-alive factory.
+  std::vector<PendingFactoryKeepAlive> pending_factory_keep_alives_
+      RTC_GUARDED_BY(owner_);
+  absl::flat_hash_map<RetiredQueueTracker::QueueId,
+                      std::unique_ptr<TaskQueueBase, TaskQueueDeleter>>
+      queues_ RTC_GUARDED_BY(owner_);
+  ScopedTaskSafety safety_;
+};
 
 }  // namespace
 
@@ -236,6 +302,10 @@ class Call final : public webrtc::Call,
       EncoderSwitchRequestCallback encoder_switch_request_callback,
       std::unique_ptr<FecController> fec_controller) override;
   void DestroyVideoSendStream(webrtc::VideoSendStream* send_stream) override;
+  void DestroyVideoSendStreamWithKeepAlive(
+      webrtc::VideoSendStream* send_stream,
+      absl_nullable std::unique_ptr<VideoEncoderFactory>
+          encoder_factory_keep_alive) override;
 
   webrtc::VideoReceiveStreamInterface* CreateVideoReceiveStream(
       webrtc::VideoReceiveStreamInterface::Config configuration) override;
@@ -360,6 +430,11 @@ class Call final : public webrtc::Call,
   // callbacks have been registered.
   void EnsureStarted() RTC_RUN_ON(network_thread_);
 
+  // Called by `retired_encoder_queues_` each time a retired encoder queue has
+  // drained.
+  friend class webrtc::RetiredEncoderQueues;
+  void OnEncoderQueuesDrained(RetiredQueueTracker::Drained drained_so_far);
+
   const Environment env_;
   TaskQueueBase* const network_thread_;
   const ScopedTaskSafety task_safety_;
@@ -425,11 +500,97 @@ class Call final : public webrtc::Call,
 
   std::optional<SentPacketInfo> last_sent_packet_
       RTC_GUARDED_BY(network_thread_);
+  // Encoder queues retired by asynchronous VideoStreamEncoder stops, owned
+  // until they have drained.
+  RetiredEncoderQueues retired_encoder_queues_;
   // Declared last since it will issue callbacks from a task queue. Declaring it
   // last ensures that it is destroyed first and any running tasks are finished.
   const std::unique_ptr<RtpTransportControllerSendInterface> transport_send_;
 };
 }  // namespace internal
+
+RetiredEncoderQueues::RetiredEncoderQueues(TaskQueueBase& owner,
+                                           internal::Call& call)
+    : owner_(owner),
+      call_(call),
+      safety_(PendingTaskSafetyFlag::CreateAttachedToTaskQueue(/*alive=*/true,
+                                                               &owner_)) {}
+
+RetiredEncoderQueues::~RetiredEncoderQueues() {
+  Flush();
+}
+
+void RetiredEncoderQueues::Retire(
+    std::unique_ptr<TaskQueueBase, TaskQueueDeleter> queue,
+    std::unique_ptr<VideoEncoderFactory> keep_alive) {
+  RTC_DCHECK_RUN_ON(&owner_);
+  if (queue != nullptr) {
+    TaskQueueBase* raw_queue = queue.get();
+    const RetiredQueueTracker::QueueId id = tracker_.BeginDraining();
+    auto [it, inserted] = queues_.emplace(id, std::move(queue));
+    RTC_DCHECK(inserted);
+
+    raw_queue->PostTask([this, id, owner = &owner_, safety = safety_.flag()] {
+      owner->PostTask(SafeTask(safety, [this, id] { OnDrained(id); }));
+    });
+  }
+  if (keep_alive != nullptr) {
+    if (const std::optional<RetiredQueueTracker::Retiring> retiring =
+            tracker_.CurrentlyRetiring()) {
+      pending_factory_keep_alives_.push_back(PendingFactoryKeepAlive{
+          .retiring = *retiring, .factory = std::move(keep_alive)});
+    }
+  }
+}
+
+std::optional<RetiredQueueTracker::Retiring>
+RetiredEncoderQueues::CurrentlyRetiring() const {
+  RTC_DCHECK_RUN_ON(&owner_);
+  return tracker_.CurrentlyRetiring();
+}
+
+void RetiredEncoderQueues::Flush() {
+  RTC_DCHECK_RUN_ON(&owner_);
+  if (queues_.empty()) {
+    return;
+  }
+  safety_.reset(PendingTaskSafetyFlag::CreateAttachedToTaskQueue(/*alive=*/true,
+                                                                 &owner_));
+  std::vector<Event> flush_events(queues_.size());
+  size_t index = 0;
+  for (auto& [id, queue] : queues_) {
+    Event* flush_event = &flush_events[index++];
+    // absl::Cleanup ensures Wait() cannot deadlock if the queue drops posted
+    // tasks without executing them (e.g. during ThreadPool shutdown).
+    absl::Cleanup set_event = [flush_event] { flush_event->Set(); };
+    queue->PostTask([set_event = std::move(set_event)] {});
+  }
+  for (Event& flush_event : flush_events) {
+    flush_event.Wait(Event::kForever);
+  }
+  while (!queues_.empty()) {
+    auto node = queues_.extract(queues_.begin());
+    tracker_.EndDraining(node.key());
+  }
+  pending_factory_keep_alives_.clear();
+}
+
+void RetiredEncoderQueues::OnDrained(RetiredQueueTracker::QueueId id) {
+  RTC_DCHECK_RUN_ON(&owner_);
+  {
+    auto node = queues_.extract(id);
+    RTC_DCHECK(node);
+    // Destroy the drained queue before releasing any keep-alive factories or
+    // notifying `call_` below.
+  }
+  tracker_.EndDraining(id);
+  const RetiredQueueTracker::Drained drained_so_far = tracker_.DrainedSoFar();
+  std::erase_if(pending_factory_keep_alives_,
+                [drained_so_far](const PendingFactoryKeepAlive& entry) {
+                  return drained_so_far.Includes(entry.retiring);
+                });
+  call_.OnEncoderQueuesDrained(drained_so_far);
+}
 
 std::string Call::Stats::ToString(int64_t time_ms) const {
   StringBuilder ss;
@@ -641,6 +802,7 @@ Call::Call(CallConfig config,
                                         transport_send->packet_router())),
       video_send_delay_stats_(new SendDelayStats(&env_.clock())),
       start_of_call_(env_.clock().CurrentTime()),
+      retired_encoder_queues_(*network_thread_, *this),
       transport_send_(std::move(transport_send)) {
   RTC_DCHECK(network_thread_);
 
@@ -658,6 +820,7 @@ Call::~Call() {
   RTC_CHECK(video_receive_streams_.empty());
   RTC_CHECK(audio_receiver_controller_.IsEmpty());
   RTC_CHECK(video_receiver_controller_.IsEmpty());
+  retired_encoder_queues_.Flush();
 
   if (is_started_) {
     receive_side_cc_periodic_task_.Stop();
@@ -837,13 +1000,16 @@ webrtc::VideoSendStream* Call::CreateVideoSendStream(
   // Copy ssrcs from `config` since `config` is moved.
   std::vector<uint32_t> ssrcs = config.rtp.ssrcs;
 
+  const std::optional<RetiredQueueTracker::Retiring> retiring_encoders =
+      retired_encoder_queues_.CurrentlyRetiring();
+
   VideoSendStreamImpl* send_stream = new VideoSendStreamImpl(
       env_, num_cpu_cores_, call_stats_->AsRtcpRttStats(),
       transport_send_.get(), config_.encode_metronome, bitrate_allocator_.get(),
       video_send_delay_stats_.get(), std::move(config),
       std::move(encoder_config), suspended_video_send_ssrcs_,
       suspended_video_payload_states_, std::move(fec_controller),
-      std::move(encoder_switch_request_callback));
+      std::move(encoder_switch_request_callback), retiring_encoders);
 
   for (uint32_t ssrc : ssrcs) {
     RTC_DCHECK(video_send_ssrcs_.find(ssrc) == video_send_ssrcs_.end());
@@ -879,6 +1045,14 @@ webrtc::VideoSendStream* Call::CreateVideoSendStream(
 }
 
 void Call::DestroyVideoSendStream(webrtc::VideoSendStream* send_stream) {
+  DestroyVideoSendStreamWithKeepAlive(send_stream,
+                                      /*encoder_factory_keep_alive=*/nullptr);
+}
+
+void Call::DestroyVideoSendStreamWithKeepAlive(
+    webrtc::VideoSendStream* send_stream,
+    absl_nullable std::unique_ptr<VideoEncoderFactory>
+        encoder_factory_keep_alive) {
   TRACE_EVENT0("webrtc", "Call::DestroyVideoSendStream");
   RTC_DCHECK(send_stream != nullptr);
   RTC_DCHECK_RUN_ON(network_thread_);
@@ -904,10 +1078,9 @@ void Call::DestroyVideoSendStream(webrtc::VideoSendStream* send_stream) {
 
   VideoSendStreamImpl::RtpStateMap rtp_states;
   VideoSendStreamImpl::RtpPayloadStateMap rtp_payload_states;
-  // TODO(bugs.webrtc.org/587243728): Hand the retired queue to
-  // RetiredEncoderQueues once async drain plumbing lands in a follow-up CL.
-  RTC_CHECK(!send_stream_impl->StopPermanentlyAndGetRtpStates(
-      &rtp_states, &rtp_payload_states));
+  std::unique_ptr<TaskQueueBase, TaskQueueDeleter> retired_encoder_queue =
+      send_stream_impl->StopPermanentlyAndGetRtpStates(&rtp_states,
+                                                       &rtp_payload_states);
   for (const auto& kv : rtp_states) {
     suspended_video_send_ssrcs_[kv.first] = kv.second;
   }
@@ -919,6 +1092,21 @@ void Call::DestroyVideoSendStream(webrtc::VideoSendStream* send_stream) {
   // TODO(tommi): consider deleting on the same thread as runs
   // StopPermanentlyAndGetRtpStates.
   delete send_stream_impl;
+
+  retired_encoder_queues_.Retire(std::move(retired_encoder_queue),
+                                 std::move(encoder_factory_keep_alive));
+}
+
+void Call::OnEncoderQueuesDrained(RetiredQueueTracker::Drained drained_so_far) {
+  RTC_DCHECK_RUN_ON(network_thread_);
+  // Snapshot in case stream notifications mutate `video_send_streams_`.
+  const std::vector<VideoSendStreamImpl*> streams(video_send_streams_.begin(),
+                                                  video_send_streams_.end());
+  for (VideoSendStreamImpl* stream : streams) {
+    if (video_send_streams_.contains(stream)) {
+      stream->OnEncoderQueuesDrained(drained_so_far);
+    }
+  }
 }
 
 webrtc::VideoReceiveStreamInterface* Call::CreateVideoReceiveStream(

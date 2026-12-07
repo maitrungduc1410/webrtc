@@ -320,6 +320,7 @@ rtc_library("call") {
     ":bitrate_allocator",
     ":call_interfaces",
     ":receive_stream_interface",
+    ":retired_queue_tracker",
     ":rtp_interfaces",
     ":rtp_receiver",
     ":rtp_sender",
@@ -346,6 +347,7 @@ rtc_library("call") {
     "../api/video:video_stream_encoder",
     "../api/video/timing:video_jitter_timing_factory",
     "../api/video/timing:video_jitter_timing_interface",
+    "../api/video_codecs:video_codecs_api",
     "../audio",
     "../logging:rtc_event_audio",
     "../logging:rtc_event_rtp_rtcp",
@@ -363,6 +365,7 @@ rtc_library("call") {
     "../rtc_base:event_tracer",
     "../rtc_base:logging",
     "../rtc_base:macromagic",
+    "../rtc_base:rtc_event",
     "../rtc_base:safe_minmax",
     "../rtc_base:stringutils",
     "../rtc_base:threading",
@@ -379,6 +382,8 @@ rtc_library("call") {
     "../video/config:encoder_config",
     "adaptation:resource_adaptation",
     "//third_party/abseil-cpp/absl/base:nullability",
+    "//third_party/abseil-cpp/absl/cleanup",
+    "//third_party/abseil-cpp/absl/container:flat_hash_map",
     "//third_party/abseil-cpp/absl/functional:bind_front",
     "//third_party/abseil-cpp/absl/strings:string_view",
   ]
@@ -653,6 +658,7 @@ if (rtc_include_tests) {
     rtc_cc_test("call_unittest") {
       sources = [ "call_unittest.cc" ]
       deps = [
+        ":blocking_release_video_encoder",
         ":call",
         ":call_interfaces",
         ":video_receive_stream_api",
@@ -660,6 +666,7 @@ if (rtc_include_tests) {
         "../api:make_ref_counted",
         "../api:mock_audio_mixer",
         "../api:mock_video_codec_factory",
+        "../api:rtp_headers",
         "../api:rtp_parameters",
         "../api:scoped_refptr",
         "../api/adaptation:resource_adaptation_api",
@@ -671,6 +678,8 @@ if (rtc_include_tests) {
         "../api/units:time_delta",
         "../api/units:timestamp",
         "../api/video:builtin_video_bitrate_allocator_factory",
+        "../api/video:video_bitrate_allocator_factory",
+        "../api/video:video_frame",
         "../api/video_codecs:video_codecs_api",
         "../audio",
         "../logging:mocks",
@@ -678,6 +687,7 @@ if (rtc_include_tests) {
         "../modules/audio_device:mock_audio_device",
         "../modules/audio_processing:mocks",
         "../modules/rtp_rtcp:rtp_rtcp_format",
+        "../rtc_base:rtc_event",
         "../test:audio_codec_mocks",
         "../test:create_test_environment",
         "../test:fake_video_codecs",
@@ -1054,6 +1064,20 @@ if (rtc_include_tests) {
       "../test:run_loop",
       "../test:test_support",
       "//third_party/abseil-cpp/absl/strings:string_view",
+    ]
+  }
+
+  rtc_source_set("blocking_release_video_encoder") {
+    testonly = true
+    sources = [ "test/blocking_release_video_encoder.h" ]
+    deps = [
+      "../api:make_ref_counted",
+      "../api:scoped_refptr",
+      "../api/environment",
+      "../api/video:video_frame",
+      "../api/video_codecs:video_codecs_api",
+      "../rtc_base:rtc_event",
+      "../test:fake_video_codecs",
     ]
   }
 

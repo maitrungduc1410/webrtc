@@ -95,6 +95,12 @@ class Call {
       VideoEncoderConfig encoder_config,
       EncoderSwitchRequestCallback encoder_switch_request_callback,
       std::unique_ptr<FecController> fec_controller) = 0;
+  // Destroys `send_stream`. When asynchronous encoder shutdown is enabled,
+  // `send_stream`'s encoder may continue releasing asynchronously until
+  // `~Call()` flushes retired queues, so `VideoSendStream::Config`'s
+  // `encoder_settings.encoder_factory` and `bitrate_allocator_factory` must
+  // outlive this `Call` unless ownership of an override factory is transferred
+  // via `DestroyVideoSendStreamWithKeepAlive()`.
   virtual void DestroyVideoSendStream(VideoSendStream* send_stream) = 0;
   // Destroys `send_stream` and keeps `encoder_factory_keep_alive` alive until
   // asynchronous encoder shutdown has completed for `send_stream` and all

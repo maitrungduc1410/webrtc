@@ -11,6 +11,7 @@
 #include "media/engine/webrtc_video_engine.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -26,6 +27,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/container/inlined_vector.h"
 #include "absl/strings/match.h"
 #include "absl/strings/string_view.h"
@@ -90,6 +92,7 @@
 #include "call/call_config.h"
 #include "call/flexfec_receive_stream.h"
 #include "call/sframe_options.h"
+#include "call/test/blocking_release_video_encoder.h"
 #include "call/video_receive_stream.h"
 #include "call/video_send_stream.h"
 #include "common_video/include/quality_limitation_reason.h"
@@ -124,6 +127,7 @@
 #include "rtc_base/checks.h"
 #include "rtc_base/copy_on_write_buffer.h"
 #include "rtc_base/dscp.h"
+#include "rtc_base/event.h"
 #include "rtc_base/experiments/min_video_bitrate_experiment.h"
 #include "rtc_base/numerics/safe_conversions.h"
 #include "rtc_base/socket.h"
@@ -1864,8 +1868,8 @@ TEST_F(WebRtcVideoChannelEncodedFrameCallbackTest, DoesNotDecodeWhenDisabled) {
 
 class WebRtcVideoChannelBaseTest : public ::testing::Test {
  protected:
-  WebRtcVideoChannelBaseTest()
-      : field_trials_(CreateTestFieldTrials()),
+  explicit WebRtcVideoChannelBaseTest(absl::string_view field_trials = "")
+      : field_trials_(CreateTestFieldTrials(field_trials)),
         env_(CreateTestEnvironment({.field_trials = field_trials_.CreateCopy(),
                                     .time = &time_controller_})),
         video_bitrate_allocator_factory_(
@@ -2091,10 +2095,13 @@ class WebRtcVideoChannelBaseTest : public ::testing::Test {
 
   FieldTrials field_trials_;
   Environment env_;
-  std::unique_ptr<Call> call_;
   std::unique_ptr<VideoBitrateAllocatorFactory>
       video_bitrate_allocator_factory_;
   std::unique_ptr<WebRtcVideoEngine> engine_;
+  // Declared after `video_bitrate_allocator_factory_` and `engine_` because
+  // `~Call()` flushes retired encoder queues whose encoders may still reference
+  // their non-override factories during asynchronous shutdown.
+  std::unique_ptr<Call> call_;
 
   std::unique_ptr<FakeFrameSource> frame_source_;
   std::unique_ptr<FrameForwarder> frame_forwarder_;
@@ -10490,6 +10497,259 @@ TEST_F(WebRtcVideoChannelBaseTest,
 
   send_channel_->ResetEncoderFactoryOverride(kSsrc);
   EXPECT_FALSE(second_factory_alive);
+}
+
+class WebRtcVideoChannelAsyncStopTest : public WebRtcVideoChannelBaseTest {
+ protected:
+  WebRtcVideoChannelAsyncStopTest()
+      : WebRtcVideoChannelBaseTest(
+            "WebRTC-VideoStreamEncoderAsyncStop/Enabled/") {}
+
+  TrackingVideoEncoderFactory* SetUpOverrideFactory(bool* factory_alive) {
+    EXPECT_TRUE(SetDefaultCodec());
+    EXPECT_TRUE(SetSend(true));
+
+    auto override_factory =
+        std::make_unique<TrackingVideoEncoderFactory>(factory_alive);
+    TrackingVideoEncoderFactory* override_factory_ptr = override_factory.get();
+    EXPECT_TRUE(send_channel_->SetEncoderFactoryOverride(
+        kSsrc, std::move(override_factory)));
+    // Let previously retired encoder queues drain so that the recreated stream
+    // attaches its deferred video source.
+    time_controller_.AdvanceTime(TimeDelta::Zero());
+
+    SendFrame();
+    EXPECT_GT(override_factory_ptr->GetNumCreatedEncoders(), 0);
+    EXPECT_FALSE(override_factory_ptr->encoders().empty());
+    return override_factory_ptr;
+  }
+};
+
+TEST_F(WebRtcVideoChannelAsyncStopTest,
+       ReplaceEncoderFactoryOverrideOutlivesAsyncEncoderShutdown) {
+  bool first_factory_alive = true;
+  SetUpOverrideFactory(&first_factory_alive);
+
+  // Replacing the override hands `first_factory` to
+  // Call::DestroyVideoSendStreamWithKeepAlive() so it stays alive until the
+  // retired encoder queue finishes draining.
+  auto second_factory = std::make_unique<FakeWebRtcVideoEncoderFactory>();
+  second_factory->AddSupportedVideoCodecType("VP8");
+  ASSERT_TRUE(send_channel_->SetEncoderFactoryOverride(
+      kSsrc, std::move(second_factory)));
+  EXPECT_TRUE(first_factory_alive);
+
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(first_factory_alive);
+}
+
+TEST_F(WebRtcVideoChannelAsyncStopTest,
+       RemoveSendStreamEncoderFactoryOverrideOutlivesAsyncEncoderShutdown) {
+  bool factory_alive = true;
+  SetUpOverrideFactory(&factory_alive);
+
+  // Destroying the stream (~WebRtcVideoSendStream) hands `override_factory` to
+  // Call::DestroyVideoSendStreamWithKeepAlive() so it stays alive until the
+  // retired encoder queue finishes draining.
+  EXPECT_TRUE(send_channel_->RemoveSendStream(kSsrc));
+  EXPECT_TRUE(factory_alive);
+
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(factory_alive);
+}
+
+TEST_F(WebRtcVideoChannelAsyncStopTest,
+       ResetEncoderFactoryOverrideOutlivesAsyncEncoderShutdown) {
+  bool factory_alive = true;
+  SetUpOverrideFactory(&factory_alive);
+
+  // Resetting the override hands it to
+  // Call::DestroyVideoSendStreamWithKeepAlive() so it stays alive until the
+  // retired encoder queue finishes draining.
+  send_channel_->ResetEncoderFactoryOverride(kSsrc);
+  EXPECT_TRUE(factory_alive);
+
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(factory_alive);
+}
+
+TEST(WebRtcVideoEngineAsyncStopTest,
+     SingleInstanceEncoderFactoryAcrossRecreateWebRtcStream) {
+  test::RunLoop main_loop;
+  Environment env = CreateTestEnvironment(
+      {.field_trials = "WebRTC-VideoStreamEncoderAsyncStop/Enabled/"});
+
+  Event encoder1_init_done;
+  Event encoder1_release_started;
+  Event unblock_encoder1_release;
+  Event encoder2_init_done(/*manual_reset=*/true, /*initially_signaled=*/false);
+  std::atomic<int> created_count{0};
+  std::atomic<int> live_encoders{0};
+  std::atomic<int> max_live_encoders{0};
+
+  class CountingBlockingEncoder final
+      : public test::BlockingReleaseVideoEncoder {
+   public:
+    CountingBlockingEncoder(const Environment& env,
+                            Events events,
+                            std::atomic<int>* live_encoders,
+                            test::RunLoop* quit_on_init)
+        : test::BlockingReleaseVideoEncoder(env, events),
+          live_encoders_(live_encoders),
+          quit_on_init_(quit_on_init) {}
+
+    ~CountingBlockingEncoder() override { --(*live_encoders_); }
+
+    int32_t InitEncode(const VideoCodec* config,
+                       const Settings& settings) override {
+      int32_t res =
+          test::BlockingReleaseVideoEncoder::InitEncode(config, settings);
+      if (quit_on_init_ != nullptr) {
+        quit_on_init_->PostTask([loop = quit_on_init_] { loop->Quit(); });
+      }
+      return res;
+    }
+
+   private:
+    std::atomic<int>* const live_encoders_;
+    test::RunLoop* const quit_on_init_;
+  };
+
+  class SingleInstanceBlockingEncoderFactory final
+      : public VideoEncoderFactory {
+   public:
+    SingleInstanceBlockingEncoderFactory(test::RunLoop* main_loop,
+                                         Event* encoder1_init_done,
+                                         Event* encoder1_release_started,
+                                         Event* unblock_encoder1_release,
+                                         Event* encoder2_init_done,
+                                         std::atomic<int>* created_count,
+                                         std::atomic<int>* live_encoders,
+                                         std::atomic<int>* max_live_encoders)
+        : main_loop_(main_loop),
+          encoder1_init_done_(encoder1_init_done),
+          encoder1_release_started_(encoder1_release_started),
+          unblock_encoder1_release_(unblock_encoder1_release),
+          encoder2_init_done_(encoder2_init_done),
+          created_count_(created_count),
+          live_encoders_(live_encoders),
+          max_live_encoders_(max_live_encoders) {}
+
+    std::vector<SdpVideoFormat> GetSupportedFormats() const override {
+      return {SdpVideoFormat::VP8()};
+    }
+
+    std::unique_ptr<VideoEncoder> Create(
+        const Environment& env,
+        const SdpVideoFormat& /*format*/) override {
+      const int live = ++(*live_encoders_);
+      int prev_max = max_live_encoders_->load();
+      while (live > prev_max &&
+             !max_live_encoders_->compare_exchange_weak(prev_max, live)) {
+      }
+      if (++(*created_count_) == 1) {
+        return std::make_unique<CountingBlockingEncoder>(
+            env,
+            test::BlockingReleaseVideoEncoder::Events{
+                .init_done = encoder1_init_done_,
+                .release_started = encoder1_release_started_,
+                .unblock_release = unblock_encoder1_release_},
+            live_encoders_, main_loop_);
+      }
+      return std::make_unique<CountingBlockingEncoder>(
+          env,
+          test::BlockingReleaseVideoEncoder::Events{.init_done =
+                                                        encoder2_init_done_},
+          live_encoders_, main_loop_);
+    }
+
+   private:
+    test::RunLoop* const main_loop_;
+    Event* const encoder1_init_done_;
+    Event* const encoder1_release_started_;
+    Event* const unblock_encoder1_release_;
+    Event* const encoder2_init_done_;
+    std::atomic<int>* const created_count_;
+    std::atomic<int>* const live_encoders_;
+    std::atomic<int>* const max_live_encoders_;
+  };
+
+  class RefreshFrameForwarder : public FrameForwarder {
+   public:
+    void SendFrame() {
+      next_timestamp_ms_ += 33;
+      IncomingCapturedFrame(
+          test::CreateBlackVideoFrame(320, 240, next_timestamp_ms_));
+    }
+
+    void RequestRefreshFrame() override { SendFrame(); }
+
+   private:
+    int64_t next_timestamp_ms_ = 1000;
+  };
+
+  std::unique_ptr<VideoBitrateAllocatorFactory> bitrate_allocator_factory =
+      CreateBuiltinVideoBitrateAllocatorFactory();
+  WebRtcVideoEngine engine(
+      std::make_unique<
+          VideoEncoderFactoryTemplate<LibvpxVp8EncoderTemplateAdapter>>(),
+      std::make_unique<
+          VideoDecoderFactoryTemplate<LibvpxVp8DecoderTemplateAdapter>>(),
+      env.field_trials());
+  FakeNetworkInterface network_interface(env);
+  RefreshFrameForwarder frame_forwarder;
+  std::unique_ptr<Call> call =
+      Call::Create(CallConfig::CreateSingleThreaded(env));
+  call->SignalChannelNetworkState(MediaType::VIDEO, kNetworkUp);
+  // Ensure `~Call()` cannot deadlock in `RetiredEncoderQueues::Flush()` if an
+  // assertion returns early while `encoder1` is blocked in `Release()`.
+  absl::Cleanup unblock_on_exit = [&] { unblock_encoder1_release.Set(); };
+  MediaConfig media_config;
+  media_config.video.enable_cpu_adaptation = false;
+  std::unique_ptr<VideoMediaSendChannelInterface> send_channel =
+      engine.CreateSendChannel(env, call.get(), media_config, VideoOptions(),
+                               CryptoOptions(),
+                               bitrate_allocator_factory.get());
+  send_channel->SetInterface(&network_interface);
+  send_channel->OnReadyToSend(true);
+
+  VideoSenderParameters parameters;
+  parameters.codecs = engine.LegacySendCodecs();
+  EXPECT_TRUE(send_channel->SetSenderParameters(parameters));
+  EXPECT_TRUE(send_channel->AddSendStream(StreamParams::CreateLegacy(kSsrc)));
+  EXPECT_TRUE(send_channel->SetVideoSend(kSsrc, nullptr, &frame_forwarder));
+  send_channel->SetSend(true);
+
+  EXPECT_TRUE(send_channel->SetEncoderFactoryOverride(
+      kSsrc, std::make_unique<SingleInstanceBlockingEncoderFactory>(
+                 &main_loop, &encoder1_init_done, &encoder1_release_started,
+                 &unblock_encoder1_release, &encoder2_init_done, &created_count,
+                 &live_encoders, &max_live_encoders)));
+
+  main_loop.RunFor(TimeDelta::Seconds(5));
+  ASSERT_TRUE(encoder1_init_done.Wait(TimeDelta::Zero()));
+
+  // Trigger RecreateWebRtcStream() while encoder1 blocks in Release(), feed a
+  // frame during drain, then unblock encoder1 and verify RecreateWebRtcStream()
+  // never had two live encoders simultaneously.
+  send_channel->SetEncoderSelector(kSsrc, nullptr);
+  ASSERT_TRUE(encoder1_release_started.Wait(TimeDelta::Seconds(5)));
+  frame_forwarder.SendFrame();
+  main_loop.Flush();
+
+  unblock_encoder1_release.Set();
+  main_loop.RunFor(TimeDelta::Seconds(5));
+  EXPECT_TRUE(encoder2_init_done.Wait(TimeDelta::Zero()));
+  EXPECT_EQ(created_count.load(), 2);
+  EXPECT_EQ(max_live_encoders.load(), 1);
+  EXPECT_EQ(live_encoders.load(), 1);
+
+  EXPECT_TRUE(send_channel->SetVideoSend(kSsrc, nullptr, nullptr));
+  send_channel->SetSend(false);
+  send_channel->SetInterface(nullptr);
+  send_channel.reset();
+  call.reset();
+  main_loop.Flush();
 }
 
 TEST_F(WebRtcVideoChannelTest, ScaleResolutionDownToSinglecast) {
