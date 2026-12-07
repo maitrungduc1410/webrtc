@@ -1973,7 +1973,10 @@ WebRtcVideoSendChannel::WebRtcVideoSendStream::WebRtcVideoSendStream(
 
 WebRtcVideoSendChannel::WebRtcVideoSendStream::~WebRtcVideoSendStream() {
   if (stream_ != nullptr) {
-    call_->DestroyVideoSendStream(stream_);
+    // Transfer ownership of any override factory so it outlives asynchronous
+    // encoder shutdown on a retired encoder queue.
+    call_->DestroyVideoSendStreamWithKeepAlive(
+        stream_, std::move(encoder_factory_override_));
   }
 }
 
@@ -2345,8 +2348,8 @@ void WebRtcVideoSendChannel::WebRtcVideoSendStream::SetEncoderFactoryOverride(
     absl_nonnull std::unique_ptr<VideoEncoderFactory> encoder_factory) {
   RTC_DCHECK_RUN_ON(&thread_checker_);
 
-  // Keep any previous override alive until RecreateWebRtcStream() has
-  // destroyed the old VideoSendStream, which holds a raw pointer to it.
+  // Hand the previous override to Call::DestroyVideoSendStreamWithKeepAlive()
+  // so it outlives the old stream's encoder.
   std::unique_ptr<VideoEncoderFactory> old_encoder_factory =
       std::exchange(encoder_factory_override_, std::move(encoder_factory));
 
@@ -2354,7 +2357,7 @@ void WebRtcVideoSendChannel::WebRtcVideoSendStream::SetEncoderFactoryOverride(
     RTC_LOG(LS_INFO)
         << "RecreateWebRtcStream (send) because of SetEncoderFactory, ssrc="
         << parameters_.config.rtp.ssrcs[0];
-    RecreateWebRtcStream();
+    RecreateWebRtcStream(std::move(old_encoder_factory));
   }
 }
 
@@ -2365,8 +2368,8 @@ void WebRtcVideoSendChannel::WebRtcVideoSendStream::
   if (!encoder_factory_override_) {
     return;
   }
-  // Keep the override alive until RecreateWebRtcStream() has destroyed the old
-  // VideoSendStream, which holds a raw pointer to it.
+  // Hand the override to Call::DestroyVideoSendStreamWithKeepAlive() so it
+  // outlives the old stream's encoder.
   std::unique_ptr<VideoEncoderFactory> old_encoder_factory =
       std::exchange(encoder_factory_override_, nullptr);
 
@@ -2374,7 +2377,7 @@ void WebRtcVideoSendChannel::WebRtcVideoSendStream::
     RTC_LOG(LS_INFO)
         << "RecreateWebRtcStream (send) because of ResetEncoderFactory, ssrc="
         << parameters_.config.rtp.ssrcs[0];
-    RecreateWebRtcStream();
+    RecreateWebRtcStream(std::move(old_encoder_factory));
   }
 }
 
@@ -2813,7 +2816,8 @@ void WebRtcVideoSendChannel::WebRtcVideoSendStream::
     RecreateWebRtcStream();
 }
 
-void WebRtcVideoSendChannel::WebRtcVideoSendStream::RecreateWebRtcStream() {
+void WebRtcVideoSendChannel::WebRtcVideoSendStream::RecreateWebRtcStream(
+    std::unique_ptr<VideoEncoderFactory> old_encoder_factory) {
   RTC_DCHECK_RUN_ON(&thread_checker_);
 
   RTC_CHECK(parameters_.codec_settings);
@@ -2827,11 +2831,8 @@ void WebRtcVideoSendChannel::WebRtcVideoSendStream::RecreateWebRtcStream() {
   VideoSendStream::Config config = parameters_.config.Copy();
 
   if (encoder_factory_override_) {
-    // Passing the raw ptr is safe since the factory outlives `stream_`
-    // (~WebRtcVideoSendStream, SetEncoderFactoryOverride, and
-    // ResetEncoderFactoryOverride all destroy the old `stream_` before
-    // destroying the factory). The pointer will be stored in
-    // VideoSendStreamImpl and VideoStreamEncoder.
+    // Safe: the factory outlives every encoder using it; see
+    // `encoder_factory_override_`.
     config.encoder_settings.encoder_factory = encoder_factory_override_.get();
   }  // default factory is used if no override is set.
 
@@ -2874,7 +2875,8 @@ void WebRtcVideoSendChannel::WebRtcVideoSendStream::RecreateWebRtcStream() {
     // TODO: webrtc:40644448 - Make sure the stats are not updated between
     // GetStats and DestroyVideoSendStream.
     VideoSendStream::Stats stats = stream_->GetStats();
-    call_->DestroyVideoSendStream(stream_);
+    call_->DestroyVideoSendStreamWithKeepAlive(stream_,
+                                               std::move(old_encoder_factory));
     stream_ = call_->CreateVideoSendStream(
         std::move(config), parameters_.encoder_config.Copy(),
         std::move(encoder_switch_request_callback));

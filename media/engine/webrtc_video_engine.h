@@ -403,7 +403,11 @@ class WebRtcVideoSendChannel : public MediaChannelUtil,
     ConfigureVideoEncoderSettings(const Codec& codec);
     void SetCodec(const VideoCodecSettings& codec,
                   const std::vector<VideoCodecSettings>& codec_settings_list);
-    void RecreateWebRtcStream();
+    // Pass the previous `encoder_factory_override_` only when it is being
+    // replaced or cleared; otherwise leave it null because this stream retains
+    // ownership across the recreation.
+    void RecreateWebRtcStream(
+        std::unique_ptr<VideoEncoderFactory> old_encoder_factory = nullptr);
     VideoEncoderConfig CreateVideoEncoderConfig(const Codec& codec) const;
     void ReconfigureEncoder(SetParametersCallback callback);
 
@@ -443,7 +447,9 @@ class WebRtcVideoSendChannel : public MediaChannelUtil,
     const bool disable_automatic_resize_;
 
     // If set, this factory overrides the default video encoder factory used by
-    // this WebRtcVideoSendStream.
+    // this WebRtcVideoSendStream. Never overwrite or reset while `stream_` is
+    // non-null without handing the previous factory to RecreateWebRtcStream()
+    // (or Call::DestroyVideoSendStreamWithKeepAlive() on destruction).
     std::unique_ptr<VideoEncoderFactory> encoder_factory_override_
         RTC_GUARDED_BY(&thread_checker_);
   };

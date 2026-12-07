@@ -80,6 +80,7 @@ rtc_library("call_interfaces") {
     "../api/units:timestamp",
     "../api/video:video_stream_encoder",
     "../api/video/timing:video_jitter_timing_factory",
+    "../api/video_codecs:video_codecs_api",
     "../modules/async_audio_processing",
     "../modules/congestion_controller/rtp:congestion_controller_feedback_stats",
     "../modules/rtp_rtcp",

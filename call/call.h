@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 
+#include "absl/base/nullability.h"
 #include "absl/strings/string_view.h"
 #include "api/adaptation/resource.h"
 #include "api/fec_controller.h"
@@ -25,6 +26,7 @@
 #include "api/task_queue/task_queue_base.h"
 #include "api/transport/bitrate_settings.h"
 #include "api/video/video_stream_encoder_settings.h"
+#include "api/video_codecs/video_encoder_factory.h"
 #include "call/audio_receive_stream.h"
 #include "call/audio_send_stream.h"
 #include "call/call_config.h"
@@ -94,6 +96,16 @@ class Call {
       EncoderSwitchRequestCallback encoder_switch_request_callback,
       std::unique_ptr<FecController> fec_controller) = 0;
   virtual void DestroyVideoSendStream(VideoSendStream* send_stream) = 0;
+  // Destroys `send_stream` and keeps `encoder_factory_keep_alive` alive until
+  // asynchronous encoder shutdown has completed for `send_stream` and all
+  // previously destroyed video send streams (or destroys it immediately if no
+  // asynchronous shutdown is pending).
+  virtual void DestroyVideoSendStreamWithKeepAlive(
+      VideoSendStream* send_stream,
+      absl_nullable std::unique_ptr<VideoEncoderFactory>
+          encoder_factory_keep_alive) {
+    DestroyVideoSendStream(send_stream);
+  }
 
   virtual VideoReceiveStreamInterface* CreateVideoReceiveStream(
       VideoReceiveStreamInterface::Config configuration) = 0;
