@@ -685,10 +685,10 @@ Connection* TurnPort::CreateConnection(const Candidate& remote_candidate,
     return nullptr;
   }
 
-  // If the remote endpoint signaled us an mDNS candidate, we do not form a pair
-  // with the relay candidate to avoid IP leakage in the CreatePermission
-  // request.
-  if (IsMdnsHostname(remote_candidate.address().hostname())) {
+  // If the remote endpoint signaled us a candidate with a hostname, e.g. an
+  // mDNS name, we do not form a pair with the relay candidate to avoid leaking
+  // the resolved address in the CreatePermission request.
+  if (IsDnsHostname(remote_candidate.address().hostname())) {
     return nullptr;
   }
 

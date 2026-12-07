@@ -12,12 +12,11 @@
 
 #include <cstddef>
 
-#include "absl/strings/match.h"
 #include "absl/strings/string_view.h"
-#include "absl/strings/strip.h"
 #include "api/units/data_rate.h"
 #include "api/units/data_size.h"
 #include "api/units/time_delta.h"
+#include "rtc_base/ip_address.h"
 
 namespace webrtc {
 
@@ -45,18 +44,9 @@ const char CONNECTIONROLE_PASSIVE_STR[] = "passive";
 const char CONNECTIONROLE_ACTPASS_STR[] = "actpass";
 const char CONNECTIONROLE_HOLDCONN_STR[] = "holdconn";
 
-namespace {
-
-// RFC 6762, the .local pseudo-top-level domain used for mDNS names.
-constexpr absl::string_view kLocalTld = ".local";
-
-}  // namespace
-
-bool IsMdnsHostname(absl::string_view hostname) {
-  // Strip the trailing dot of a fully qualified name such as "name.local.".
-  // Only one dot is stripped, since "name.local.." is not a valid name.
-  absl::ConsumeSuffix(&hostname, ".");
-  return absl::EndsWithIgnoreCase(hostname, kLocalTld);
+bool IsDnsHostname(absl::string_view hostname) {
+  IPAddress ip;
+  return !hostname.empty() && !IPFromString(hostname, &ip);
 }
 
 // When the socket is unwritable, we will use 10 Kbps (ignoring IP+UDP headers)

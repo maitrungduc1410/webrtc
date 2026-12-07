@@ -15,33 +15,18 @@
 namespace webrtc {
 namespace {
 
-TEST(P2PConstantsTest, IsMdnsHostnameMatchesLocalDomain) {
-  EXPECT_TRUE(IsMdnsHostname("example.local"));
-  EXPECT_TRUE(IsMdnsHostname("a.b.local"));
-  EXPECT_TRUE(IsMdnsHostname("7dfcb6d2-d7af-4ddc-8b88-65d065f608e9.local"));
+TEST(P2PConstantsTest, IsDnsHostnameMatchesNames) {
+  EXPECT_TRUE(IsDnsHostname("example.org"));
+  EXPECT_TRUE(IsDnsHostname("example.org."));
+  EXPECT_TRUE(IsDnsHostname("example.local"));
+  EXPECT_TRUE(IsDnsHostname("localhost"));
 }
 
-TEST(P2PConstantsTest, IsMdnsHostnameMatchesFullyQualifiedName) {
-  EXPECT_TRUE(IsMdnsHostname("example.local."));
-}
-
-TEST(P2PConstantsTest, IsMdnsHostnameIsCaseInsensitive) {
-  EXPECT_TRUE(IsMdnsHostname("EXAMPLE.LOCAL"));
-  EXPECT_TRUE(IsMdnsHostname("example.Local"));
-  EXPECT_TRUE(IsMdnsHostname("Example.LoCaL."));
-}
-
-TEST(P2PConstantsTest, IsMdnsHostnameDoesNotMatchOtherNames) {
-  EXPECT_FALSE(IsMdnsHostname(""));
-  EXPECT_FALSE(IsMdnsHostname("."));
-  EXPECT_FALSE(IsMdnsHostname("local"));
-  EXPECT_FALSE(IsMdnsHostname("local."));
-  EXPECT_FALSE(IsMdnsHostname("examplelocal"));
-  EXPECT_FALSE(IsMdnsHostname("example.local.."));
-  EXPECT_FALSE(IsMdnsHostname("example.localhost"));
-  EXPECT_FALSE(IsMdnsHostname("example.local.org"));
-  EXPECT_FALSE(IsMdnsHostname("local.example.org"));
-  EXPECT_FALSE(IsMdnsHostname("1.2.3.4"));
+TEST(P2PConstantsTest, IsDnsHostnameDoesNotMatchIpLiterals) {
+  EXPECT_FALSE(IsDnsHostname(""));
+  EXPECT_FALSE(IsDnsHostname("1.2.3.4"));
+  EXPECT_FALSE(IsDnsHostname("::1"));
+  EXPECT_FALSE(IsDnsHostname("2001:db8::1"));
 }
 
 }  // namespace

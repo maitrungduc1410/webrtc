@@ -2408,9 +2408,9 @@ Candidate P2PTransportChannel::SanitizeLocalCandidate(
 Candidate P2PTransportChannel::SanitizeRemoteCandidate(
     const Candidate& c) const {
   RTC_DCHECK_RUN_ON(&network_thread_);
-  // If the remote endpoint signaled us an mDNS candidate, we assume it
-  // is supposed to be sanitized.
-  bool use_hostname_address = IsMdnsHostname(c.address().hostname());
+  // If the remote endpoint signaled us a candidate with a hostname, e.g. an
+  // mDNS name, the address it resolved to must not be exposed.
+  bool use_hostname_address = IsDnsHostname(c.address().hostname());
   // Remove the address for prflx remote candidates. See
   // https://w3c.github.io/webrtc-stats/#dom-rtcicecandidatestats.
   use_hostname_address |= c.is_prflx();

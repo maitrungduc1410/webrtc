@@ -39,11 +39,11 @@ extern const char CONNECTIONROLE_PASSIVE_STR[];
 extern const char CONNECTIONROLE_ACTPASS_STR[];
 extern const char CONNECTIONROLE_HOLDCONN_STR[];
 
-// Returns true if `hostname` is in the .local domain, i.e. if it is resolved
-// using mDNS. DNS names are case-insensitive and may be written in fully
-// qualified form, with a trailing dot, so e.g. "name.local", "NAME.LOCAL" and
-// "name.local." are all considered to be mDNS names.
-bool IsMdnsHostname(absl::string_view hostname);
+// Returns true if `hostname`, the hostname of a SocketAddress, is a name rather
+// than empty or an IP address literal. The resolved address of a remote
+// candidate that was signaled with a name must not be exposed, see
+// https://w3c.github.io/webrtc-pc/#dom-rtcicecandidate-address.
+bool IsDnsHostname(absl::string_view hostname);
 
 // Most of the following constants are the default values of IceConfig
 // paramters. See IceConfig for detailed definition.

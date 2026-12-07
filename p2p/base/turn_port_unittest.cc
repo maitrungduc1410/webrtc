@@ -2093,6 +2093,28 @@ TEST_F(TurnPortTest, TestTurnConnectionUsingSharedSocket) {
   TestTurnConnection(PROTO_UDP);
 }
 
+// A relay connection is not created to a remote candidate that was signaled
+// with a hostname, since that would send the resolved address to the TURN
+// server in a CreatePermission request.
+TEST_F(TurnPortTest, NoConnectionToHostnameCandidate) {
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnUdpProtoAddr);
+  PrepareTurnAndUdpPorts(PROTO_UDP);
+  const Candidate& udp_candidate = udp_port_->Candidates()[0];
+
+  for (absl::string_view hostname : {"example.org", "example.local"}) {
+    Candidate candidate = udp_candidate;
+    SocketAddress address(hostname, udp_candidate.address().port());
+    address.SetResolvedIP(udp_candidate.address().ipaddr());
+    candidate.set_address(address);
+    EXPECT_EQ(turn_port_->CreateConnection(candidate, Port::ORIGIN_MESSAGE),
+              nullptr)
+        << hostname;
+  }
+
+  EXPECT_NE(turn_port_->CreateConnection(udp_candidate, Port::ORIGIN_MESSAGE),
+            nullptr);
+}
+
 // Test that we can establish a TCP connection with TURN server.
 TEST_F(TurnPortTest, TestTurnTcpConnection) {
   turn_server_.AddInternalSocket(kTurnTcpIntAddr, PROTO_TCP);

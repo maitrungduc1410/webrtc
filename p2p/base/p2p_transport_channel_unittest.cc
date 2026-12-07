@@ -6062,6 +6062,49 @@ TEST_F(P2PTransportChannelTest, RemoteMdnsCandidatesSanitizedInStats) {
   DestroyChannels();
 }
 
+// Test that the address of a remote candidate with any hostname is concealed in
+// the candidate pair stats, while the address of a remote candidate signaled
+// with an IP address is not.
+TEST_F(P2PTransportChannelTest, RemoteHostnameCandidatesSanitizedInStats) {
+  ConfigureEndpoints(OPEN, OPEN, kOnlyLocalPorts, kOnlyLocalPorts);
+  GetEndpoint(0)->cd1().set_ch(CreateChannel(0, ICE_CANDIDATE_COMPONENT_DEFAULT,
+                                             kIceParams[0], kIceParams[1]));
+  ep1_ch1()->MaybeStartGathering();
+  ASSERT_THAT(MediumWait().Until([&] { return ep1_ch1()->gathering_state(); },
+                                 Eq(IceGatheringState::kIceGatheringComplete)),
+              IsRtcOk());
+  ASSERT_EQ(1u, ep1_ch1()->ports().size());
+
+  const std::vector<absl::string_view> hostnames = {
+      "example.org", "intranet.corp.", "localhost"};
+  int port = 1;
+  for (absl::string_view hostname : hostnames) {
+    Candidate candidate = CreateUdpCandidate(IceCandidateType::kHost, hostname,
+                                             port++, 0 /* priority */);
+    // Resolve the hostname to 1.1.1.1 and add the candidate with this address
+    // directly to simulate adding a remote candidate with name resolution.
+    SocketAddress resolved_address(candidate.address());
+    resolved_address.SetResolvedIP(0x1111);  // 1.1.1.1
+    candidate.set_address(resolved_address);
+    ep1_ch1()->AddRemoteCandidate(candidate);
+  }
+  ep1_ch1()->AddRemoteCandidate(CreateUdpCandidate(
+      IceCandidateType::kHost, "2.2.2.2", port, 0 /* priority */));
+
+  IceTransportStats ice_transport_stats;
+  ASSERT_TRUE(ep1_ch1()->GetStats(&ice_transport_stats));
+  ASSERT_EQ(hostnames.size() + 1, ice_transport_stats.connection_infos.size());
+  for (const auto& connection_info : ice_transport_stats.connection_infos) {
+    const SocketAddress& address = connection_info.remote_candidate.address();
+    if (address.port() == port) {
+      EXPECT_EQ(address.ipaddr().ToString(), "2.2.2.2");
+    } else {
+      EXPECT_TRUE(address.IsUnresolvedIP()) << address.hostname();
+    }
+  }
+  DestroyChannels();
+}
+
 class MockMdnsResponder : public MdnsResponderInterface {
  public:
   MOCK_METHOD(void,
