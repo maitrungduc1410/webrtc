@@ -1212,6 +1212,8 @@ RTCErrorOr<std::vector<Codec>> CodecVendor::GetNegotiatedCodecsForOffer(
   std::string mid = media_description_options.mid;
   CodecList codecs;
   CodecList supported_codecs;
+  // Set if the dynamic payload types ran out while merging the local codecs.
+  RTCError payload_type_exhaustion = RTCError::OK();
 
   // Codecs from a previous negotiation of this media section keep their
   // payload types, so start out from them if the section is not recycled.
@@ -1273,17 +1275,15 @@ RTCErrorOr<std::vector<Codec>> CodecVendor::GetNegotiatedCodecsForOffer(
     const TypedCodecVendor& send_codecs =
         media_description_options.type == MediaType::AUDIO ? audio_send_codecs_
                                                            : video_send_codecs_;
-    error = MergeCodecsLegacy(
-        KeepOfferableCodecs(recv_codecs.codecs(), offerable_codecs), mid,
-        codecs, pt_suggester, /*pick_from_top_of_range=*/true);
-    if (!error.ok()) {
-      return error;
-    }
-    error = MergeCodecsLegacy(
-        KeepOfferableCodecs(send_codecs.codecs(), offerable_codecs), mid,
-        codecs, pt_suggester, /*pick_from_top_of_range=*/true);
-    if (!error.ok()) {
-      return error;
+    for (const TypedCodecVendor* local_codecs : {&recv_codecs, &send_codecs}) {
+      error = MergeCodecsLegacy(
+          KeepOfferableCodecs(local_codecs->codecs(), offerable_codecs), mid,
+          codecs, pt_suggester, /*pick_from_top_of_range=*/true);
+      if (error.type() == RTCErrorType::RESOURCE_EXHAUSTED) {
+        payload_type_exhaustion = std::move(error);
+      } else if (!error.ok()) {
+        return error;
+      }
     }
   }
 
@@ -1393,6 +1393,17 @@ RTCErrorOr<std::vector<Codec>> CodecVendor::GetNegotiatedCodecsForOffer(
       return codecs_from_arg.MoveError();
     }
     filtered_codecs = codecs_from_arg.MoveValue();
+  }
+  if (!payload_type_exhaustion.ok()) {
+    // Offer the local codecs that got a payload type instead of failing,
+    // unless no media codec is left.
+    if (absl::c_none_of(filtered_codecs, [](const Codec& codec) {
+          return codec.IsMediaCodec();
+        })) {
+      return payload_type_exhaustion;
+    }
+    RTC_LOG(LS_ERROR) << "Offering fewer codecs: "
+                      << payload_type_exhaustion.message();
   }
   if (payload_types_in_transport_) {
     AssignCodecIdsAndLinkRedRefactored(pt_suggester, mid,

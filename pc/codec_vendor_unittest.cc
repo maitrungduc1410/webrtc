@@ -614,11 +614,9 @@ TEST(CodecVendorTest, ModifyVideoCodecsReplacesCodec) {
   EXPECT_THAT(new_send_codecs.codecs(), Contains(second_codec));
 }
 
-// Once every dynamic payload type is taken, offer creation must report the
-// exhaustion to the caller. Silently omitting the codecs that could not be
-// assigned a payload type produces an offer that mixes two payload type
-// mappings, which is how a BUNDLE group ends up using one payload type for two
-// different codecs.
+// Once every dynamic payload type is taken, a media section that has no codecs
+// with a payload type yet cannot be offered. Offer creation must report the
+// exhaustion to the caller.
 TEST(CodecVendorTest, OfferFailsWhenPayloadTypeSpaceIsExhausted) {
   Environment env = CreateTestEnvironment(
       {.field_trials = "WebRTC-PayloadTypesInTransport/Disabled/"});
@@ -639,6 +637,69 @@ TEST(CodecVendorTest, OfferFailsWhenPayloadTypeSpaceIsExhausted) {
           MediaDescriptionOptions(MediaType::VIDEO, "mid",
                                   RtpTransceiverDirection::kSendOnly, false),
           MediaSessionOptions(), nullptr, pt_suggester);
+  EXPECT_THAT(offered_codecs.error(),
+              IsRtcErrorWithType(RTCErrorType::RESOURCE_EXHAUSTED));
+}
+
+// When the dynamic payload types run out while a media section already has
+// codecs to offer, the codecs that are left without a payload type are not
+// offered and creating the offer succeeds.
+TEST(CodecVendorTest, OfferOmitsCodecsWhenPayloadTypeSpaceIsExhausted) {
+  Environment env = CreateTestEnvironment(
+      {.field_trials = "WebRTC-PayloadTypesInTransport/Disabled/"});
+  FakeMediaEngine media_engine;
+  media_engine.SetVideoSendCodecs(
+      {CreateVideoCodec(96, "vp8"), CreateVideoCodec(97, "vp9")});
+  media_engine.SetVideoRecvCodecs(
+      {CreateVideoCodec(96, "vp8"), CreateVideoCodec(97, "vp9")});
+  CodecVendor codec_vendor(&media_engine, /* rtx_enabled= */ false,
+                           env.field_trials());
+
+  // Leave a single payload type free, which is enough for "vp8" only.
+  FakePayloadTypeSuggester pt_suggester;
+  OccupyDynamicPayloadTypes(pt_suggester, MediaType::VIDEO,
+                            /*free_payload_types=*/1);
+
+  RTCErrorOr<std::vector<Codec>> offered_codecs =
+      codec_vendor.GetNegotiatedCodecsForOffer(
+          MediaDescriptionOptions(MediaType::VIDEO, "mid",
+                                  RtpTransceiverDirection::kSendOnly, false),
+          MediaSessionOptions(), nullptr, pt_suggester);
+  EXPECT_THAT(offered_codecs,
+              IsRtcOkAndHolds(ElementsAre(Field(&Codec::name, Eq("vp8")))));
+}
+
+// A re-offer whose codec preferences only allow a codec that no payload type
+// is left for has no codecs to offer, even though the media section has
+// codecs from the previous negotiation. Offer creation must report the
+// exhaustion to the caller.
+TEST(CodecVendorTest, ReofferFailsWhenPreferredCodecGetsNoPayloadType) {
+  Environment env = CreateTestEnvironment(
+      {.field_trials = "WebRTC-PayloadTypesInTransport/Disabled/"});
+  FakeMediaEngine media_engine;
+  media_engine.SetVideoSendCodecs(
+      {CreateVideoCodec(96, "vp8"), CreateVideoCodec(97, "vp9")});
+  CodecVendor codec_vendor(&media_engine, /* rtx_enabled= */ false,
+                           env.field_trials());
+
+  // "vp8" was negotiated before and takes the last free payload type.
+  FakePayloadTypeSuggester pt_suggester;
+  OccupyDynamicPayloadTypes(pt_suggester, MediaType::VIDEO,
+                            /*free_payload_types=*/1);
+  const Codec vp8 = CreateVideoCodec(35, "vp8");
+  ASSERT_TRUE(pt_suggester.AddLocalMapping("mid", vp8.id, vp8).ok());
+  auto video_description = std::make_unique<VideoContentDescription>();
+  video_description->set_codecs({vp8});
+  ContentInfo current_content(MediaProtocolType::kRtp, "mid",
+                              std::move(video_description));
+
+  MediaDescriptionOptions options(MediaType::VIDEO, "mid",
+                                  RtpTransceiverDirection::kSendOnly, false);
+  options.codec_preferences = {
+      ToRtpCodecCapability(CreateVideoCodec(PayloadType::NotSet(), "vp9"))};
+  RTCErrorOr<std::vector<Codec>> offered_codecs =
+      codec_vendor.GetNegotiatedCodecsForOffer(options, MediaSessionOptions(),
+                                               &current_content, pt_suggester);
   EXPECT_THAT(offered_codecs.error(),
               IsRtcErrorWithType(RTCErrorType::RESOURCE_EXHAUSTED));
 }

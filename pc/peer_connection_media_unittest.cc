@@ -59,7 +59,9 @@
 #include "pc/test/full_codec_matrix.h"
 #include "pc/test/mock_peer_connection_observers.h"
 #include "rtc_base/checks.h"
+#include "rtc_base/containers/flat_map.h"
 #include "rtc_base/ref_counted_object.h"
+#include "rtc_base/strings/string_builder.h"
 #include "rtc_base/thread.h"
 #include "rtc_base/virtual_socket_server.h"
 #include "test/create_test_environment.h"
@@ -78,6 +80,8 @@ using ::testing::ElementsAre;
 using ::testing::Field;
 using ::testing::Gt;
 using ::testing::HasSubstr;
+using ::testing::IsEmpty;
+using ::testing::Not;
 using ::testing::NotNull;
 using ::testing::SizeIs;
 using ::testing::StrCaseEq;
@@ -2828,6 +2832,236 @@ TEST_F(PeerConnectionMediaTestUnifiedPlan,
               ElementsAre(kPayloadType.value(), kOtherPayloadType.value()));
   EXPECT_THAT(RtxPayloadTypes(*reoffer, kOtherPayloadType),
               ElementsAre(kOtherRtxPayloadType.value()));
+}
+
+// A codec of an offer: a payload type and "<name>/<clockrate>[/<channels>]",
+// optionally followed by a space and the fmtp parameters.
+using OfferedCodec = std::pair<int, absl::string_view>;
+
+// Returns a media section of an offer from Firefox 150.
+std::string FirefoxMediaSection(absl::string_view kind,
+                                int mid,
+                                absl::string_view direction,
+                                const std::vector<OfferedCodec>& codecs) {
+  // All media sections but the first are bundle-only, which gives them port 0
+  // (RFC 8843 section 6).
+  const bool bundle_only = mid != 0;
+  StringBuilder sb;
+  sb << "m=" << kind << " " << (bundle_only ? 0 : 9) << " UDP/TLS/RTP/SAVPF";
+  for (const auto& [payload_type, codec] : codecs) {
+    sb << " " << payload_type;
+  }
+  sb << "\r\nc=IN IP4 0.0.0.0\r\n";
+  if (bundle_only) {
+    sb << "a=bundle-only\r\n";
+  }
+  sb << "a=mid:" << mid << "\r\na=" << direction << "\r\na=rtcp-mux\r\n";
+  for (const auto& [payload_type, codec] : codecs) {
+    absl::string_view name = codec;
+    absl::string_view fmtp;
+    if (size_t space = name.find(' '); space != absl::string_view::npos) {
+      fmtp = name.substr(space + 1);
+      name = name.substr(0, space);
+    }
+    sb << "a=rtpmap:" << payload_type << " " << name << "\r\n";
+    if (!fmtp.empty()) {
+      sb << "a=fmtp:" << payload_type << " " << fmtp << "\r\n";
+    }
+  }
+  return sb.Release();
+}
+
+// Returns the offer of https://crbug.com/592606311, which is modeled on one
+// from Firefox 150. Media sections 2 and 3 offer the same codecs as media
+// sections 0 and 1, but with other payload types. Like the offer of the bug,
+// it also uses payload type 126 for telephone-event in media section 0 and
+// for H.264 in media section 3, which RFC 8843 does not allow in a BUNDLE
+// group.
+std::string FirefoxOfferWithDuplicateCodecs() {
+  auto audio = [](int opus, int telephone_event) {
+    return std::vector<OfferedCodec>{
+        {opus, "opus/48000/2 maxplaybackrate=48000;stereo=1;useinbandfec=1"},
+        {9, "G722/8000/1"},
+        {0, "PCMU/8000"},
+        {8, "PCMA/8000"},
+        {telephone_event, "telephone-event/8000/1 0-15"}};
+  };
+  auto video = [](int vp8, int vp9, int h264_42001f_mode1, int h264_42001f,
+                  int h264_42e01f_mode1, int h264_42e01f, int av1) {
+    return std::vector<OfferedCodec>{
+        {vp8, "VP8/90000 max-fs=12288;max-fr=60"},
+        {vp9, "VP9/90000 max-fs=12288;max-fr=60"},
+        {h264_42001f_mode1,
+         "H264/90000 profile-level-id=42001f;level-asymmetry-allowed=1;"
+         "packetization-mode=1"},
+        {h264_42001f,
+         "H264/90000 profile-level-id=42001f;level-asymmetry-allowed=1"},
+        {h264_42e01f_mode1,
+         "H264/90000 profile-level-id=42e01f;level-asymmetry-allowed=1;"
+         "packetization-mode=1"},
+        {h264_42e01f,
+         "H264/90000 profile-level-id=42e01f;level-asymmetry-allowed=1"},
+        {av1, "AV1/90000 profile=0;level-idx=9;tier=0"},
+        {123, "ulpfec/90000"},
+        {122, "red/90000"}};
+  };
+  StringBuilder sb;
+  sb << "v=0\r\n"
+        "o=mozilla...THIS_IS_SDPARTA-150.0 1 1 IN IP4 0.0.0.0\r\n"
+        "s=-\r\n"
+        "t=0 0\r\n"
+        "a=fingerprint:sha-256 "
+        "00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:"
+        "00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00\r\n"
+        "a=group:BUNDLE 0 1 2 3\r\n"
+        "a=ice-ufrag:abcd1234\r\n"
+        "a=ice-pwd:0123456789abcdef0123456789abcdef\r\n"
+        "a=setup:actpass\r\n"
+        "a=msid-semantic:WMS *\r\n"
+     << FirefoxMediaSection("audio", 0, "sendrecv", audio(111, 126))
+     << FirefoxMediaSection("video", 1, "recvonly",
+                            video(96, 98, 102, 104, 108, 114, 100))
+     << FirefoxMediaSection("audio", 2, "sendrecv", audio(109, 101))
+     << FirefoxMediaSection("video", 3, "sendrecv",
+                            video(120, 121, 105, 103, 126, 97, 99));
+  return sb.Release();
+}
+
+// The video codecs of test::HardwareVideoCodecs(), the H.264 formats that it
+// does not have, two more codecs and the resiliency codecs.
+std::vector<Codec> ManyVideoCodecs() {
+  std::vector<Codec> codecs = test::HardwareVideoCodecs();
+  int next_payload_type = codecs.back().id.value() + 1;
+  auto payload_type = [&] {
+    if (next_payload_type == 64) {
+      next_payload_type = 96;
+    }
+    return PayloadType(next_payload_type++);
+  };
+  auto add_with_rtx = [&](const SdpVideoFormat& format) {
+    Codec codec = CreateVideoCodec(payload_type(), format);
+    codecs.push_back(codec);
+    codecs.push_back(CreateVideoRtxCodec(payload_type(), codec.id.value()));
+  };
+  for (const auto& [profile_level_id, packetization_mode] :
+       {std::pair{"f4001f", "0"}, std::pair{"640c1f", "1"},
+        std::pair{"640c1f", "0"}, std::pair{"64001f", "1"},
+        std::pair{"64001f", "0"}}) {
+    add_with_rtx(SdpVideoFormat(kH264CodecName,
+                                {{"level-asymmetry-allowed", "1"},
+                                 {"packetization-mode", packetization_mode},
+                                 {"profile-level-id", profile_level_id}}));
+  }
+  // Two codecs that take up payload types like the H.265 formats of an
+  // endpoint with H.265 support do. H.265 itself is not used since its
+  // profiles can only be told apart when rtc_use_h265 is set.
+  for (const char* name : {"extra-codec-1", "extra-codec-2"}) {
+    add_with_rtx(SdpVideoFormat(name));
+  }
+  Codec red = CreateVideoCodec(payload_type(), kRedCodecName);
+  codecs.push_back(red);
+  codecs.push_back(CreateVideoRtxCodec(payload_type(), red.id.value()));
+  codecs.push_back(CreateVideoCodec(payload_type(), kUlpfecCodecName));
+  return codecs;
+}
+
+// Returns true if each payload type of `description` refers to the same codec
+// in all media sections, as RFC 8843 requires for a BUNDLE group.
+bool HasConsistentPayloadTypes(const SessionDescriptionInterface& description) {
+  flat_map<int, RtpCodecParameters> codecs_by_payload_type;
+  for (const ContentInfo& content : description.description()->contents()) {
+    for (const Codec& codec : content.media_description()->codecs()) {
+      RtpCodecParameters parameters = codec.ToCodecParameters();
+      auto [it, inserted] =
+          codecs_by_payload_type.emplace(codec.id.value(), parameters);
+      if (!inserted && it->second != parameters) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// Returns true if the associated codec of each RTX codec of `description` is
+// in the same media section.
+bool RtxCodecsHaveAssociatedCodecs(
+    const SessionDescriptionInterface& description) {
+  for (const ContentInfo& content : description.description()->contents()) {
+    const std::vector<Codec>& codecs = content.media_description()->codecs();
+    for (const Codec& codec : codecs) {
+      int apt;
+      if (codec.GetResiliencyType() == Codec::ResiliencyType::kRtx &&
+          (!codec.GetParam(kCodecParamAssociatedPayloadType, &apt) ||
+           absl::c_none_of(codecs, [&](const Codec& associated) {
+             return associated.id == PayloadType(apt);
+           }))) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// Returns the media codecs of `description` that have no RTX codec.
+std::vector<Codec> MediaCodecsWithoutRtx(
+    const MediaContentDescription& description) {
+  const std::vector<Codec>& codecs = description.codecs();
+  std::vector<Codec> without_rtx;
+  for (const Codec& codec : codecs) {
+    if (codec.IsMediaCodec() && absl::c_none_of(codecs, [&](const Codec& rtx) {
+          return IsRtxCodecOf(rtx, codec.id);
+        })) {
+      without_rtx.push_back(codec);
+    }
+  }
+  return without_rtx;
+}
+
+// Regression test for https://crbug.com/592606311. An offer that gives the
+// same codecs other payload types in each media section of a BUNDLE group
+// uses up payload types. A re-offer from an endpoint that supports many codecs
+// then has no payload types left for some of the codecs that the offer did not
+// have. Creating the re-offer must not fail because of that; the re-offer
+// has fewer codecs instead.
+TEST_F(PeerConnectionMediaTestUnifiedPlan,
+       ReofferSucceedsWhenPayloadTypesRunOut) {
+  auto engine = std::make_unique<FakeMediaEngine>();
+  Codec opus = CreateAudioCodec(111, kOpusCodecName, 48000, 2);
+  Codec audio_red = CreateAudioCodec(63, kRedCodecName, 48000, 2);
+  audio_red.SetParam(kCodecParamNotInNameValueFormat, "111/111");
+  engine->SetAudioCodecs({opus, audio_red,
+                          CreateAudioCodec(9, kG722CodecName, 8000, 1),
+                          CreateAudioCodec(0, kPcmuCodecName, 8000, 1),
+                          CreateAudioCodec(8, kPcmaCodecName, 8000, 1),
+                          CreateAudioCodec(13, kCnCodecName, 8000, 1),
+                          CreateAudioCodec(110, kDtmfCodecName, 48000, 1),
+                          CreateAudioCodec(126, kDtmfCodecName, 8000, 1)});
+  engine->SetVideoCodecs(ManyVideoCodecs());
+  WrapperPtr callee = CreatePeerConnection(std::move(engine));
+  ASSERT_THAT(callee, NotNull());
+  std::unique_ptr<SessionDescriptionInterface> offer = CreateSessionDescription(
+      SdpType::kOffer, FirefoxOfferWithDuplicateCodecs());
+  ASSERT_THAT(offer, NotNull());
+  ASSERT_TRUE(callee->SetRemoteDescription(std::move(offer)));
+  ASSERT_THAT(callee->CreateAnswerAndSetAsLocal(), NotNull());
+  callee->AddAudioTrack("audio");
+  callee->AddVideoTrack("video");
+
+  std::unique_ptr<SessionDescriptionInterface> reoffer =
+      callee->CreateOfferAndSetAsLocal();
+  ASSERT_THAT(reoffer, NotNull());
+  // The negotiated codecs keep their payload types.
+  EXPECT_THAT(CodecPayloadTypes(*reoffer, opus), ElementsAre(111, 109));
+  EXPECT_THAT(CodecPayloadTypes(*reoffer, CreateVideoCodec(96, kVp8CodecName)),
+              ElementsAre(96, 120));
+  EXPECT_TRUE(HasConsistentPayloadTypes(*reoffer));
+  EXPECT_TRUE(RtxCodecsHaveAssociatedCodecs(*reoffer));
+  // The payload types ran out before every video codec of media section 3 got
+  // an RTX codec, so the re-offer has fewer codecs than the local endpoint
+  // supports.
+  EXPECT_THAT(MediaCodecsWithoutRtx(
+                  *reoffer->description()->contents()[3].media_description()),
+              Not(IsEmpty()));
 }
 
 }  // namespace
