@@ -677,7 +677,7 @@ TEST(TestVideoFrame, RepeatMode) {
   EXPECT_TRUE(frame3.is_repeat_frame());
 }
 
-TEST(TestVideoFrame, WrapI444BufferToI420FailsForOversizedDimensions) {
+TEST(TestVideoFrame, WrapI444BufferToI420HandlesOversizedDimensions) {
   constexpr int kWidth = 32769;
   constexpr int kHeight = 2;
   std::vector<uint8_t> y(kWidth * kHeight, 10);
@@ -687,12 +687,36 @@ TEST(TestVideoFrame, WrapI444BufferToI420FailsForOversizedDimensions) {
   scoped_refptr<I444BufferInterface> wrapped_wide =
       WrapI444Buffer(kWidth, kHeight, y.data(), kWidth, u.data(), kWidth,
                      v.data(), kWidth, [] {});
-  EXPECT_EQ(wrapped_wide->ToI420(), nullptr);
 
   scoped_refptr<I444BufferInterface> wrapped_tall =
       WrapI444Buffer(kHeight, kWidth, y.data(), kHeight, u.data(), kHeight,
                      v.data(), kHeight, [] {});
+
+#if LIBYUV_VERSION >= 1983
+  // Since libyuv 1983, I444ToI420 uses CopyPlane and HalfBoxRow instead of
+  // ScalePlane and succeeds for dimensions > 32768.
+  constexpr int kChromaSize = (kWidth + 1) / 2;
+  scoped_refptr<I420BufferInterface> wide_i420 = wrapped_wide->ToI420();
+  ASSERT_NE(wide_i420, nullptr);
+  EXPECT_EQ(wide_i420->width(), kWidth);
+  EXPECT_EQ(wide_i420->height(), kHeight);
+  EXPECT_EQ(wide_i420->DataY()[kWidth - 1], 10);
+  EXPECT_EQ(wide_i420->DataU()[kChromaSize - 1], 20);
+  EXPECT_EQ(wide_i420->DataV()[kChromaSize - 1], 30);
+
+  scoped_refptr<I420BufferInterface> tall_i420 = wrapped_tall->ToI420();
+  ASSERT_NE(tall_i420, nullptr);
+  EXPECT_EQ(tall_i420->width(), kHeight);
+  EXPECT_EQ(tall_i420->height(), kWidth);
+  EXPECT_EQ(tall_i420->DataY()[(kWidth - 1) * tall_i420->StrideY()], 10);
+  EXPECT_EQ(tall_i420->DataU()[(kChromaSize - 1) * tall_i420->StrideU()], 20);
+  EXPECT_EQ(tall_i420->DataV()[(kChromaSize - 1) * tall_i420->StrideV()], 30);
+#else
+  // Prior to libyuv 1983, I444ToI420 called ScalePlane, which rejects source
+  // dimensions > 32768.
+  EXPECT_EQ(wrapped_wide->ToI420(), nullptr);
   EXPECT_EQ(wrapped_tall->ToI420(), nullptr);
+#endif
 }
 
 TEST(TestVideoFrame, WrapI422BufferToI420HandlesOversizedDimensions) {
