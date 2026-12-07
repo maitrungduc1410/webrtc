@@ -29,6 +29,7 @@
 #include "api/media_types.h"
 #include "api/peer_connection_interface.h"
 #include "api/rtc_error.h"
+#include "api/rtp_parameters.h"
 #include "api/rtp_transceiver_direction.h"
 #include "api/rtp_transceiver_interface.h"
 #include "api/scoped_refptr.h"
@@ -810,6 +811,18 @@ class SdpOfferAnswerHandler : public SdpStateProvider {
   WeakPtrFactory<SdpOfferAnswerHandler> weak_ptr_factory_
       RTC_GUARDED_BY(signaling_thread());
 };
+
+// Determines the negotiated RTCP congestion control feedback type from an
+// offer/answer exchange.
+// Returns `CCFB` if `rfc8888_enabled` is true and every non-rejected RTP media
+// section in the answer (and its matching offer section) negotiates CCFB.
+// Otherwise returns `TRANSPORT_CC` if any non-rejected RTP media section
+// negotiates both `transport-cc` feedback and a transport sequence number RTP
+// header extension in both offer and answer.
+std::optional<RtcpFeedbackType> NegotiatedRtcpCcAckType(
+    const SessionDescription& offer,
+    const SessionDescription& answer,
+    bool rfc8888_enabled);
 
 }  // namespace webrtc
 

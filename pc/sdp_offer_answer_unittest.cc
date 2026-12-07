@@ -8,6 +8,8 @@
  *  be found in the AUTHORS file in the root of the source tree.
  */
 
+#include "pc/sdp_offer_answer.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +34,7 @@
 #include "api/media_types.h"
 #include "api/peer_connection_interface.h"
 #include "api/rtc_error.h"
+#include "api/rtp_header_extension_id.h"
 #include "api/rtp_parameters.h"
 #include "api/rtp_transceiver_direction.h"
 #include "api/rtp_transceiver_interface.h"
@@ -52,10 +55,12 @@
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp8_adapter.h"
 #include "api/video_codecs/video_encoder_factory_template_libvpx_vp9_adapter.h"
 #include "api/video_codecs/video_encoder_factory_template_open_h264_adapter.h"
+#include "call/call.h"
 #include "media/base/codec.h"
 #include "media/base/media_constants.h"
 #include "media/base/stream_params.h"
 #include "p2p/base/p2p_constants.h"
+#include "pc/peer_connection.h"
 #include "pc/peer_connection_wrapper.h"
 #include "pc/rtp_transceiver.h"
 #include "pc/sdp_utils.h"
@@ -3928,5 +3933,428 @@ TEST_F(SdpOfferAnswerTest, CryptexRequiredDatachannelOnly) {
   EXPECT_TRUE(error.ok());
 }
 #endif  // WEBRTC_HAVE_SCTP
+
+namespace {
+
+std::unique_ptr<MediaContentDescription> MakeVideoDesc(
+    bool ccfb,
+    bool transport_cc,
+    absl::string_view transport_seq_num_uri =
+        RtpExtension::kTransportSequenceNumberUri) {
+  auto desc = std::make_unique<VideoContentDescription>();
+  Codec vp8 = CreateVideoCodec(96, "VP8");
+  if (transport_cc) {
+    vp8.AddFeedbackParam(FeedbackParam(kRtcpFbParamTransportCc));
+  }
+  desc->AddCodec(vp8);
+  desc->set_rtcp_fb_ack_ccfb(ccfb);
+  if (!transport_seq_num_uri.empty()) {
+    desc->AddRtpHeaderExtension(
+        RtpExtension(transport_seq_num_uri, RtpHeaderExtensionId(3)));
+  }
+  return desc;
+}
+
+std::unique_ptr<MediaContentDescription> MakeAudioDesc(
+    bool ccfb,
+    bool transport_cc,
+    absl::string_view transport_seq_num_uri =
+        RtpExtension::kTransportSequenceNumberUri) {
+  auto desc = std::make_unique<AudioContentDescription>();
+  Codec codec = CreateAudioCodec(0, "PCMU", 8000, 1);
+  if (transport_cc) {
+    codec.AddFeedbackParam(FeedbackParam(kRtcpFbParamTransportCc));
+  }
+  desc->AddCodec(codec);
+  desc->set_rtcp_fb_ack_ccfb(ccfb);
+  if (!transport_seq_num_uri.empty()) {
+    desc->AddRtpHeaderExtension(
+        RtpExtension(transport_seq_num_uri, RtpHeaderExtensionId(3)));
+  }
+  return desc;
+}
+
+std::optional<RtcpFeedbackType> PreferredRtcpCcAckType(
+    PeerConnectionWrapper* pc_wrapper) {
+  PeerConnection* pc = pc_wrapper->GetInternalPeerConnection();
+  return pc->network_thread()->BlockingCall(
+      [pc] { return pc->call_ptr()->PreferredRtcpCcAckType(); });
+}
+
+}  // namespace
+
+TEST(NegotiatedRtcpCcAckTypeTest, CcfbNegotiatedOnAllRtpSectionsWhenEnabled) {
+  SessionDescription offer;
+  offer.AddContent("0", MediaProtocolType::kRtp,
+                   MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/true));
+  offer.AddContent("1", MediaProtocolType::kRtp,
+                   MakeAudioDesc(/*ccfb=*/true, /*transport_cc=*/true));
+  SessionDescription answer;
+  answer.AddContent("0", MediaProtocolType::kRtp,
+                    MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/false, ""));
+  answer.AddContent("1", MediaProtocolType::kRtp,
+                    MakeAudioDesc(/*ccfb=*/true, /*transport_cc=*/false, ""));
+
+  EXPECT_THAT(NegotiatedRtcpCcAckType(offer, answer, /*rfc8888_enabled=*/true),
+              Optional(RtcpFeedbackType::CCFB));
+}
+
+TEST(NegotiatedRtcpCcAckTypeTest, CcfbIgnoredWhenRfc8888Disabled) {
+  SessionDescription offer;
+  offer.AddContent("0", MediaProtocolType::kRtp,
+                   MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/true));
+  SessionDescription answer_ccfb_only;
+  answer_ccfb_only.AddContent(
+      "0", MediaProtocolType::kRtp,
+      MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/false, ""));
+  EXPECT_EQ(NegotiatedRtcpCcAckType(offer, answer_ccfb_only,
+                                    /*rfc8888_enabled=*/false),
+            std::nullopt);
+
+  SessionDescription answer_with_twcc;
+  answer_with_twcc.AddContent(
+      "0", MediaProtocolType::kRtp,
+      MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/true));
+  EXPECT_THAT(NegotiatedRtcpCcAckType(offer, answer_with_twcc,
+                                      /*rfc8888_enabled=*/false),
+              Optional(RtcpFeedbackType::TRANSPORT_CC));
+}
+
+TEST(NegotiatedRtcpCcAckTypeTest,
+     AnswerDecliningCcfbForTransportCcSelectsTransportCc) {
+  SessionDescription offer;
+  offer.AddContent("0", MediaProtocolType::kRtp,
+                   MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/true));
+  SessionDescription answer;
+  answer.AddContent("0", MediaProtocolType::kRtp,
+                    MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true));
+
+  EXPECT_THAT(NegotiatedRtcpCcAckType(offer, answer, /*rfc8888_enabled=*/true),
+              Optional(RtcpFeedbackType::TRANSPORT_CC));
+}
+
+TEST(NegotiatedRtcpCcAckTypeTest, AnswerInjectingUnofferedCcfbIsIgnored) {
+  SessionDescription offer;
+  offer.AddContent("0", MediaProtocolType::kRtp,
+                   MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/false, ""));
+  SessionDescription answer;
+  answer.AddContent("0", MediaProtocolType::kRtp,
+                    MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/false, ""));
+
+  EXPECT_EQ(NegotiatedRtcpCcAckType(offer, answer, /*rfc8888_enabled=*/true),
+            std::nullopt);
+}
+
+TEST(NegotiatedRtcpCcAckTypeTest, PartialCcfbAcrossRtpSectionsFallsBack) {
+  SessionDescription offer;
+  offer.AddContent("0", MediaProtocolType::kRtp,
+                   MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/true));
+  offer.AddContent("1", MediaProtocolType::kRtp,
+                   MakeAudioDesc(/*ccfb=*/true, /*transport_cc=*/true));
+
+  SessionDescription answer_partial_ccfb_no_twcc;
+  answer_partial_ccfb_no_twcc.AddContent(
+      "0", MediaProtocolType::kRtp,
+      MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/false, ""));
+  answer_partial_ccfb_no_twcc.AddContent(
+      "1", MediaProtocolType::kRtp,
+      MakeAudioDesc(/*ccfb=*/false, /*transport_cc=*/false, ""));
+  EXPECT_EQ(NegotiatedRtcpCcAckType(offer, answer_partial_ccfb_no_twcc,
+                                    /*rfc8888_enabled=*/true),
+            std::nullopt);
+
+  SessionDescription answer_partial_ccfb_with_twcc;
+  answer_partial_ccfb_with_twcc.AddContent(
+      "0", MediaProtocolType::kRtp,
+      MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/false, ""));
+  answer_partial_ccfb_with_twcc.AddContent(
+      "1", MediaProtocolType::kRtp,
+      MakeAudioDesc(/*ccfb=*/false, /*transport_cc=*/true));
+  EXPECT_THAT(NegotiatedRtcpCcAckType(offer, answer_partial_ccfb_with_twcc,
+                                      /*rfc8888_enabled=*/true),
+              Optional(RtcpFeedbackType::TRANSPORT_CC));
+}
+
+TEST(NegotiatedRtcpCcAckTypeTest, RejectedRtpSectionsAreIgnored) {
+  SessionDescription offer;
+  offer.AddContent("0", MediaProtocolType::kRtp,
+                   MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/true));
+  offer.AddContent("1", MediaProtocolType::kRtp,
+                   MakeAudioDesc(/*ccfb=*/true, /*transport_cc=*/true));
+
+  SessionDescription answer_one_rejected;
+  answer_one_rejected.AddContent(
+      "0", MediaProtocolType::kRtp,
+      MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/false, ""));
+  answer_one_rejected.AddContent(
+      "1", MediaProtocolType::kRtp, /*rejected=*/true,
+      MakeAudioDesc(/*ccfb=*/false, /*transport_cc=*/false, ""));
+  EXPECT_THAT(NegotiatedRtcpCcAckType(offer, answer_one_rejected,
+                                      /*rfc8888_enabled=*/true),
+              Optional(RtcpFeedbackType::CCFB));
+
+  SessionDescription answer_all_rejected;
+  answer_all_rejected.AddContent(
+      "0", MediaProtocolType::kRtp, /*rejected=*/true,
+      MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/true));
+  answer_all_rejected.AddContent(
+      "1", MediaProtocolType::kRtp, /*rejected=*/true,
+      MakeAudioDesc(/*ccfb=*/true, /*transport_cc=*/true));
+  EXPECT_EQ(NegotiatedRtcpCcAckType(offer, answer_all_rejected,
+                                    /*rfc8888_enabled=*/true),
+            std::nullopt);
+}
+
+TEST(NegotiatedRtcpCcAckTypeTest, DataChannelSectionsAreIgnored) {
+  SessionDescription dc_only_offer;
+  dc_only_offer.AddContent("0", MediaProtocolType::kSctp,
+                           std::make_unique<SctpDataContentDescription>());
+  SessionDescription dc_only_answer;
+  dc_only_answer.AddContent("0", MediaProtocolType::kSctp,
+                            std::make_unique<SctpDataContentDescription>());
+  EXPECT_EQ(NegotiatedRtcpCcAckType(dc_only_offer, dc_only_answer,
+                                    /*rfc8888_enabled=*/true),
+            std::nullopt);
+
+  SessionDescription mixed_offer;
+  mixed_offer.AddContent("0", MediaProtocolType::kSctp,
+                         std::make_unique<SctpDataContentDescription>());
+  mixed_offer.AddContent(
+      "1", MediaProtocolType::kRtp,
+      MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/false, ""));
+  SessionDescription mixed_answer;
+  mixed_answer.AddContent("0", MediaProtocolType::kSctp,
+                          std::make_unique<SctpDataContentDescription>());
+  mixed_answer.AddContent(
+      "1", MediaProtocolType::kRtp,
+      MakeVideoDesc(/*ccfb=*/true, /*transport_cc=*/false, ""));
+  EXPECT_THAT(NegotiatedRtcpCcAckType(mixed_offer, mixed_answer,
+                                      /*rfc8888_enabled=*/true),
+              Optional(RtcpFeedbackType::CCFB));
+}
+
+TEST(NegotiatedRtcpCcAckTypeTest, MixedRtpSectionsWithPartialTransportCc) {
+  // Video (with TWCC) before audio (without TWCC).
+  SessionDescription video_first_offer;
+  video_first_offer.AddContent(
+      "0", MediaProtocolType::kRtp,
+      MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true));
+  video_first_offer.AddContent(
+      "1", MediaProtocolType::kRtp,
+      MakeAudioDesc(/*ccfb=*/false, /*transport_cc=*/false, ""));
+  SessionDescription video_first_answer;
+  video_first_answer.AddContent(
+      "0", MediaProtocolType::kRtp,
+      MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true));
+  video_first_answer.AddContent(
+      "1", MediaProtocolType::kRtp,
+      MakeAudioDesc(/*ccfb=*/false, /*transport_cc=*/false, ""));
+  EXPECT_THAT(NegotiatedRtcpCcAckType(video_first_offer, video_first_answer,
+                                      /*rfc8888_enabled=*/true),
+              Optional(RtcpFeedbackType::TRANSPORT_CC));
+
+  // Audio (without TWCC) before video (with TWCC).
+  SessionDescription audio_first_offer;
+  audio_first_offer.AddContent(
+      "0", MediaProtocolType::kRtp,
+      MakeAudioDesc(/*ccfb=*/false, /*transport_cc=*/false, ""));
+  audio_first_offer.AddContent(
+      "1", MediaProtocolType::kRtp,
+      MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true));
+  SessionDescription audio_first_answer;
+  audio_first_answer.AddContent(
+      "0", MediaProtocolType::kRtp,
+      MakeAudioDesc(/*ccfb=*/false, /*transport_cc=*/false, ""));
+  audio_first_answer.AddContent(
+      "1", MediaProtocolType::kRtp,
+      MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true));
+  EXPECT_THAT(NegotiatedRtcpCcAckType(audio_first_offer, audio_first_answer,
+                                      /*rfc8888_enabled=*/true),
+              Optional(RtcpFeedbackType::TRANSPORT_CC));
+}
+
+TEST(NegotiatedRtcpCcAckTypeTest,
+     TransportCcRequiresMatchingTransportSeqNumExtension) {
+  // Feedback param without header extension in answer.
+  {
+    SessionDescription offer;
+    offer.AddContent("0", MediaProtocolType::kRtp,
+                     MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true));
+    SessionDescription answer;
+    answer.AddContent("0", MediaProtocolType::kRtp,
+                      MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true, ""));
+    EXPECT_EQ(NegotiatedRtcpCcAckType(offer, answer, /*rfc8888_enabled=*/true),
+              std::nullopt);
+  }
+  // Feedback param without header extension in offer.
+  {
+    SessionDescription offer;
+    offer.AddContent("0", MediaProtocolType::kRtp,
+                     MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true, ""));
+    SessionDescription answer;
+    answer.AddContent("0", MediaProtocolType::kRtp,
+                      MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true));
+    EXPECT_EQ(NegotiatedRtcpCcAckType(offer, answer, /*rfc8888_enabled=*/true),
+              std::nullopt);
+  }
+  // Header extension without transport-cc feedback param.
+  {
+    SessionDescription offer;
+    offer.AddContent("0", MediaProtocolType::kRtp,
+                     MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/false));
+    SessionDescription answer;
+    answer.AddContent("0", MediaProtocolType::kRtp,
+                      MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/false));
+    EXPECT_EQ(NegotiatedRtcpCcAckType(offer, answer, /*rfc8888_enabled=*/true),
+              std::nullopt);
+  }
+  // Mismatched v1 in offer vs v2 in answer.
+  {
+    SessionDescription offer;
+    offer.AddContent("0", MediaProtocolType::kRtp,
+                     MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true,
+                                   RtpExtension::kTransportSequenceNumberUri));
+    SessionDescription answer;
+    answer.AddContent(
+        "0", MediaProtocolType::kRtp,
+        MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true,
+                      RtpExtension::kTransportSequenceNumberV2Uri));
+    EXPECT_EQ(NegotiatedRtcpCcAckType(offer, answer, /*rfc8888_enabled=*/true),
+              std::nullopt);
+  }
+  // Matching v2 header extension in both offer and answer.
+  {
+    SessionDescription offer;
+    offer.AddContent(
+        "0", MediaProtocolType::kRtp,
+        MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true,
+                      RtpExtension::kTransportSequenceNumberV2Uri));
+    SessionDescription answer;
+    answer.AddContent(
+        "0", MediaProtocolType::kRtp,
+        MakeVideoDesc(/*ccfb=*/false, /*transport_cc=*/true,
+                      RtpExtension::kTransportSequenceNumberV2Uri));
+    EXPECT_THAT(
+        NegotiatedRtcpCcAckType(offer, answer, /*rfc8888_enabled=*/true),
+        Optional(RtcpFeedbackType::TRANSPORT_CC));
+  }
+}
+
+TEST_F(SdpOfferAnswerTest,
+       SetPreferredRtcpCcAckTypeCalledForTwccWhenRfc8888Disabled) {
+  auto caller =
+      CreatePeerConnection("WebRTC-RFC8888CongestionControlFeedback/Disabled/");
+  auto callee =
+      CreatePeerConnection("WebRTC-RFC8888CongestionControlFeedback/Disabled/");
+  caller->AddTransceiver(MediaType::VIDEO);
+
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  EXPECT_THAT(PreferredRtcpCcAckType(caller.get()),
+              Optional(RtcpFeedbackType::TRANSPORT_CC));
+  EXPECT_THAT(PreferredRtcpCcAckType(callee.get()),
+              Optional(RtcpFeedbackType::TRANSPORT_CC));
+}
+
+TEST_F(SdpOfferAnswerTest,
+       SetPreferredRtcpCcAckTypeCalledOnAnswererWhenDecliningCcfb) {
+  auto caller = CreatePeerConnection(
+      "WebRTC-RFC8888CongestionControlFeedback/Enabled,offer:true/");
+  auto callee =
+      CreatePeerConnection("WebRTC-RFC8888CongestionControlFeedback/Disabled/");
+  caller->AddTransceiver(MediaType::VIDEO);
+
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  EXPECT_THAT(PreferredRtcpCcAckType(caller.get()),
+              Optional(RtcpFeedbackType::TRANSPORT_CC));
+  EXPECT_THAT(PreferredRtcpCcAckType(callee.get()),
+              Optional(RtcpFeedbackType::TRANSPORT_CC));
+}
+
+TEST_F(SdpOfferAnswerTest,
+       SetPreferredRtcpCcAckTypeCalledForCcfbWhenBothSupportCcfb) {
+  auto caller = CreatePeerConnection(
+      "WebRTC-RFC8888CongestionControlFeedback/Enabled,offer:true/");
+  auto callee =
+      CreatePeerConnection("WebRTC-RFC8888CongestionControlFeedback/Enabled/");
+  caller->AddTransceiver(MediaType::VIDEO);
+
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  EXPECT_THAT(PreferredRtcpCcAckType(caller.get()),
+              Optional(RtcpFeedbackType::CCFB));
+  EXPECT_THAT(PreferredRtcpCcAckType(callee.get()),
+              Optional(RtcpFeedbackType::CCFB));
+}
+
+TEST_F(SdpOfferAnswerTest,
+       SetPreferredRtcpCcAckTypeCalledWithMixedVideoAndPcmuAudio) {
+  auto caller = CreatePeerConnection(
+      "WebRTC-RFC8888CongestionControlFeedback/Enabled,offer:false/");
+  auto callee = CreatePeerConnection(
+      "WebRTC-RFC8888CongestionControlFeedback/Enabled,offer:false/");
+  // Add video (with TWCC) before audio restricted to PCMU (without TWCC).
+  caller->AddTransceiver(MediaType::VIDEO);
+  auto audio_transceiver = caller->AddTransceiver(MediaType::AUDIO);
+  std::optional<RtpCodecCapability> pcmu =
+      FindFirstSendCodecWithName(MediaType::AUDIO, "PCMU");
+  ASSERT_TRUE(pcmu.has_value());
+  std::vector<RtpCodecCapability> codecs = {*pcmu};
+  ASSERT_TRUE(audio_transceiver->SetCodecPreferences(codecs).ok());
+
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  ASSERT_THAT(caller->pc()->remote_description()->description()->contents(),
+              SizeIs(2));
+  EXPECT_TRUE(caller->pc()
+                  ->remote_description()
+                  ->description()
+                  ->contents()[0]
+                  .media_description()
+                  ->rtcp_fb_ack_transport_cc());
+  EXPECT_FALSE(caller->pc()
+                   ->remote_description()
+                   ->description()
+                   ->contents()[1]
+                   .media_description()
+                   ->rtcp_fb_ack_transport_cc());
+  EXPECT_THAT(PreferredRtcpCcAckType(caller.get()),
+              Optional(RtcpFeedbackType::TRANSPORT_CC));
+  EXPECT_THAT(PreferredRtcpCcAckType(callee.get()),
+              Optional(RtcpFeedbackType::TRANSPORT_CC));
+}
+
+TEST_F(SdpOfferAnswerTest,
+       SetPreferredRtcpCcAckTypeNotCalledWhenTransportSeqNumExtensionStopped) {
+  auto caller = CreatePeerConnection(
+      "WebRTC-RFC8888CongestionControlFeedback/Enabled,offer:false/");
+  auto callee = CreatePeerConnection(
+      "WebRTC-RFC8888CongestionControlFeedback/Enabled,offer:false/");
+  auto video_transceiver = caller->AddTransceiver(MediaType::VIDEO);
+
+  std::vector<RtpHeaderExtensionCapability> extensions =
+      video_transceiver->GetHeaderExtensionsToNegotiate();
+  bool found_tsn = false;
+  for (RtpHeaderExtensionCapability& ext : extensions) {
+    if (ext.uri == RtpExtension::kTransportSequenceNumberUri) {
+      ext.direction = RtpTransceiverDirection::kStopped;
+      found_tsn = true;
+    }
+  }
+  ASSERT_TRUE(found_tsn);
+  ASSERT_TRUE(
+      video_transceiver->SetHeaderExtensionsToNegotiate(extensions).ok());
+
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  // Verify transport-cc feedback param is still present in SDP, while the
+  // missing header extension prevents selecting TRANSPORT_CC.
+  ASSERT_FALSE(
+      caller->pc()->remote_description()->description()->contents().empty());
+  EXPECT_TRUE(caller->pc()
+                  ->remote_description()
+                  ->description()
+                  ->contents()[0]
+                  .media_description()
+                  ->rtcp_fb_ack_transport_cc());
+  EXPECT_EQ(PreferredRtcpCcAckType(caller.get()), std::nullopt);
+  EXPECT_EQ(PreferredRtcpCcAckType(callee.get()), std::nullopt);
+}
 
 }  // namespace webrtc

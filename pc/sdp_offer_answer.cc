@@ -1190,6 +1190,19 @@ bool ContentHasHeaderExtension(const ContentInfo& content_info,
   return false;
 }
 
+bool ContentPairNegotiatesTransportSequenceNumber(
+    const ContentInfo& offer_content,
+    const ContentInfo& answer_content) {
+  return (ContentHasHeaderExtension(
+              offer_content, RtpExtension::kTransportSequenceNumberUri) &&
+          ContentHasHeaderExtension(
+              answer_content, RtpExtension::kTransportSequenceNumberUri)) ||
+         (ContentHasHeaderExtension(
+              offer_content, RtpExtension::kTransportSequenceNumberV2Uri) &&
+          ContentHasHeaderExtension(
+              answer_content, RtpExtension::kTransportSequenceNumberV2Uri));
+}
+
 #if RTC_DCHECK_IS_ON
 bool SessionDescriptionStructureEquals(
     const SessionDescriptionInterface& desc_a,
@@ -1287,6 +1300,73 @@ class CreateSessionDescriptionObserverVerify
 };
 #endif
 }  // namespace
+
+std::optional<RtcpFeedbackType> NegotiatedRtcpCcAckType(
+    const SessionDescription& offer,
+    const SessionDescription& answer,
+    bool rfc8888_enabled) {
+  bool answer_has_rtp = false;
+  bool all_rtp_have_ccfb = true;
+  bool any_rtp_has_ccfb = false;
+  bool any_rtp_has_transport_cc = false;
+
+  const ContentInfos& offer_contents = offer.contents();
+  const ContentInfos& answer_contents = answer.contents();
+  for (size_t i = 0; i < answer_contents.size(); ++i) {
+    const ContentInfo& answer_content = answer_contents[i];
+    if (answer_content.type != MediaProtocolType::kRtp ||
+        answer_content.rejected ||
+        answer_content.media_description() == nullptr) {
+      continue;
+    }
+    answer_has_rtp = true;
+    const MediaContentDescription* answer_media_desc =
+        answer_content.media_description();
+    const ContentInfo* offer_content =
+        (i < offer_contents.size() &&
+         offer_contents[i].mid() == answer_content.mid())
+            ? &offer_contents[i]
+            : offer.GetContentByName(answer_content.mid());
+    const MediaContentDescription* offer_media_desc =
+        (offer_content && offer_content->type == MediaProtocolType::kRtp &&
+         !offer_content->rejected)
+            ? offer_content->media_description()
+            : nullptr;
+
+    bool answer_ccfb = answer_media_desc->rtcp_fb_ack_ccfb();
+    bool offer_ccfb = offer_media_desc && offer_media_desc->rtcp_fb_ack_ccfb();
+    if (answer_ccfb) {
+      any_rtp_has_ccfb = true;
+    }
+    if (!answer_ccfb || !offer_ccfb) {
+      all_rtp_have_ccfb = false;
+    }
+
+    if (offer_media_desc && answer_media_desc->rtcp_fb_ack_transport_cc() &&
+        offer_media_desc->rtcp_fb_ack_transport_cc() &&
+        ContentPairNegotiatesTransportSequenceNumber(*offer_content,
+                                                     answer_content)) {
+      any_rtp_has_transport_cc = true;
+    }
+  }
+
+  if (!answer_has_rtp) {
+    return std::nullopt;
+  }
+  if (rfc8888_enabled) {
+    if (all_rtp_have_ccfb) {
+      return RtcpFeedbackType::CCFB;
+    }
+    if (any_rtp_has_ccfb) {
+      RTC_LOG(LS_WARNING)
+          << "Inconsistent RFC 8888 congestion control feedback negotiation.";
+    }
+  }
+  if (any_rtp_has_transport_cc) {
+    return RtcpFeedbackType::TRANSPORT_CC;
+  }
+  return std::nullopt;
+}
 
 void UpdateRtpHeaderExtensionPreferencesFromSdpMunging(
     const SessionDescription* description,
@@ -5953,10 +6033,6 @@ RTCError SdpOfferAnswerHandler::PushdownMediaDescription(
     auto rtp_transceivers = transceivers()->ListInternal();
     std::vector<std::pair<RtpTransceiver*, const MediaContentDescription*>>
         channels;
-    std::optional<RtcpFeedbackType> preferred_rtcp_cc_ack_type;
-    bool all_rtp_have_same_cc_ack_type = true;
-    bool any_rtp_has_cc_ack_type = false;
-    std::optional<RtcpFeedbackType> first_rtp_cc_ack_type;
 
     for (const auto& transceiver : rtp_transceivers) {
       const ContentInfo* content_info =
@@ -5971,27 +6047,8 @@ RTCError SdpOfferAnswerHandler::PushdownMediaDescription(
         continue;
       }
 
-      if (!first_rtp_cc_ack_type.has_value()) {
-        first_rtp_cc_ack_type = content_desc->preferred_rtcp_cc_ack_type();
-      }
-
-      if (content_desc->preferred_rtcp_cc_ack_type().has_value()) {
-        any_rtp_has_cc_ack_type = true;
-      }
-
-      if (first_rtp_cc_ack_type != content_desc->preferred_rtcp_cc_ack_type()) {
-        all_rtp_have_same_cc_ack_type = false;
-      }
-
       transceiver->OnNegotiationUpdate(type, content_desc);
       channels.push_back(std::make_pair(transceiver, content_desc));
-    }
-
-    if (any_rtp_has_cc_ack_type && all_rtp_have_same_cc_ack_type) {
-      preferred_rtcp_cc_ack_type = first_rtp_cc_ack_type;
-    } else if (any_rtp_has_cc_ack_type && !all_rtp_have_same_cc_ack_type) {
-      RTC_LOG(LS_ERROR) << "Warning: Inconsistent congestion control feedback "
-                           "types, ignoring all.";
     }
 
     for (const auto& [transceiver, content] : channels) {
@@ -6002,65 +6059,23 @@ RTCError SdpOfferAnswerHandler::PushdownMediaDescription(
       }
     }
 
-    // If local and remote are both set, we assume that it's safe to trigger
-    // CCFB.
-    if (IsRfc8888CongestionControlFeedbackEnabled(pc_->trials())) {
-      if ((type == SdpType::kAnswer || type == SdpType::kPrAnswer) &&
-          local_description() && remote_description()) {
-        std::optional<RtcpFeedbackType> remote_preferred_rtcp_cc_ack_type;
-        bool remote_all_rtp_have_same_cc_ack_type = true;
-        bool remote_any_rtp_has_cc_ack_type = false;
-        std::optional<RtcpFeedbackType> remote_first_rtp_cc_ack_type;
-        // Verify that the remote agrees on congestion control feedback format.
-        for (const auto& content :
-             remote_description()->description()->contents()) {
-          if (content.type != MediaProtocolType::kRtp || content.rejected ||
-              content.media_description() == nullptr) {
-            continue;
-          }
-
-          if (!remote_first_rtp_cc_ack_type.has_value()) {
-            remote_first_rtp_cc_ack_type =
-                content.media_description()->preferred_rtcp_cc_ack_type();
-          }
-
-          if (content.media_description()
-                  ->preferred_rtcp_cc_ack_type()
-                  .has_value()) {
-            remote_any_rtp_has_cc_ack_type = true;
-          }
-
-          if (remote_first_rtp_cc_ack_type !=
-              content.media_description()->preferred_rtcp_cc_ack_type()) {
-            remote_all_rtp_have_same_cc_ack_type = false;
-          }
-        }
-
-        if (remote_any_rtp_has_cc_ack_type &&
-            remote_all_rtp_have_same_cc_ack_type) {
-          remote_preferred_rtcp_cc_ack_type = remote_first_rtp_cc_ack_type;
-        } else if (remote_any_rtp_has_cc_ack_type &&
-                   !remote_all_rtp_have_same_cc_ack_type) {
-          RTC_LOG(LS_ERROR) << "Warning: Inconsistent remote congestion "
-                               "control feedback types, ignoring all.";
-        }
-
-        if (preferred_rtcp_cc_ack_type.has_value()) {
-          if (preferred_rtcp_cc_ack_type == remote_preferred_rtcp_cc_ack_type) {
-            Call* absl_nullable call = pc_->call_ptr();
-            if (call != nullptr) {
-              // The call and the congestion controller live on the network
-              // thread.
-              batcher.Add([call, preferred_rtcp_cc_ack_type] {
-                call->SetPreferredRtcpCcAckType(*preferred_rtcp_cc_ack_type);
-              });
-            }
-          } else {
-            RTC_LOG(LS_WARNING)
-                << "Inconsistent Congestion Control feedback types: "
-                << preferred_rtcp_cc_ack_type << " vs "
-                << remote_preferred_rtcp_cc_ack_type << " Using default.";
-          }
+    // If local and remote are both set on an answer/pranswer, configure the
+    // negotiated congestion control feedback type on the Call.
+    if ((type == SdpType::kAnswer || type == SdpType::kPrAnswer) &&
+        local_description() && remote_description()) {
+      const SessionDescriptionInterface* offer_sdesc =
+          (source == CS_LOCAL ? remote_description() : local_description());
+      std::optional<RtcpFeedbackType> negotiated_rtcp_cc_ack_type =
+          NegotiatedRtcpCcAckType(
+              *offer_sdesc->description(), *sdesc->description(),
+              IsRfc8888CongestionControlFeedbackEnabled(pc_->trials()));
+      if (negotiated_rtcp_cc_ack_type.has_value()) {
+        Call* absl_nullable call = pc_->call_ptr();
+        if (call != nullptr) {
+          // The call and the congestion controller live on the network thread.
+          batcher.Add([call, ack_type = *negotiated_rtcp_cc_ack_type] {
+            call->SetPreferredRtcpCcAckType(ack_type);
+          });
         }
       }
     }

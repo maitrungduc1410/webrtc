@@ -161,6 +161,9 @@ class RtpTransportControllerSendInterface {
   // Called once it's known that the remote end supports RFC 8888.
   virtual void SetPreferredRtcpCcAckType(
       RtcpFeedbackType preferred_rtcp_cc_ack_type) = 0;
+  virtual std::optional<RtcpFeedbackType> PreferredRtcpCcAckType() const {
+    return std::nullopt;
+  }
   // Count of RFC8888 feedback reports received
   virtual std::optional<int> ReceivedCongestionControlFeedbackCount() const = 0;
   virtual flat_map<uint32_t, ReceivedCongestionControlFeedbackStats>

@@ -255,6 +255,7 @@ class Call final : public webrtc::Call,
 
   void SetPreferredRtcpCcAckType(
       RtcpFeedbackType preferred_rtcp_cc_ack_type) override;
+  std::optional<RtcpFeedbackType> PreferredRtcpCcAckType() const override;
   std::optional<int> FeedbackAccordingToRfc8888Count() override;
   std::optional<int> FeedbackAccordingToTransportCcCount() override;
 
@@ -1052,6 +1053,11 @@ void Call::SetPreferredRtcpCcAckType(
     RtcpFeedbackType preferred_rtcp_cc_ack_type) {
   receive_side_cc_.SetPreferredRtcpCcAckType(preferred_rtcp_cc_ack_type);
   transport_send_->SetPreferredRtcpCcAckType(preferred_rtcp_cc_ack_type);
+}
+
+std::optional<RtcpFeedbackType> Call::PreferredRtcpCcAckType() const {
+  RTC_DCHECK_RUN_ON(network_thread_);
+  return transport_send_->PreferredRtcpCcAckType();
 }
 
 std::optional<int> Call::FeedbackAccordingToRfc8888Count() {

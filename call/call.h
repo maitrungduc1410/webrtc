@@ -146,6 +146,9 @@ class Call {
   // Decides which RTCP feedback type to use for congestion control.
   virtual void SetPreferredRtcpCcAckType(
       RtcpFeedbackType preferred_rtcp_cc_ack_type) = 0;
+  virtual std::optional<RtcpFeedbackType> PreferredRtcpCcAckType() const {
+    return std::nullopt;
+  }
   virtual std::optional<int> FeedbackAccordingToRfc8888Count() = 0;
   virtual std::optional<int> FeedbackAccordingToTransportCcCount() = 0;
 

@@ -144,6 +144,7 @@ class RtpTransportControllerSend final
   // control.
   void SetPreferredRtcpCcAckType(
       RtcpFeedbackType preferred_rtcp_cc_ack_type) override;
+  std::optional<RtcpFeedbackType> PreferredRtcpCcAckType() const override;
 
   std::optional<int> ReceivedCongestionControlFeedbackCount() const override;
   flat_map<uint32_t, ReceivedCongestionControlFeedbackStats>

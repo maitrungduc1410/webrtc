@@ -600,6 +600,12 @@ void RtpTransportControllerSend::SetPreferredRtcpCcAckType(
   pacer_.SetIncludeOverhead();
 }
 
+std::optional<RtcpFeedbackType>
+RtpTransportControllerSend::PreferredRtcpCcAckType() const {
+  RTC_DCHECK_RUN_ON(network_thread_);
+  return preferred_rtcp_cc_ack_type_;
+}
+
 std::optional<int>
 RtpTransportControllerSend::ReceivedCongestionControlFeedbackCount() const {
   RTC_DCHECK_RUN_ON(network_thread_);
