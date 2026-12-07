@@ -26,7 +26,9 @@
 #include "absl/strings/string_view.h"
 #include "api/candidate.h"
 #include "api/packet_socket_factory.h"
+#include "api/rtc_error.h"
 #include "api/task_queue/task_queue_base.h"
+#include "api/units/time_delta.h"
 #include "p2p/base/transport_description.h"
 #include "rtc_base/async_packet_socket.h"
 #include "rtc_base/dscp.h"
@@ -43,6 +45,32 @@ class Connection;
 class IceMessage;
 class StunMessage;
 class StunStats;
+
+// Outcome of a one-shot STUN Binding probe sent towards the STUN or TURN server
+// associated with a port. See PortInterface::SendProbe() and
+// IceTransportInternal::SendProbe().
+enum class SendProbeStatus {
+  // The server answered (with a success or an error response). `rtt` is set.
+  kSuccess,
+  // The server did not answer before the timeout expired.
+  kTimeout,
+  // The probe was abandoned before it completed, e.g. because the selected
+  // connection changed or the port was closed or destroyed.
+  kCancelled,
+  // The socket refused to send the probe.
+  kFailed,
+};
+
+struct ProbeResult {
+  // Identifies the probe, as returned by IceTransportInternal::SendProbe()
+  // and passed to PortInterface::SendProbe().
+  uint32_t probe_id = 0;
+  SendProbeStatus status = SendProbeStatus::kFailed;
+  // Round trip time to the server. Only set if `status` is kSuccess.
+  std::optional<TimeDelta> rtt;
+};
+
+using ProbeCallback = absl::AnyInvocable<void(const ProbeResult&) &&>;
 
 // Defines the interface for a port, which represents a local communication
 // mechanism that can be used to create connections to similar mechanisms of
@@ -197,6 +225,25 @@ class PortInterface {
   virtual std::string ToString() const = 0;
 
   virtual void GetStunStats(std::optional<StunStats>* stats) = 0;
+
+  // Sends a single STUN Binding request, which is never retransmitted, to the
+  // server associated with this port (the STUN server for a UDPPort, the TURN
+  // server for a UDP TurnPort) using the port's own socket.
+  //
+  // Returns an error, without invoking `callback`, if the probe cannot be
+  // sent: NETWORK_ERROR if the port is not ready to send, and
+  // UNSUPPORTED_OPERATION if the port cannot be probed (e.g. TCP/TLS, or no
+  // STUN server has answered a binding request). The default implementation
+  // returns UNSUPPORTED_OPERATION.
+  //
+  // Otherwise returns OK, and `callback` is later invoked exactly once on the
+  // network thread with a ProbeResult carrying `probe_id`. The port does not
+  // interpret `probe_id`; it is the caller's job to keep it unique. If the
+  // probe is abandoned (e.g. the port is closed or destroyed), the callback is
+  // invoked with SendProbeStatus::kCancelled.
+  virtual RTCError SendProbe(TimeDelta timeout,
+                             uint32_t probe_id,
+                             ProbeCallback callback);
 
   // Removes and deletes a connection object. `DestroyConnection` will
   // delete the connection object directly whereas `DestroyConnectionAsync`

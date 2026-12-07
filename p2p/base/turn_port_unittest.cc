@@ -27,6 +27,7 @@
 #include "api/environment/environment.h"
 #include "api/local_network_access_permission.h"
 #include "api/packet_socket_factory.h"
+#include "api/rtc_error.h"
 #include "api/test/mock_async_dns_resolver.h"
 #include "api/test/mock_local_network_access_permission.h"
 #include "api/test/rtc_error_matchers.h"
@@ -58,6 +59,7 @@
 #include "rtc_base/net_helpers.h"
 #include "rtc_base/network.h"
 #include "rtc_base/network/received_packet.h"
+#include "rtc_base/network/sent_packet.h"
 #include "rtc_base/socket.h"
 #include "rtc_base/socket_address.h"
 #include "rtc_base/thread.h"
@@ -76,6 +78,8 @@
 namespace webrtc {
 
 namespace {
+
+constexpr uint32_t kProbeId = 42;
 using ::testing::_;
 using ::testing::Eq;
 using ::testing::IsTrue;
@@ -1096,6 +1100,146 @@ TEST_F(TurnPortTest, TestTurnAllocateWithoutLoggingId) {
   turn_server_.server()->SetStunMessageObserver(
       std::make_unique<TurnLoggingIdValidator>(nullptr));
   TestTurnAllocateSucceeds(kSimulatedRtt * 2);
+}
+
+TEST_F(TurnPortTest, SendProbeAfterAllocationSucceedsWithRtt) {
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnUdpProtoAddr);
+  TestTurnAllocateSucceeds(kSimulatedRtt * 2);
+
+  std::optional<ProbeResult> result;
+  RTCError error =
+      turn_port_->SendProbe(TimeDelta::Millis(500), kProbeId,
+                            [&](const ProbeResult& r) { result = r; });
+  ASSERT_TRUE(error.ok());
+  ASSERT_TRUE(
+      WaitUntil([&] { return result.has_value(); },
+                {.timeout = kSimulatedRtt * 2, .clock = &time_controller_}));
+  EXPECT_EQ(result->probe_id, kProbeId);
+  EXPECT_EQ(result->status, SendProbeStatus::kSuccess);
+  ASSERT_TRUE(result->rtt.has_value());
+  EXPECT_EQ(*result->rtt, kSimulatedRtt);
+  // The probe must not affect the allocation.
+  EXPECT_TRUE(turn_port_->ready());
+}
+
+TEST_F(TurnPortTest, SendProbeBeforeAllocationFails) {
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnUdpProtoAddr);
+
+  bool called = false;
+  RTCError error =
+      turn_port_->SendProbe(TimeDelta::Millis(500), kProbeId,
+                            [&](const ProbeResult&) { called = true; });
+  ASSERT_FALSE(error.ok());
+  EXPECT_EQ(error.type(), RTCErrorType::NETWORK_ERROR);
+  EXPECT_FALSE(called);
+}
+
+TEST_F(TurnPortTest, SendProbeOverTcpIsUnsupported) {
+  turn_server_.AddInternalSocket(kTurnTcpIntAddr, PROTO_TCP);
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnTcpProtoAddr);
+  TestTurnAllocateSucceeds(kSimulatedRtt * 3);
+
+  bool called = false;
+  RTCError error =
+      turn_port_->SendProbe(TimeDelta::Millis(500), kProbeId,
+                            [&](const ProbeResult&) { called = true; });
+  ASSERT_FALSE(error.ok());
+  EXPECT_EQ(error.type(), RTCErrorType::UNSUPPORTED_OPERATION);
+  EXPECT_FALSE(called);
+}
+
+TEST_F(TurnPortTest, SendProbeTimesOutWithoutRetransmission) {
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnUdpProtoAddr);
+  TestTurnAllocateSucceeds(kSimulatedRtt * 2);
+  int probes_sent = 0;
+  turn_port_->SubscribeSentPacket(this, [&](const SentPacketInfo& info) {
+    if (info.info.packet_type == PacketType::kStunMessage) {
+      ++probes_sent;
+    }
+  });
+  // The server never sees the probe.
+  ss_->set_drop_probability(1.0);
+
+  constexpr TimeDelta kTimeout = TimeDelta::Millis(500);
+  std::optional<ProbeResult> result;
+  ASSERT_TRUE(turn_port_
+                  ->SendProbe(kTimeout, kProbeId,
+                              [&](const ProbeResult& r) { result = r; })
+                  .ok());
+  time_controller_.AdvanceTime(kTimeout - TimeDelta::Millis(1));
+  EXPECT_FALSE(result.has_value());
+  ASSERT_TRUE(WaitUntil(
+      [&] { return result.has_value(); },
+      {.timeout = TimeDelta::Millis(10), .clock = &time_controller_}));
+  EXPECT_EQ(result->status, SendProbeStatus::kTimeout);
+  EXPECT_FALSE(result->rtt.has_value());
+
+  // A regular STUN request would have been retransmitted by now.
+  time_controller_.AdvanceTime(TimeDelta::Seconds(10));
+  EXPECT_EQ(probes_sent, 1);
+}
+
+TEST_F(TurnPortTest, SendProbeFailsWhenSendFails) {
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnUdpProtoAddr);
+  TestTurnAllocateSucceeds(kSimulatedRtt * 2);
+  ss_->SetSendingBlocked(true);
+
+  std::optional<ProbeResult> result;
+  ASSERT_TRUE(turn_port_
+                  ->SendProbe(TimeDelta::Seconds(5), kProbeId,
+                              [&](const ProbeResult& r) { result = r; })
+                  .ok());
+  ASSERT_TRUE(WaitUntil(
+      [&] { return result.has_value(); },
+      {.timeout = TimeDelta::Millis(10), .clock = &time_controller_}));
+  EXPECT_EQ(result->status, SendProbeStatus::kFailed);
+  ss_->SetSendingBlocked(false);
+}
+
+TEST_F(TurnPortTest, PendingProbeIsCancelledOnClose) {
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnUdpProtoAddr);
+  TestTurnAllocateSucceeds(kSimulatedRtt * 2);
+  ss_->set_drop_probability(1.0);
+
+  std::optional<ProbeResult> result;
+  ASSERT_TRUE(turn_port_
+                  ->SendProbe(TimeDelta::Millis(500), kProbeId,
+                              [&](const ProbeResult& r) { result = r; })
+                  .ok());
+  EXPECT_FALSE(result.has_value());
+  turn_port_->CloseForTest();
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->status, SendProbeStatus::kCancelled);
+}
+
+TEST_F(TurnPortTest, PendingProbeIsCancelledOnRelease) {
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnUdpProtoAddr);
+  TestTurnAllocateSucceeds(kSimulatedRtt * 2);
+  ss_->set_drop_probability(1.0);
+
+  std::optional<ProbeResult> result;
+  ASSERT_TRUE(turn_port_
+                  ->SendProbe(TimeDelta::Millis(500), kProbeId,
+                              [&](const ProbeResult& r) { result = r; })
+                  .ok());
+  turn_port_->Release();
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->status, SendProbeStatus::kCancelled);
+}
+
+TEST_F(TurnPortTest, PendingProbeIsCancelledOnDestruction) {
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnUdpProtoAddr);
+  TestTurnAllocateSucceeds(kSimulatedRtt * 2);
+  ss_->set_drop_probability(1.0);
+
+  std::optional<ProbeResult> result;
+  ASSERT_TRUE(turn_port_
+                  ->SendProbe(TimeDelta::Millis(500), kProbeId,
+                              [&](const ProbeResult& r) { result = r; })
+                  .ok());
+  turn_port_.reset();
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->status, SendProbeStatus::kCancelled);
 }
 
 // Test bad credentials.

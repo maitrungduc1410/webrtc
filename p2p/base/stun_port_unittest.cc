@@ -26,13 +26,17 @@
 #include "api/environment/environment_factory.h"
 #include "api/field_trials.h"
 #include "api/field_trials_view.h"
+#include "api/local_network_access_permission.h"
 #include "api/packet_socket_factory.h"
+#include "api/rtc_error.h"
 #include "api/test/mock_async_dns_resolver.h"
+#include "api/test/mock_local_network_access_permission.h"
 #include "api/transport/stun.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
 #include "p2p/base/basic_packet_socket_factory.h"
 #include "p2p/base/port.h"
+#include "p2p/base/port_interface.h"
 #include "p2p/base/stun_request.h"
 #include "p2p/test/mock_dns_resolving_packet_socket_factory.h"
 #include "p2p/test/nat_server.h"
@@ -66,10 +70,13 @@
 namespace webrtc {
 namespace {
 
+constexpr uint32_t kProbeId = 42;
+
 using ::testing::_;
 using ::testing::Eq;
 using ::testing::Field;
 using ::testing::IsTrue;
+using ::testing::NiceMock;
 using ::testing::Return;
 using ::testing::ReturnPointee;
 
@@ -208,16 +215,17 @@ class StunPortTest : public ::testing::Test {
     env_factory.Set(field_trials);
     Environment env = env_factory.Create();
 
-    stun_port_ =
-        StunPort::Create({.env = env,
-                          .network_thread = network_thread_,
-                          .socket_factory = socket_factory(),
-                          .network = network_,
-                          .ice_username_fragment = CreateRandomString(16),
-                          .ice_password = CreateRandomString(22),
-                          .ice_tiebreaker = kTiebreakerDefault,
-                          .callbacks = GetCallbacks()},
-                         0, 0, stun_servers, std::nullopt);
+    stun_port_ = StunPort::Create(
+        {.env = env,
+         .network_thread = network_thread_,
+         .socket_factory = socket_factory(),
+         .network = network_,
+         .ice_username_fragment = CreateRandomString(16),
+         .ice_password = CreateRandomString(22),
+         .lna_permission_factory = lna_permission_factory_.get(),
+         .ice_tiebreaker = kTiebreakerDefault,
+         .callbacks = GetCallbacks()},
+        0, 0, stun_servers, std::nullopt);
     stun_port_->set_stun_keepalive_delay(stun_keepalive_delay_);
     // If `stun_keepalive_lifetime_` is not set, let the stun port choose its
     // lifetime from the network type.
@@ -245,16 +253,17 @@ class StunPortTest : public ::testing::Test {
         });
     ServerAddresses stun_servers;
     stun_servers.insert(server_addr);
-    stun_port_ =
-        UDPPort::Create({.env = env_,
-                         .network_thread = network_thread_,
-                         .socket_factory = socket_factory(),
-                         .network = network_,
-                         .ice_username_fragment = CreateRandomString(16),
-                         .ice_password = CreateRandomString(22),
-                         .ice_tiebreaker = kTiebreakerDefault,
-                         .callbacks = GetCallbacks()},
-                        socket_.get(), false, std::nullopt);
+    stun_port_ = UDPPort::Create(
+        {.env = env_,
+         .network_thread = network_thread_,
+         .socket_factory = socket_factory(),
+         .network = network_,
+         .ice_username_fragment = CreateRandomString(16),
+         .ice_password = CreateRandomString(22),
+         .lna_permission_factory = lna_permission_factory_.get(),
+         .ice_tiebreaker = kTiebreakerDefault,
+         .callbacks = GetCallbacks()},
+        socket_.get(), false, std::nullopt);
     stun_port_->set_server_addresses(stun_servers);
     ASSERT_TRUE(stun_port_ != nullptr);
   }
@@ -324,6 +333,8 @@ class StunPortTest : public ::testing::Test {
   // Note that stun_port_ can refer to socket_, so must be destroyed
   // before it.
   std::unique_ptr<AsyncPacketSocket> socket_;
+  std::unique_ptr<LocalNetworkAccessPermissionFactoryInterface>
+      lna_permission_factory_;
   std::unique_ptr<UDPPort> stun_port_;
   std::vector<TestStunServer::StunServerPtr> stun_servers_;
   std::unique_ptr<MdnsResponderProvider> mdns_responder_provider_;
@@ -512,6 +523,162 @@ TEST_F(StunPortTest, TestKeepAliveResponse) {
   EXPECT_TRUE(kPublicIP.EqualIPs(port()->Candidates()[0].address()));
   time_controller_.AdvanceTime(TimeDelta::Millis(1000));
   EXPECT_EQ(1U, port()->Candidates().size());
+}
+
+TEST_F(StunPortTest, SendProbeReportsRttWhenServerAnswers) {
+  CreateStunPort(kStunServerAddr1);
+  PrepareAddress();
+  ASSERT_TRUE(WaitUntil([this] { return done(); },
+                        {.timeout = kTimeout, .clock = &time_controller_}));
+
+  std::optional<ProbeResult> result;
+  RTCError error = port()->SendProbe(TimeDelta::Millis(500), kProbeId,
+                                     [&](const ProbeResult& r) { result = r; });
+  ASSERT_TRUE(error.ok());
+  EXPECT_FALSE(result.has_value());
+  ASSERT_TRUE(WaitUntil(
+      [&] { return result.has_value(); },
+      {.timeout = TimeDelta::Seconds(1), .clock = &time_controller_}));
+  EXPECT_EQ(result->probe_id, kProbeId);
+  EXPECT_EQ(result->status, SendProbeStatus::kSuccess);
+  ASSERT_TRUE(result->rtt.has_value());
+  EXPECT_GE(*result->rtt, TimeDelta::Zero());
+  EXPECT_LT(*result->rtt, TimeDelta::Millis(500));
+}
+
+TEST_F(StunPortTest, SendProbeOnSharedSocketReportsRttWhenServerAnswers) {
+  CreateSharedUdpPort(kStunServerAddr1, nullptr);
+  PrepareAddress();
+  ASSERT_TRUE(WaitUntil([this] { return done(); },
+                        {.timeout = kTimeout, .clock = &time_controller_}));
+
+  std::optional<ProbeResult> result;
+  ASSERT_TRUE(port()
+                  ->SendProbe(TimeDelta::Millis(500), kProbeId,
+                              [&](const ProbeResult& r) { result = r; })
+                  .ok());
+  ASSERT_TRUE(WaitUntil(
+      [&] { return result.has_value(); },
+      {.timeout = TimeDelta::Seconds(1), .clock = &time_controller_}));
+  EXPECT_EQ(result->status, SendProbeStatus::kSuccess);
+  EXPECT_TRUE(result->rtt.has_value());
+}
+
+TEST_F(StunPortTest, SendProbeTimesOutWhenServerDoesNotAnswer) {
+  CreateStunPort(kStunServerAddr1);
+  PrepareAddress();
+  ASSERT_TRUE(WaitUntil([this] { return done(); },
+                        {.timeout = kTimeout, .clock = &time_controller_}));
+  ss_->set_drop_probability(1.0);
+
+  std::optional<ProbeResult> result;
+  ASSERT_TRUE(port()
+                  ->SendProbe(TimeDelta::Millis(500), kProbeId,
+                              [&](const ProbeResult& r) { result = r; })
+                  .ok());
+  time_controller_.AdvanceTime(TimeDelta::Millis(499));
+  EXPECT_FALSE(result.has_value());
+  time_controller_.AdvanceTime(TimeDelta::Millis(1));
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->status, SendProbeStatus::kTimeout);
+  EXPECT_FALSE(result->rtt.has_value());
+}
+
+TEST_F(StunPortTest, SendProbeUnsupportedWithoutCompatibleServer) {
+  // IPv4 port, IPv6 STUN server.
+  CreateStunPort(kStunServerAddrIPv6Addr);
+  PrepareAddress();
+  ASSERT_TRUE(WaitUntil([this] { return done(); },
+                        {.timeout = kTimeout, .clock = &time_controller_}));
+
+  bool called = false;
+  RTCError error =
+      port()->SendProbe(TimeDelta::Millis(500), kProbeId,
+                        [&](const ProbeResult&) { called = true; });
+  ASSERT_FALSE(error.ok());
+  EXPECT_EQ(error.type(), RTCErrorType::UNSUPPORTED_OPERATION);
+  EXPECT_FALSE(called);
+}
+
+TEST_F(StunPortTest, SendProbeRejectedWhileLnaPendingOrDenied) {
+  absl::AnyInvocable<void(LocalNetworkAccessPermissionStatus)>
+      permission_callback;
+  auto factory = std::make_unique<MockLocalNetworkAccessPermissionFactory>();
+  EXPECT_CALL(*factory, Create()).WillRepeatedly([&permission_callback] {
+    auto permission =
+        std::make_unique<NiceMock<MockLocalNetworkAccessPermission>>();
+    ON_CALL(*permission, ShouldRequestPermission(kStunServerAddr1))
+        .WillByDefault(Return(true));
+    ON_CALL(*permission, RequestPermission(_, _))
+        .WillByDefault(
+            [&permission_callback](
+                const SocketAddress& /* addr */,
+                absl::AnyInvocable<void(LocalNetworkAccessPermissionStatus)>
+                    callback) { permission_callback = std::move(callback); });
+    return permission;
+  });
+  lna_permission_factory_ = std::move(factory);
+
+  CreateStunPort(kStunServerAddr1);
+  PrepareAddress();
+  ASSERT_TRUE(WaitUntil([&] { return permission_callback != nullptr; },
+                        {.timeout = kTimeout, .clock = &time_controller_}));
+
+  // While LNA permission is pending, SendProbe must not send any packets.
+  bool called = false;
+  RTCError pending_error =
+      port()->SendProbe(TimeDelta::Millis(500), kProbeId,
+                        [&](const ProbeResult&) { called = true; });
+  EXPECT_EQ(pending_error.type(), RTCErrorType::UNSUPPORTED_OPERATION);
+  EXPECT_FALSE(called);
+  EXPECT_EQ(ss_->sent_packets(), 0u);
+
+  // After LNA permission is denied, SendProbe must still refuse to send.
+  std::move(permission_callback)(LocalNetworkAccessPermissionStatus::kDenied);
+  ASSERT_TRUE(WaitUntil([this] { return done(); },
+                        {.timeout = kTimeout, .clock = &time_controller_}));
+  RTCError denied_error =
+      port()->SendProbe(TimeDelta::Millis(500), kProbeId,
+                        [&](const ProbeResult&) { called = true; });
+  EXPECT_EQ(denied_error.type(), RTCErrorType::UNSUPPORTED_OPERATION);
+  EXPECT_FALSE(called);
+  EXPECT_EQ(ss_->sent_packets(), 0u);
+}
+
+TEST_F(StunPortTest, SendProbeCancelledWhenSocketCloses) {
+  CreateSharedUdpPort(kStunServerAddr1, nullptr);
+  PrepareAddress();
+  ASSERT_TRUE(WaitUntil([this] { return done(); },
+                        {.timeout = kTimeout, .clock = &time_controller_}));
+  ss_->set_drop_probability(1.0);
+
+  std::optional<ProbeResult> result;
+  ASSERT_TRUE(port()
+                  ->SendProbe(TimeDelta::Millis(500), kProbeId,
+                              [&](const ProbeResult& r) { result = r; })
+                  .ok());
+  EXPECT_FALSE(result.has_value());
+  socket()->NotifyClosedForTest(/*error=*/1);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->status, SendProbeStatus::kCancelled);
+}
+
+TEST_F(StunPortTest, SendProbeCancelledWhenPortIsDestroyed) {
+  CreateStunPort(kStunServerAddr1);
+  PrepareAddress();
+  ASSERT_TRUE(WaitUntil([this] { return done(); },
+                        {.timeout = kTimeout, .clock = &time_controller_}));
+  ss_->set_drop_probability(1.0);
+
+  std::optional<ProbeResult> result;
+  ASSERT_TRUE(port()
+                  ->SendProbe(TimeDelta::Millis(500), kProbeId,
+                              [&](const ProbeResult& r) { result = r; })
+                  .ok());
+  EXPECT_FALSE(result.has_value());
+  stun_port_ = nullptr;
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->status, SendProbeStatus::kCancelled);
 }
 
 // Test that a local candidate can be generated using a shared socket.

@@ -26,6 +26,7 @@
 #include "api/candidate.h"
 #include "api/field_trials_view.h"
 #include "api/packet_socket_factory.h"
+#include "api/rtc_error.h"
 #include "api/units/time_delta.h"
 #include "p2p/base/connection.h"
 #include "p2p/base/port.h"
@@ -107,6 +108,13 @@ class RTC_EXPORT UDPPort : public Port {
   ProtocolType GetProtocol() const override;
 
   void GetStunStats(std::optional<StunStats>* stats) override;
+
+  // Sends a one-shot STUN Binding probe to a STUN server that has already
+  // answered a binding request on this port. Returns UNSUPPORTED_OPERATION if
+  // no such server exists.
+  RTCError SendProbe(TimeDelta timeout,
+                     uint32_t probe_id,
+                     ProbeCallback callback) override;
 
   void set_stun_keepalive_delay(const std::optional<TimeDelta>& delay);
   TimeDelta stun_keepalive_delay() const { return stun_keepalive_delay_; }
@@ -215,6 +223,12 @@ class RTC_EXPORT UDPPort : public Port {
   // Sends STUN requests to the server.
   void SendStunRequest(std::span<const uint8_t> data, StunRequest* req);
 
+  // Sends a probe (see SendProbe()) to the server.
+  void SendStunProbe(std::span<const uint8_t> data, StunRequest* req);
+
+  // Returns the STUN server to send probes to, if any.
+  std::optional<SocketAddress> SelectProbeServer() const;
+
   // TODO(mallinaht): Move this up to Port when SignalAddressReady is
   // changed to SignalPortReady.
   void MaybeSetPortCompleteOrError();
@@ -233,6 +247,9 @@ class RTC_EXPORT UDPPort : public Port {
   ServerAddresses bind_request_succeeded_servers_;
   ServerAddresses bind_request_failed_servers_;
   StunRequestManager request_manager_;
+  // Requests sent by SendProbe(). Kept separate from `request_manager_` since
+  // they are sent and accounted for differently.
+  StunRequestManager probe_request_manager_;
 
   AsyncPacketSocket* socket_;
   std::unique_ptr<AsyncPacketSocket> owned_socket_;

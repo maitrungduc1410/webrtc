@@ -30,6 +30,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/container/flat_hash_set.h"
 #include "absl/strings/string_view.h"
 #include "api/async_dns_resolver.h"
 #include "api/candidate.h"
@@ -38,6 +39,7 @@
 #include "api/local_network_access_permission.h"
 #include "api/rtc_error.h"
 #include "api/sequence_checker.h"
+#include "api/task_queue/pending_task_safety_flag.h"
 #include "api/transport/enums.h"
 #include "api/transport/stun.h"
 #include "api/units/time_delta.h"
@@ -155,6 +157,7 @@ class RTC_EXPORT P2PTransportChannel : public IceTransportInternal,
   std::optional<int> GetRttEstimate() override;
   const Connection* selected_connection() const;
   std::optional<const CandidatePair> GetSelectedCandidatePair() const override;
+  RTCErrorOr<uint32_t> SendProbe(TimeDelta timeout) override;
 
   // From IceAgentInterface
   void OnStartedPinging() override;
@@ -304,6 +307,18 @@ class RTC_EXPORT P2PTransportChannel : public IceTransportInternal,
   void HandleAllTimedOut();
   void MaybeStopPortAllocatorSessions();
   void OnSelectedConnectionDestroyed() RTC_RUN_ON(network_thread_);
+
+  // Returns the mutable port among `ports_` and `pruned_ports_` that matches
+  // `port` (e.g. the port of the selected connection), or null.
+  PortInterface* FindPort(const PortInterface* port) const
+      RTC_RUN_ON(network_thread_);
+  // Handles a probe's final outcome from the port (response, timeout, send
+  // failure, or cancellation), dropping it if already cancelled locally.
+  void OnProbeCompleted(const ProbeResult& result) RTC_RUN_ON(network_thread_);
+  // Completes all outstanding probes with SendProbeStatus::kCancelled.
+  void CancelPendingProbes() RTC_RUN_ON(network_thread_);
+  // Posts a task notifying the probe result subscribers of `result`.
+  void PostProbeResult(const ProbeResult& result) RTC_RUN_ON(network_thread_);
 
   // ComputeIceTransportState computes the RTCIceTransportState as described in
   // https://w3c.github.io/webrtc-pc/#dom-rtcicetransportstate. ComputeState
@@ -526,6 +541,15 @@ class RTC_EXPORT P2PTransportChannel : public IceTransportInternal,
 
   bool restrict_remote_candidate_addresses_ RTC_GUARDED_BY(&network_thread_) =
       false;
+
+  // Ids of outstanding probes started by SendProbe().
+  absl::flat_hash_set<uint32_t> pending_probes_
+      RTC_GUARDED_BY(&network_thread_);
+  uint32_t next_probe_id_ RTC_GUARDED_BY(&network_thread_) = 1;
+
+  // Guards probe callbacks from ports and posted probe results. Declared last
+  // so that it is invalidated first on destruction.
+  ScopedTaskSafety probe_task_safety_;
 };
 
 }  //  namespace webrtc

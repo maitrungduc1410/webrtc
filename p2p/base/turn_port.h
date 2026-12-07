@@ -28,8 +28,10 @@
 #include "absl/strings/string_view.h"
 #include "api/async_dns_resolver.h"
 #include "api/candidate.h"
+#include "api/rtc_error.h"
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/transport/stun.h"
+#include "api/units/time_delta.h"
 #include "p2p/base/connection.h"
 #include "p2p/base/p2p_constants.h"
 #include "p2p/base/port.h"
@@ -211,6 +213,13 @@ class TurnPort : public Port {
   virtual void OnReadyToSend(AsyncPacketSocket* socket);
   bool SupportsProtocol(absl::string_view protocol) const override;
 
+  // Sends a one-shot STUN Binding probe to the TURN server. Only supported for
+  // TURN over UDP (UNSUPPORTED_OPERATION otherwise); returns NETWORK_ERROR if
+  // no allocation exists.
+  RTCError SendProbe(TimeDelta timeout,
+                     uint32_t probe_id,
+                     ProbeCallback callback) override;
+
   void OnSocketConnect(AsyncPacketSocket* socket);
   void OnSocketClose(AsyncPacketSocket* socket, int error);
 
@@ -296,6 +305,7 @@ class TurnPort : public Port {
 
   void AddRequestAuthInfo(StunMessage* msg);
   void OnSendStunPacket(std::span<const uint8_t> data, StunRequest* request);
+  void OnSendStunProbe(std::span<const uint8_t> data, StunRequest* request);
   // Stun address from allocate success response.
   // Currently used only for testing.
   void OnStunAddress(const SocketAddress& address);
@@ -381,6 +391,9 @@ class TurnPort : public Port {
   DiffServCodePoint stun_dscp_value_;
 
   StunRequestManager request_manager_;
+  // Requests sent by SendProbe(). Kept separate from `request_manager_` so
+  // that probes do not interfere with the TURN request lifecycle.
+  StunRequestManager probe_request_manager_;
   std::string realm_;  // From 401/438 response message.
   std::string nonce_;  // From 401/438 response message.
   // Key derived from username:realm:password. 16 bytes (MD5) or 32 bytes

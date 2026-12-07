@@ -26,6 +26,7 @@
 #include "api/field_trials_view.h"
 #include "api/local_network_access_permission.h"
 #include "api/packet_socket_factory.h"
+#include "api/rtc_error.h"
 #include "api/transport/stun.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
@@ -33,6 +34,7 @@
 #include "p2p/base/p2p_constants.h"
 #include "p2p/base/port.h"
 #include "p2p/base/port_interface.h"
+#include "p2p/base/stun_probe_request.h"
 #include "p2p/base/stun_request.h"
 #include "rtc_base/async_packet_socket.h"
 #include "rtc_base/checks.h"
@@ -188,6 +190,11 @@ UDPPort::UDPPort(PortParametersRef args,
           [this](std::span<const uint8_t> data, StunRequest* request) {
             SendStunRequest(data, request);
           }),
+      probe_request_manager_(
+          thread(),
+          [this](std::span<const uint8_t> data, StunRequest* request) {
+            SendStunProbe(data, request);
+          }),
       socket_(socket),
       error_(0),
       ready_(false),
@@ -205,6 +212,11 @@ UDPPort::UDPPort(PortParametersRef args,
           thread(),
           [this](std::span<const uint8_t> data, StunRequest* request) {
             SendStunRequest(data, request);
+          }),
+      probe_request_manager_(
+          thread(),
+          [this](std::span<const uint8_t> data, StunRequest* request) {
+            SendStunProbe(data, request);
           }),
       socket_(nullptr),
       error_(0),
@@ -381,6 +393,33 @@ void UDPPort::GetStunStats(std::optional<StunStats>* stats) {
   *stats = stats_;
 }
 
+RTCError UDPPort::SendProbe(TimeDelta timeout,
+                            uint32_t probe_id,
+                            ProbeCallback callback) {
+  if (socket_ == nullptr ||
+      socket_->GetState() != AsyncPacketSocket::STATE_BOUND) {
+    return RTCError::NetworkError("Socket is not bound.");
+  }
+  std::optional<SocketAddress> server = SelectProbeServer();
+  if (!server.has_value()) {
+    return RTCError::UnsupportedOperation(
+        "No STUN server has answered a binding request.");
+  }
+  probe_request_manager_.Send(std::make_unique<StunProbeRequest>(
+      env(), probe_request_manager_, *server, timeout, probe_id,
+      std::move(callback)));
+  return RTCError::OK();
+}
+
+std::optional<SocketAddress> UDPPort::SelectProbeServer() const {
+  // Only select a server that has already answered a binding request, which
+  // ensures Local Network Access permission was granted for it.
+  if (bind_request_succeeded_servers_.empty()) {
+    return std::nullopt;
+  }
+  return *bind_request_succeeded_servers_.begin();
+}
+
 void UDPPort::set_stun_keepalive_delay(const std::optional<TimeDelta>& delay) {
   stun_keepalive_delay_ = delay.value_or(kStunKeepaliveInterval);
 }
@@ -417,7 +456,9 @@ void UDPPort::OnReadPacket(AsyncPacketSocket* socket,
   // we already cleared the request when we got the first response.
   if (server_addresses_.find(packet.source_address()) !=
       server_addresses_.end()) {
-    request_manager_.CheckResponse(packet.payload());
+    if (!probe_request_manager_.CheckResponse(packet.payload())) {
+      request_manager_.CheckResponse(packet.payload());
+    }
     return;
   }
 
@@ -443,6 +484,7 @@ void UDPPort::OnSocketClose(AsyncPacketSocket* socket, int error) {
                       << ": UDP socket closed with error: " << error;
   error_ = error;
   request_manager_.Clear();
+  probe_request_manager_.Clear();
   for (const SocketAddress& server : server_addresses_) {
     if (!bind_request_succeeded_servers_.contains(server) &&
         !bind_request_failed_servers_.contains(server)) {
@@ -658,6 +700,15 @@ void UDPPort::SendStunRequest(std::span<const uint8_t> data, StunRequest* req) {
   SendTo(data, sreq->server_addr(), options, /*payload=*/true);
 
   stats_.stun_binding_requests_sent++;
+}
+
+void UDPPort::SendStunProbe(std::span<const uint8_t> data, StunRequest* req) {
+  StunProbeRequest* probe = static_cast<StunProbeRequest*>(req);
+  AsyncSocketPacketOptions options(StunDscpValue());
+  options.info_signaled_after_sent.packet_type = PacketType::kStunMessage;
+  if (SendTo(data, probe->server_addr(), options, /*payload=*/true) < 0) {
+    probe->OnSendFailed();
+  }
 }
 
 bool UDPPort::HasStunCandidateWithAddress(const SocketAddress& addr) const {

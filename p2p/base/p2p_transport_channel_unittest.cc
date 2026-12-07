@@ -31,6 +31,7 @@
 #include "api/environment/environment.h"
 #include "api/ice_transport_interface.h"
 #include "api/packet_socket_factory.h"
+#include "api/rtc_error.h"
 #include "api/scoped_refptr.h"
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/test/mock_async_dns_resolver.h"
@@ -3666,6 +3667,43 @@ class P2PTransportChannelPingTest : public ::testing::Test {
     }
   }
 
+  // Starts gathering on `ch` and selects a writable UDP connection to a remote
+  // host candidate.
+  Connection* SelectRemoteUdpConnection(P2PTransportChannel* ch) {
+    PrepareChannel(ch);
+    ch->MaybeStartGathering();
+    ch->AddRemoteCandidate(
+        CreateUdpCandidate(IceCandidateType::kHost, "1.1.1.1", 1, 1));
+    Connection* conn = WaitForConnectionTo(ch, "1.1.1.1", 1);
+    RTC_CHECK(conn != nullptr);
+    conn->ReceivedPingResponse(kLowRtt, "id");
+    EXPECT_THAT(DefaultWait().Until([&] { return ch->selected_connection(); },
+                                    Eq(conn)),
+                IsRtcOk());
+    return conn;
+  }
+
+  // Configures `ch`'s first UDP port with a local TestStunServer and waits for
+  // an initial binding response so UDPPort::SendProbe() accepts the server.
+  // Callers that want subsequent probes to time out can discard the returned
+  // server.
+  TestStunServer::StunServerPtr ConfigureVerifiedStunServer(
+      P2PTransportChannel* ch) {
+    const SocketAddress stun_addr(GetLoopbackIP(AF_INET), STUN_SERVER_PORT);
+    TestStunServer::StunServerPtr stun_server =
+        TestStunServer::Create(env_, stun_addr, *ss(), *thread_);
+    auto* udp_port = static_cast<TestUDPPort*>(GetPort(ch));
+    RTC_CHECK(udp_port != nullptr);
+    udp_port->set_server_addresses({stun_addr});
+    udp_port->PrepareAddress();
+    EXPECT_TRUE(DefaultWait().Until([&] {
+      return absl::c_any_of(udp_port->Candidates(), [](const Candidate& c) {
+        return c.type() == IceCandidateType::kSrflx;
+      });
+    }));
+    return stun_server;
+  }
+
   SocketServer* ss() const { return vss_.get(); }
 
   PacketSocketFactory* packet_socket_factory() const {
@@ -5147,6 +5185,249 @@ TEST_F(P2PTransportChannelPingTest, TestMaxOutstandingPingsFieldTrial) {
 
   // Check that these connections don't send any more pings.
   EXPECT_EQ(nullptr, ch.FindNextPingableConnection());
+}
+
+TEST_F(P2PTransportChannelPingTest, SendProbeWithoutSelectedConnectionFails) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  PrepareChannel(&ch);
+  ch.MaybeStartGathering();
+  ASSERT_EQ(ch.selected_connection(), nullptr);
+
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(
+      this, [&](IceTransportInternal*, const ProbeResult& r) { result = r; });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(1));
+  ASSERT_FALSE(probe.ok());
+  EXPECT_EQ(probe.error().type(), RTCErrorType::NETWORK_ERROR);
+  // Errors returned directly are not notified.
+  time_controller_.AdvanceTime(TimeDelta::Seconds(2));
+  EXPECT_FALSE(result.has_value());
+}
+
+TEST_F(P2PTransportChannelPingTest, SendProbeWithInvalidTimeoutFails) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  SelectRemoteUdpConnection(&ch);
+
+  EXPECT_EQ(ch.SendProbe(TimeDelta::Zero()).error().type(),
+            RTCErrorType::INVALID_PARAMETER);
+  EXPECT_EQ(ch.SendProbe(TimeDelta::PlusInfinity()).error().type(),
+            RTCErrorType::INVALID_PARAMETER);
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       SendProbeOnPortWithoutStunServerIsUnsupported) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  SelectRemoteUdpConnection(&ch);
+
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(
+      this, [&](IceTransportInternal*, const ProbeResult& r) { result = r; });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(1));
+  ASSERT_FALSE(probe.ok());
+  EXPECT_EQ(probe.error().type(), RTCErrorType::UNSUPPORTED_OPERATION);
+  time_controller_.AdvanceTime(TimeDelta::Seconds(2));
+  EXPECT_FALSE(result.has_value());
+}
+
+TEST_F(P2PTransportChannelPingTest, SendProbeToStunServerSucceeds) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  SelectRemoteUdpConnection(&ch);
+  TestStunServer::StunServerPtr stun_server = ConfigureVerifiedStunServer(&ch);
+
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(
+      this, [&](IceTransportInternal*, const ProbeResult& r) { result = r; });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(5));
+  ASSERT_TRUE(probe.ok());
+  // The result is always delivered asynchronously.
+  EXPECT_FALSE(result.has_value());
+  ASSERT_TRUE(DefaultWait().Until([&] { return result.has_value(); }));
+  EXPECT_EQ(result->probe_id, probe.value());
+  EXPECT_EQ(result->status, SendProbeStatus::kSuccess);
+  EXPECT_TRUE(result->rtt.has_value());
+}
+
+TEST_F(P2PTransportChannelPingTest, SendProbeTimesOutWhenServerIsSilent) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  SelectRemoteUdpConnection(&ch);
+  // Destroy the server right after initial binding so probes go unanswered.
+  ConfigureVerifiedStunServer(&ch);
+
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(
+      this, [&](IceTransportInternal*, const ProbeResult& r) { result = r; });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Millis(500));
+  ASSERT_TRUE(probe.ok());
+  time_controller_.AdvanceTime(TimeDelta::Millis(400));
+  EXPECT_FALSE(result.has_value());
+  time_controller_.AdvanceTime(TimeDelta::Millis(200));
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->probe_id, probe.value());
+  EXPECT_EQ(result->status, SendProbeStatus::kTimeout);
+  EXPECT_FALSE(result->rtt.has_value());
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       SendProbeIsNotCancelledWhenSelectedConnectionChangesOnSamePort) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  Connection* conn = SelectRemoteUdpConnection(&ch);
+  ConfigureVerifiedStunServer(&ch);
+
+  int callback_count = 0;
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(this,
+                          [&](IceTransportInternal*, const ProbeResult& r) {
+                            ++callback_count;
+                            result = r;
+                          });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(5));
+  ASSERT_TRUE(probe.ok());
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(result.has_value());
+
+  // Switching to a higher-priority remote candidate on the same local port
+  // leaves the local leg unchanged, so the in-flight probe keeps running.
+  ch.AddRemoteCandidate(
+      CreateUdpCandidate(IceCandidateType::kHost, "2.2.2.2", 2, 10));
+  Connection* conn2 = WaitForConnectionTo(&ch, "2.2.2.2", 2);
+  ASSERT_TRUE(conn2 != nullptr);
+  ASSERT_EQ(std::as_const(*conn2).port(), std::as_const(*conn).port());
+  conn2->ReceivedPingResponse(kLowRtt, "id");
+  ASSERT_THAT(
+      DefaultWait().Until([&] { return ch.selected_connection(); }, Eq(conn2)),
+      IsRtcOk());
+
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(result.has_value());
+  time_controller_.AdvanceTime(TimeDelta::Seconds(6));
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->probe_id, probe.value());
+  EXPECT_EQ(result->status, SendProbeStatus::kTimeout);
+  EXPECT_EQ(callback_count, 1);
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       SendProbeIsCancelledWhenSelectedPortChanges) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  Connection* conn = SelectRemoteUdpConnection(&ch);
+  ConfigureVerifiedStunServer(&ch);
+
+  int callback_count = 0;
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(this,
+                          [&](IceTransportInternal*, const ProbeResult& r) {
+                            ++callback_count;
+                            result = r;
+                          });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(5));
+  ASSERT_TRUE(probe.ok());
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(result.has_value());
+
+  // An ICE restart creates a new local port; switching to a connection on it
+  // cancels probes started on the previous port.
+  ch.SetIceParameters(kIceParams[1]);
+  ch.MaybeStartGathering();
+  ch.AddRemoteCandidate(
+      CreateUdpCandidate(IceCandidateType::kHost, "2.2.2.2", 2, 10));
+  Connection* conn2 = nullptr;
+  ASSERT_TRUE(DefaultWait().Until([&] {
+    for (Connection* c : ch.connections()) {
+      if (std::as_const(*c).port() != std::as_const(*conn).port()) {
+        conn2 = c;
+        return true;
+      }
+    }
+    return false;
+  }));
+  conn2->ReceivedPingResponse(kLowRtt, "id");
+  ASSERT_THAT(
+      DefaultWait().Until([&] { return ch.selected_connection(); }, Eq(conn2)),
+      IsRtcOk());
+
+  ASSERT_TRUE(DefaultWait().Until([&] { return result.has_value(); }));
+  EXPECT_EQ(result->probe_id, probe.value());
+  EXPECT_EQ(result->status, SendProbeStatus::kCancelled);
+  // The underlying port probe timing out later must not complete the probe
+  // a second time.
+  time_controller_.AdvanceTime(TimeDelta::Seconds(6));
+  EXPECT_EQ(callback_count, 1);
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       SendProbeIsCancelledWhenSelectedConnectionIsCleared) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  PrepareChannel(&ch);
+  ch.MaybeStartGathering();
+  Connection* conn = CreateConnectionWithCandidate(
+      &ch, "127.0.0.1", 12580, /*priority=*/100, /*writable=*/true);
+  ASSERT_TRUE(conn != nullptr);
+  ASSERT_THAT(
+      DefaultWait().Until([&] { return ch.selected_connection(); }, Eq(conn)),
+      IsRtcOk());
+  ConfigureVerifiedStunServer(&ch);
+
+  int callback_count = 0;
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(this,
+                          [&](IceTransportInternal*, const ProbeResult& r) {
+                            ++callback_count;
+                            result = r;
+                          });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(5));
+  ASSERT_TRUE(probe.ok());
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(result.has_value());
+
+  // Clears `selected_connection_` before calling OnSelectedConnectionDestroyed
+  // (same pattern as HandleAllTimedOut).
+  ch.RestrictRemoteCandidateAddresses();
+  EXPECT_EQ(ch.selected_connection(), nullptr);
+
+  ASSERT_TRUE(DefaultWait().Until([&] { return result.has_value(); }));
+  EXPECT_EQ(result->probe_id, probe.value());
+  EXPECT_EQ(result->status, SendProbeStatus::kCancelled);
+  time_controller_.AdvanceTime(TimeDelta::Seconds(6));
+  EXPECT_EQ(callback_count, 1);
+}
+
+TEST_F(P2PTransportChannelPingTest, SendProbeResultDroppedOnDestruction) {
+  FakePortAllocator pa(env_, ss());
+  auto ch_owner = std::make_unique<P2PTransportChannel>(env_, "probe", 1, &pa);
+  P2PTransportChannel& ch = *ch_owner;
+  SelectRemoteUdpConnection(&ch);
+  ConfigureVerifiedStunServer(&ch);
+
+  bool called = false;
+  ch.SubscribeProbeResult(
+      this, [&](IceTransportInternal*, const ProbeResult&) { called = true; });
+  ASSERT_TRUE(ch.SendProbe(TimeDelta::Seconds(1)).ok());
+  ch_owner.reset();
+  time_controller_.AdvanceTime(TimeDelta::Seconds(2));
+  EXPECT_FALSE(called);
+}
+
+TEST_F(P2PTransportChannelPingTest, UnsubscribeProbeResultStopsDelivery) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  SelectRemoteUdpConnection(&ch);
+  ConfigureVerifiedStunServer(&ch);
+
+  int count = 0;
+  ch.SubscribeProbeResult(
+      this, [&](IceTransportInternal*, const ProbeResult&) { ++count; });
+  ASSERT_TRUE(ch.SendProbe(TimeDelta::Millis(500)).ok());
+  ch.UnsubscribeProbeResult(this);
+  time_controller_.AdvanceTime(TimeDelta::Seconds(2));
+  EXPECT_EQ(count, 0);
 }
 
 class P2PTransportChannelMostLikelyToWorkFirstTest

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
@@ -27,6 +28,7 @@
 #include "api/units/time_delta.h"
 #include "p2p/base/p2p_constants.h"
 #include "p2p/base/packet_transport_internal.h"
+#include "p2p/base/port_interface.h"
 #include "rtc_base/checks.h"
 #include "rtc_base/ip_address.h"
 #include "rtc_base/net_helper.h"
@@ -323,6 +325,21 @@ void IceTransportInternal::SubscribeRoleConflict(
     void* tag,
     absl::AnyInvocable<void(IceTransportInternal*)> callback) {
   role_conflict_callbacks_.AddReceiver(tag, std::move(callback));
+}
+
+RTCErrorOr<uint32_t> IceTransportInternal::SendProbe(TimeDelta /* timeout */) {
+  return RTCError::UnsupportedOperation("Probing is not supported.");
+}
+
+void IceTransportInternal::SubscribeProbeResult(
+    const void* tag,
+    absl::AnyInvocable<void(IceTransportInternal*, const ProbeResult&)>
+        callback) {
+  probe_result_callbacks_.AddReceiver(tag, std::move(callback));
+}
+
+void IceTransportInternal::UnsubscribeProbeResult(const void* tag) {
+  probe_result_callbacks_.RemoveReceivers(tag);
 }
 
 void IceTransportInternal::SubscribeIceTransportStateChanged(

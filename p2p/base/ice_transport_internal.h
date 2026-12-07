@@ -31,6 +31,7 @@
 #include "p2p/base/connection_info.h"
 #include "p2p/base/packet_transport_internal.h"
 #include "p2p/base/port.h"
+#include "p2p/base/port_interface.h"
 #include "p2p/base/stun_dictionary.h"
 #include "p2p/base/transport_description.h"
 #include "p2p/dtls/dtls_stun_piggyback_callbacks.h"
@@ -324,6 +325,36 @@ class RTC_EXPORT IceTransportInternal : public PacketTransportInternal {
   virtual std::optional<const CandidatePair> GetSelectedCandidatePair()
       const = 0;
 
+  // Sends a single, non-retransmitted STUN Binding request towards the STUN
+  // server (for a host/srflx local candidate) or the TURN server (for a UDP
+  // relay local candidate) associated with the local candidate of the selected
+  // connection, on the same socket as the media. This measures the health of
+  // the local network leg independently of the remote peer.
+  //
+  // Returns an error directly if the probe cannot be sent:
+  //  - INVALID_PARAMETER if `timeout` is not positive and finite,
+  //  - NETWORK_ERROR if there is no selected connection or its port is not
+  //    ready to send (e.g. unbound socket, no TURN allocation),
+  //  - UNSUPPORTED_OPERATION if the path cannot be probed (e.g. TCP/TLS, or
+  //    no STUN server has answered a binding request). This is also what the
+  //    default implementation returns.
+  // Otherwise returns an id for the probe, and exactly one ProbeResult with
+  // that `probe_id` is later delivered asynchronously to the
+  // SubscribeProbeResult() subscribers on the network thread: kSuccess (with
+  // the RTT) on any response from the server, kTimeout if no response arrives
+  // within `timeout`, kCancelled if the selected connection's local port
+  // changes or the selected connection is cleared while the probe is
+  // outstanding, and kFailed if sending the probe failed. If the transport is
+  // destroyed, pending results are dropped.
+  virtual RTCErrorOr<uint32_t> SendProbe(TimeDelta timeout);
+
+  // Subscribes to the results of probes sent with SendProbe().
+  void SubscribeProbeResult(
+      const void* tag,
+      absl::AnyInvocable<void(IceTransportInternal*, const ProbeResult&)>
+          callback);
+  void UnsubscribeProbeResult(const void* tag);
+
   virtual std::optional<std::reference_wrapper<StunDictionaryWriter>>
   GetDictionaryWriter() {
     return std::nullopt;
@@ -412,6 +443,11 @@ class RTC_EXPORT IceTransportInternal : public PacketTransportInternal {
  protected:
   void SendGatheringStateEvent() { gathering_state_callback_list_.Send(this); }
 
+  // Delivers `result` to the SubscribeProbeResult() subscribers.
+  void NotifyProbeResult(const ProbeResult& result) {
+    probe_result_callbacks_.Send(this, result);
+  }
+
   CallbackList<IceTransportInternal*,
                const StunDictionaryView&,
                std::span<uint16_t>>
@@ -435,6 +471,8 @@ class RTC_EXPORT IceTransportInternal : public PacketTransportInternal {
       candidate_gathered_callbacks_;
   CallbackList<IceTransportInternal*> role_conflict_callbacks_;
   CallbackList<IceTransportInternal*> ice_transport_state_changed_callbacks_;
+  CallbackList<IceTransportInternal*, const ProbeResult&>
+      probe_result_callbacks_;
 };
 
 }  //  namespace webrtc

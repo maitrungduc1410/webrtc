@@ -10,12 +10,21 @@
 
 #include "p2p/base/port_interface.h"
 
+#include <cstdint>
 
+#include "api/rtc_error.h"
+#include "api/units/time_delta.h"
 
 namespace webrtc {
 
 PortInterface::PortInterface() = default;
 
 PortInterface::~PortInterface() = default;
+
+RTCError PortInterface::SendProbe(TimeDelta /* timeout */,
+                                  uint32_t /* probe_id */,
+                                  ProbeCallback /* callback */) {
+  return RTCError::UnsupportedOperation("Probing is not supported.");
+}
 
 }  // namespace webrtc

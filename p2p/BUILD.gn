@@ -409,6 +409,7 @@ rtc_library("ice_transport_internal") {
     ":p2p_constants",
     ":packet_transport_internal",
     ":port",
+    ":port_interface",
     ":stun_dictionary",
     ":transport_description",
     "../api:candidate",
@@ -479,6 +480,7 @@ rtc_library("p2p_transport_channel") {
     "../api:sequence_checker",
     "../api/environment",
     "../api/task_queue",
+    "../api/task_queue:pending_task_safety_flag",
     "../api/transport:enums",
     "../api/transport:stun_types",
     "../api/units:time_delta",
@@ -508,6 +510,7 @@ rtc_library("p2p_transport_channel") {
     "../rtc_base/task_utils:repeating_task",
     "../system_wrappers:metrics",
     "//third_party/abseil-cpp/absl/algorithm:container",
+    "//third_party/abseil-cpp/absl/container:flat_hash_set",
     "//third_party/abseil-cpp/absl/functional:any_invocable",
     "//third_party/abseil-cpp/absl/memory",
     "//third_party/abseil-cpp/absl/strings",
@@ -626,7 +629,9 @@ rtc_library("port_interface") {
     ":transport_description",
     "../api:candidate",
     "../api:packet_socket_factory",
+    "../api:rtc_error",
     "../api/task_queue",
+    "../api/units:time_delta",
     "../rtc_base:async_packet_socket",
     "../rtc_base:dscp",
     "../rtc_base:net_helper",
@@ -701,12 +706,14 @@ rtc_library("stun_port") {
     ":p2p_constants",
     ":port",
     ":port_interface",
+    ":stun_probe_request",
     ":stun_request",
     "../api:async_dns_resolver",
     "../api:candidate",
     "../api:field_trials_view",
     "../api:local_network_access_permission",
     "../api:packet_socket_factory",
+    "../api:rtc_error",
     "../api/transport:stun_types",
     "../api/units:time_delta",
     "../api/units:timestamp",
@@ -750,6 +757,22 @@ rtc_library("stun_request") {
     "../rtc_base:stringutils",
     "//third_party/abseil-cpp/absl/memory",
     "//third_party/abseil-cpp/absl/strings:string_view",
+  ]
+}
+
+rtc_library("stun_probe_request") {
+  sources = [
+    "base/stun_probe_request.cc",
+    "base/stun_probe_request.h",
+  ]
+  deps = [
+    ":port_interface",
+    ":stun_request",
+    "../api/environment",
+    "../api/transport:stun_types",
+    "../api/units:time_delta",
+    "../rtc_base:checks",
+    "../rtc_base:socket_address",
   ]
 }
 
@@ -844,11 +867,13 @@ rtc_library("turn_port") {
     ":port_allocator",
     ":port_interface",
     ":relay_port_factory_interface",
+    ":stun_probe_request",
     ":stun_request",
     "../api:async_dns_resolver",
     "../api:candidate",
     "../api:local_network_access_permission",
     "../api:packet_socket_factory",
+    "../api:rtc_error",
     "../api:scoped_refptr",
     "../api:turn_customizer",
     "../api/task_queue",
@@ -1236,6 +1261,7 @@ if (rtc_include_tests) {
       "../api:mock_async_dns_resolver",
       "../api:mock_local_network_access_permission",
       "../api:packet_socket_factory",
+      "../api:rtc_error",
       "../api:rtc_error_matchers",
       "../api:scoped_refptr",
       "../api/environment",
@@ -1380,13 +1406,17 @@ if (rtc_include_tests) {
       ":basic_packet_socket_factory",
       ":p2p_test_utils",
       ":port",
+      ":port_interface",
       ":stun_port",
       ":stun_request",
       "../api:candidate",
       "../api:field_trials",
       "../api:field_trials_view",
+      "../api:local_network_access_permission",
       "../api:mock_async_dns_resolver",
+      "../api:mock_local_network_access_permission",
       "../api:packet_socket_factory",
+      "../api:rtc_error",
       "../api/environment",
       "../api/environment:environment_factory",
       "../api/transport:stun_types",
@@ -1416,6 +1446,23 @@ if (rtc_include_tests) {
       "../test/time_controller",
       "//third_party/abseil-cpp/absl/functional:any_invocable",
       "//third_party/abseil-cpp/absl/strings:string_view",
+    ]
+  }
+
+  rtc_cc_test("stun_probe_request_unittest") {
+    sources = [ "base/stun_probe_request_unittest.cc" ]
+    deps = [
+      ":port_interface",
+      ":stun_probe_request",
+      ":stun_request",
+      "../api/environment",
+      "../api/transport:stun_types",
+      "../api/units:time_delta",
+      "../api/units:timestamp",
+      "../rtc_base:socket_address",
+      "../test:create_test_environment",
+      "../test:test_support",
+      "../test/time_controller",
     ]
   }
 
@@ -1525,6 +1572,7 @@ if (rtc_include_tests) {
       "../api:mock_async_dns_resolver",
       "../api:mock_local_network_access_permission",
       "../api:packet_socket_factory",
+      "../api:rtc_error",
       "../api:rtc_error_matchers",
       "../api/environment",
       "../api/transport:ecn_marking",
@@ -1544,6 +1592,7 @@ if (rtc_include_tests) {
       "../rtc_base:socket_address",
       "../rtc_base:threading",
       "../rtc_base/network:received_packet",
+      "../rtc_base/network:sent_packet",
       "../system_wrappers:metrics",
       "../test:create_test_environment",
       "../test:test_support",
@@ -1823,6 +1872,7 @@ if (rtc_include_tests) {
       ":port_unittest",
       ":stun_dictionary_unittest",
       ":stun_port_unittest",
+      ":stun_probe_request_unittest",
       ":stun_request_unittest",
       ":stun_server_unittest",
       ":tcp_port_unittest",

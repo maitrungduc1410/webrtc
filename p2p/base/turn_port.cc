@@ -29,6 +29,7 @@
 #include "api/candidate.h"
 #include "api/local_network_access_permission.h"
 #include "api/packet_socket_factory.h"
+#include "api/rtc_error.h"
 #include "api/scoped_refptr.h"
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/task_queue/task_queue_base.h"
@@ -40,6 +41,7 @@
 #include "p2p/base/port.h"
 #include "p2p/base/port_allocator.h"
 #include "p2p/base/port_interface.h"
+#include "p2p/base/stun_probe_request.h"
 #include "p2p/base/stun_request.h"
 #include "rtc_base/async_packet_socket.h"
 #include "rtc_base/byte_buffer.h"
@@ -280,6 +282,11 @@ TurnPort::TurnPort(PortParametersRef args,
           [this](std::span<const uint8_t> data, StunRequest* request) {
             OnSendStunPacket(data, request);
           }),
+      probe_request_manager_(
+          thread(),
+          [this](std::span<const uint8_t> data, StunRequest* request) {
+            OnSendStunProbe(data, request);
+          }),
       next_channel_number_(TURN_CHANNEL_NUMBER_START),
       state_(STATE_CONNECTING),
       server_priority_(server_priority),
@@ -314,6 +321,11 @@ TurnPort::TurnPort(PortParametersRef args,
           thread(),
           [this](std::span<const uint8_t> data, StunRequest* request) {
             OnSendStunPacket(data, request);
+          }),
+      probe_request_manager_(
+          thread(),
+          [this](std::span<const uint8_t> data, StunRequest* request) {
+            OnSendStunProbe(data, request);
           }),
       next_channel_number_(TURN_CHANNEL_NUMBER_START),
       state_(STATE_CONNECTING),
@@ -849,8 +861,14 @@ bool TurnPort::HandleIncomingPacket(AsyncPacketSocket* socket,
     return true;
   }
 
-  if (SharedSocket() && (msg_type == STUN_BINDING_RESPONSE ||
-                         msg_type == STUN_BINDING_ERROR_RESPONSE)) {
+  const bool is_binding_response = msg_type == STUN_BINDING_RESPONSE ||
+                                   msg_type == STUN_BINDING_ERROR_RESPONSE;
+  if (is_binding_response &&
+      probe_request_manager_.CheckResponse(packet.payload())) {
+    return true;
+  }
+
+  if (SharedSocket() && is_binding_response) {
     RTC_LOG(LS_VERBOSE)
         << ToString()
         << ": Ignoring STUN binding response message on shared socket.";
@@ -876,6 +894,24 @@ void TurnPort::OnReadyToSend(AsyncPacketSocket* socket) {
   if (ready()) {
     Port::OnReadyToSend();
   }
+}
+
+RTCError TurnPort::SendProbe(TimeDelta timeout,
+                             uint32_t probe_id,
+                             ProbeCallback callback) {
+  if (server_address_.proto != PROTO_UDP) {
+    // Only UDP is supported for now: over TCP/TLS the transport retransmits
+    // lost segments and queues probes behind media, turning packet loss into
+    // added RTT instead of a timeout.
+    return RTCError::UnsupportedOperation("Probing requires TURN over UDP.");
+  }
+  if (!ready()) {
+    return RTCError::NetworkError("No TURN allocation.");
+  }
+  probe_request_manager_.Send(std::make_unique<StunProbeRequest>(
+      env(), probe_request_manager_, server_address_.address, timeout, probe_id,
+      std::move(callback)));
+  return RTCError::OK();
 }
 
 bool TurnPort::SupportsProtocol(absl::string_view protocol) const {
@@ -996,6 +1032,18 @@ void TurnPort::OnSendStunPacket(std::span<const uint8_t> data,
   }
 }
 
+void TurnPort::OnSendStunProbe(std::span<const uint8_t> data,
+                               StunRequest* request) {
+  AsyncSocketPacketOptions options(StunDscpValue());
+  options.info_signaled_after_sent.packet_type = PacketType::kStunMessage;
+  CopyPortInformationToPacketInfo(&options.info_signaled_after_sent);
+  if (Send(data, options) < 0) {
+    RTC_LOG(LS_WARNING) << ToString() << ": Failed to send STUN probe, error: "
+                        << socket_->GetError();
+    static_cast<StunProbeRequest*>(request)->OnSendFailed();
+  }
+}
+
 void TurnPort::OnStunAddress(const SocketAddress& address) {
   // STUN Port will discover STUN candidate, as it's supplied with first TURN
   // server address.
@@ -1053,6 +1101,7 @@ void TurnPort::OnRefreshError() {
 
 void TurnPort::HandleRefreshError() {
   request_manager_.Clear();
+  probe_request_manager_.Clear();
   state_ = STATE_RECEIVEONLY;
   // Fail and prune all connections; stop sending data.
   for (auto& kv : connections()) {
@@ -1063,6 +1112,7 @@ void TurnPort::HandleRefreshError() {
 void TurnPort::Release() {
   // Remove any pending refresh requests.
   request_manager_.Clear();
+  probe_request_manager_.Clear();
 
   // Send refresh with lifetime 0.
   TurnRefreshRequest* req = new TurnRefreshRequest(this, 0);
@@ -1079,6 +1129,7 @@ void TurnPort::Close() {
                         : "Socket was closed");
   }
   request_manager_.Clear();
+  probe_request_manager_.Clear();
   // Stop the port from creating new connections.
   state_ = STATE_DISCONNECTED;
   // Delete all existing connections; stop sending data.
