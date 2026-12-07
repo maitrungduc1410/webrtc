@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "api/adaptation/resource.h"
@@ -19,6 +20,7 @@
 #include "api/rtp_parameters.h"
 #include "api/rtp_sender_interface.h"
 #include "api/scoped_refptr.h"
+#include "api/task_queue/task_queue_base.h"
 #include "api/units/data_rate.h"
 #include "api/video/video_frame.h"
 #include "api/video/video_frame_type.h"
@@ -53,7 +55,10 @@ class MockVideoStreamEncoder : public VideoStreamEncoderInterface {
               SetFecControllerOverride,
               (FecControllerOverride*),
               (override));
-  MOCK_METHOD(void, Stop, (), (override));
+  MOCK_METHOD((std::unique_ptr<TaskQueueBase, TaskQueueDeleter>),
+              Stop,
+              (),
+              (override));
 
   MOCK_METHOD(void,
               MockedConfigureEncoder,

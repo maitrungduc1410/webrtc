@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "api/adaptation/resource.h"
@@ -20,6 +21,7 @@
 #include "api/rtp_parameters.h"  // For DegradationPreference.
 #include "api/rtp_sender_interface.h"
 #include "api/scoped_refptr.h"
+#include "api/task_queue/task_queue_base.h"
 #include "api/units/data_rate.h"
 #include "api/video/video_frame.h"
 #include "api/video/video_frame_type.h"
@@ -133,7 +135,12 @@ class VideoStreamEncoderInterface {
 
   // Permanently stop encoding. After this method has returned, it is
   // guaranteed that no encoded frames will be delivered to the sink.
-  virtual void Stop() = 0;
+  //
+  // Returns the encoder queue if stopping asynchronously, otherwise nullptr.
+  // The caller must flush (not just delete) the queue and keep the worker
+  // queue, Environment, and factories alive until it has drained.
+  [[nodiscard]] virtual std::unique_ptr<TaskQueueBase, TaskQueueDeleter>
+  Stop() = 0;
 };
 
 }  // namespace webrtc

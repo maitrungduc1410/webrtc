@@ -1009,10 +1009,11 @@ void VideoStreamEncoderImpl::ShutdownOnEncoderQueue() {
   encoder_configuration_callbacks_.clear();
 }
 
-void VideoStreamEncoderImpl::Stop() {
+std::unique_ptr<TaskQueueBase, TaskQueueDeleter>
+VideoStreamEncoderImpl::Stop() {
   RTC_DCHECK_RUN_ON(worker_queue_);
   if (IsStopped()) {
-    return;
+    return nullptr;
   }
   PrepareStop();
 
@@ -1023,6 +1024,7 @@ void VideoStreamEncoderImpl::Stop() {
   encoder_queue_.PostTask(
       [this, shutdown = std::move(shutdown)] { ShutdownOnEncoderQueue(); });
   shutdown_event.Wait(Event::kForever);
+  return nullptr;
 }
 
 void VideoStreamEncoderImpl::SetFecControllerOverride(
@@ -3074,6 +3076,8 @@ VideoStreamEncoder::VideoStreamEncoder(
     OveruseDetectorFactory overuse_detector_factory,
     AdaptationInjectionsForTest adaptation_injections_for_test)
     : worker_queue_(worker_queue),
+      async_stop_(
+          env.field_trials().IsEnabled("WebRTC-VideoStreamEncoderAsyncStop")),
       encoder_queue_(std::move(encoder_queue)),
       impl_(std::make_unique<VideoStreamEncoderImpl>(
           env,
@@ -3093,7 +3097,8 @@ VideoStreamEncoder::~VideoStreamEncoder() {
   RTC_DCHECK_RUN_ON(&worker_queue_);
   RTC_DCHECK(stopped_) << "Must call ::Stop() before destruction.";
   // Destroy `encoder_queue_` before `impl_` so no running task on
-  // `encoder_queue_` can race with `~VideoStreamEncoderImpl()`.
+  // `encoder_queue_` can race with `~VideoStreamEncoderImpl()`. After an async
+  // Stop() both are already null.
   encoder_queue_.reset();
   impl_.reset();
 }
@@ -3159,13 +3164,27 @@ void VideoStreamEncoder::ConfigureEncoder(VideoEncoderConfig config,
                           std::move(callback));
 }
 
-void VideoStreamEncoder::Stop() {
+std::unique_ptr<TaskQueueBase, TaskQueueDeleter> VideoStreamEncoder::Stop() {
   RTC_DCHECK_RUN_ON(&worker_queue_);
   if (stopped_) {
-    return;
+    return nullptr;
   }
   stopped_ = true;
-  impl_->Stop();
+  if (!async_stop_) {
+    return impl_->Stop();
+  }
+  impl_->PrepareStop();
+  absl::Cleanup unexecuted_shutdown_check = [] {
+    RTC_DCHECK_NOTREACHED()
+        << "Retired encoder queue destroyed before flushing.";
+  };
+  encoder_queue_->PostTask(
+      [impl = std::move(impl_),
+       check = std::move(unexecuted_shutdown_check)]() mutable {
+        impl->ShutdownOnEncoderQueue();
+        std::move(check).Cancel();
+      });
+  return std::move(encoder_queue_);
 }
 
 void VideoStreamEncoder::SendKeyFrame(

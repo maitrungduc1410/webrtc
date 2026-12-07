@@ -546,7 +546,9 @@ void VideoSendStreamImpl::StopPermanentlyAndGetRtpStates(
     VideoSendStreamImpl::RtpStateMap* rtp_state_map,
     VideoSendStreamImpl::RtpPayloadStateMap* payload_state_map) {
   RTC_DCHECK_RUN_ON(&thread_checker_);
-  video_stream_encoder_->Stop();
+  // TODO(bugs.webrtc.org/587243728): Return the retired queue to Call once
+  // async drain plumbing lands in a follow-up CL.
+  RTC_CHECK(!video_stream_encoder_->Stop());
 
   running_ = false;
   // Always run these cleanup steps regardless of whether running_ was set

@@ -139,6 +139,7 @@ using ::testing::Eq;
 using ::testing::Field;
 using ::testing::Ge;
 using ::testing::Gt;
+using ::testing::IsNull;
 using ::testing::IsTrue;
 using ::testing::Le;
 using ::testing::Lt;
@@ -146,6 +147,7 @@ using ::testing::Matcher;
 using ::testing::Mock;
 using ::testing::MockFunction;
 using ::testing::NiceMock;
+using ::testing::NotNull;
 using ::testing::Optional;
 using ::testing::Return;
 using ::testing::SizeIs;
@@ -923,14 +925,6 @@ class VideoStreamEncoderTest : public ::testing::Test {
     return copy;
   }
 
-  static void PrepareStopImpl(VideoStreamEncoderImpl& impl) {
-    impl.PrepareStop();
-  }
-
-  static void ShutdownImplOnEncoderQueue(VideoStreamEncoderImpl& impl) {
-    impl.ShutdownOnEncoderQueue();
-  }
-
   void ConfigureEncoder(
       VideoEncoderConfig video_encoder_config,
       VideoStreamEncoder::BitrateAllocationCallbackType
@@ -1148,6 +1142,11 @@ class VideoStreamEncoderTest : public ::testing::Test {
   class TestEncoder : public test::FakeEncoder {
    public:
     explicit TestEncoder(const Environment& env) : FakeEncoder(env) {}
+
+    bool IsInitialized() const {
+      MutexLock lock(&local_mutex_);
+      return initialized_ == EncoderState::kInitialized;
+    }
 
     VideoEncoder::EncoderInfo GetEncoderInfo() const override {
       MutexLock lock(&local_mutex_);
@@ -10717,47 +10716,27 @@ TEST_F(VideoStreamEncoderTest, IgnoresSetSourceSetSinkAndSecondStopAfterStop) {
   StrictMock<MockVideoSourceInterface> source;
   video_stream_encoder_->SetSource(&source, DegradationPreference::BALANCED);
   video_stream_encoder_->SetSink(&sink_, /*rotation_applied=*/false);
-  video_stream_encoder_->Stop();
+  EXPECT_THAT(video_stream_encoder_->Stop(), IsNull());
 }
 
-TEST_F(VideoStreamEncoderTest,
-       DestroysImplOnEncoderQueueAfterPrepareStopAndShutdown) {
-  // Stop the fixture's default encoder first so it releases `fake_encoder_`,
-  // `video_source_`, and `sink_`.
-  video_stream_encoder_->Stop();
+TEST_F(VideoStreamEncoderTest, AsyncStopDefersEncoderReleaseToReturnedQueue) {
+  FieldTrials trials =
+      SetFieldTrial("WebRTC-VideoStreamEncoderAsyncStop", "Enabled");
+  ConfigureEncoder(video_encoder_config_.Copy(),
+                   VideoStreamEncoder::BitrateAllocationCallbackType::kNone,
+                   /*num_cores=*/1, &trials);
+  video_stream_encoder_->OnBitrateUpdatedAndWaitForManagedResources(
+      kTargetBitrate, kTargetBitrate, 0, 0, 0);
+  video_source_.IncomingCapturedFrame(CreateFrame(1, nullptr));
+  WaitForEncodedFrame(1);
 
-  auto encoder_queue = env_.task_queue_factory().CreateTaskQueue(
-      "AsyncDestroyEncoderQueue", TaskQueueFactory::Priority::kNormal);
-  TaskQueueBase* encoder_queue_ptr = encoder_queue.get();
-  std::unique_ptr<FrameCadenceAdapterInterface> cadence_adapter =
-      FrameCadenceAdapterInterface::Create(
-          time_controller_.GetClock(), encoder_queue_ptr,
-          /*metronome=*/nullptr, /*worker_queue=*/nullptr, field_trials_);
-  auto impl = std::make_unique<VideoStreamEncoderImpl>(
-      env_, /*number_of_cores=*/1, stats_proxy_.get(),
-      video_send_config_.encoder_settings, std::move(cadence_adapter),
-      *time_controller_.GetMainThread(), *encoder_queue_ptr,
-      VideoStreamEncoder::BitrateAllocationCallbackType::kNone);
-  impl->SetSink(&sink_, /*rotation_applied=*/false);
-  impl->SetSource(&video_source_, DegradationPreference::MAINTAIN_FRAMERATE);
-  impl->SetStartBitrate(kTargetBitrate.bps());
-  impl->ConfigureEncoder(video_encoder_config_.Copy(), kMaxPayloadLength);
-  AdvanceTime(TimeDelta::Zero());
+  std::unique_ptr<TaskQueueBase, TaskQueueDeleter> retired_queue =
+      video_stream_encoder_->Stop();
 
-  // PrepareStop() runs on worker_queue_, then ShutdownOnEncoderQueue() and
-  // ~VideoStreamEncoderImpl() run on encoder_queue_ without failing any
-  // SequenceChecker assertions.
-  PrepareStopImpl(*impl);
-  bool destroyed_on_encoder_queue = false;
-  encoder_queue_ptr->PostTask([impl = std::move(impl), encoder_queue_ptr,
-                               &destroyed_on_encoder_queue]() mutable {
-    EXPECT_TRUE(encoder_queue_ptr->IsCurrent());
-    ShutdownImplOnEncoderQueue(*impl);
-    impl.reset();
-    destroyed_on_encoder_queue = true;
-  });
-  AdvanceTime(TimeDelta::Zero());
-  EXPECT_TRUE(destroyed_on_encoder_queue);
+  EXPECT_THAT(retired_queue, NotNull());
+  EXPECT_TRUE(fake_encoder_.IsInitialized());
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(fake_encoder_.IsInitialized());
 }
 
 #endif  // !defined(WEBRTC_IOS)
@@ -11260,7 +11239,7 @@ TEST(VideoStreamEncoderSimpleTest, CreateDestroy) {
   // Stop the encoder explicitly. This additional step tests if we could
   // hang when calling stop and the TQ has been stopped and/or isn't accepting
   // any more tasks.
-  encoder->Stop();
+  EXPECT_THAT(encoder->Stop(), IsNull());
 }
 
 TEST(VideoStreamEncoderFrameCadenceTest, ActivatesFrameCadenceOnContentType) {

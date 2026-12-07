@@ -152,7 +152,7 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
 
   // Permanently stop encoding. After this method has returned, it is
   // guaranteed that no encoded frames will be delivered to the sink.
-  void Stop() override;
+  std::unique_ptr<TaskQueueBase, TaskQueueDeleter> Stop() override;
 
   void SendKeyFrame(const std::vector<VideoFrameType>& layers = {}) override;
 
@@ -172,7 +172,6 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
  protected:
   friend class VideoStreamEncoderFrameCadenceRestrictionTest;
   friend class VideoStreamEncoder;
-  friend class VideoStreamEncoderTest;
 
   void OnVideoSourceRestrictionsUpdated(
       VideoSourceRestrictions restrictions,
@@ -653,7 +652,7 @@ class VideoStreamEncoder : public VideoStreamEncoderInterface {
                         size_t max_data_payload_length,
                         SetParametersCallback callback) override;
 
-  void Stop() override;
+  std::unique_ptr<TaskQueueBase, TaskQueueDeleter> Stop() override;
 
   void SendKeyFrame(const std::vector<VideoFrameType>& layers = {}) override;
 
@@ -667,6 +666,7 @@ class VideoStreamEncoder : public VideoStreamEncoderInterface {
   friend class VideoStreamEncoderFrameCadenceRestrictionTest;
 
   TaskQueueBase& worker_queue_;
+  const bool async_stop_;
   bool stopped_ RTC_GUARDED_BY(worker_queue_) = false;
   std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue_;
   std::unique_ptr<VideoStreamEncoderImpl> impl_ RTC_GUARDED_BY(worker_queue_);
