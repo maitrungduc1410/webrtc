@@ -43,6 +43,7 @@
 #include "modules/rtp_rtcp/include/rtp_header_extension_map.h"
 #include "modules/rtp_rtcp/include/rtp_rtcp_defines.h"
 #include "modules/rtp_rtcp/source/rtcp_packet/nack.h"
+#include "modules/rtp_rtcp/source/rtcp_packet/pli.h"
 #include "modules/rtp_rtcp/source/rtcp_packet/sender_report.h"
 #include "modules/rtp_rtcp/source/rtp_header_extension_size.h"
 #include "modules/rtp_rtcp/source/rtp_header_extensions.h"
@@ -1285,6 +1286,69 @@ TEST_F(RtpRtcpImpl2Test, NtpOffsetValidAfterRrtrDlrrExchanges) {
   // 40000 ticks =~0.08 milliseconds.
   constexpr int64_t kNtpTimeTicksOffsetEpsilon = 40'000;
   EXPECT_NEAR(*estimated_offset, 0, kNtpTimeTicksOffsetEpsilon);
+}
+
+TEST_F(RtpRtcpImpl2Test,
+       SendModuleWithSsrcZeroPreservesRtcpCountersAcrossSenderReports) {
+  class RecordingObserver : public RtcpPacketTypeCounterObserver {
+   public:
+    void RtcpPacketTypesCounterUpdated(
+        uint32_t ssrc,
+        const RtcpPacketTypeCounter& packet_counter) override {
+      if (ssrc == 0u) {
+        counter_for_zero = packet_counter;
+      }
+    }
+    RtcpPacketTypeCounter counter_for_zero;
+  } observer;
+
+  class NullTransport : public Transport {
+   public:
+    bool SendRtp(std::span<const uint8_t> /*packet*/,
+                 const PacketOptions& /*options*/) override {
+      return true;
+    }
+    bool SendRtcp(std::span<const uint8_t> /*packet*/,
+                  const PacketOptions& /*options*/) override {
+      ++rtcp_packets_sent;
+      return true;
+    }
+    int rtcp_packets_sent = 0;
+  } transport;
+
+  RtpRtcpInterface::Configuration config;
+  config.audio = false;
+  config.outgoing_transport = &transport;
+  config.rtcp_packet_type_counter_observer = &observer;
+  config.local_media_ssrc = 0;
+  std::unique_ptr<ModuleRtpRtcpImpl2> send_module =
+      ModuleRtpRtcpImpl2::CreateSendModule(env_, config);
+  send_module->SetRTCPStatus(RtcpMode::kCompound);
+  send_module->SetSendingStatus(true);
+  send_module->RegisterSendPayloadFrequency(kPayloadType, 90000);
+
+  // Deliver an incoming PLI targeting local SSRC 0.
+  rtcp::Pli pli;
+  pli.SetSenderSsrc(kReceiverSsrc);
+  pli.SetMediaSsrc(0);
+  send_module->IncomingRtcpPacket(pli.Build());
+  EXPECT_EQ(observer.counter_for_zero.pli_packets, 1u);
+
+  // Send a Sender Report; because remote_ssrc is unset on a send module,
+  // RTCPSender must not clobber the SSRC 0 counters back to 0.
+  const Timestamp now = time_controller_.GetClock()->CurrentTime();
+  send_module->OnSendingRtpFrame(/*timestamp=*/12345, now.ms(), kPayloadType,
+                                 /*force_sender_report=*/false);
+  RtpHeaderExtensionMap extensions;
+  auto rtp_packet = std::make_unique<RtpPacketToSend>(&extensions);
+  rtp_packet->SetSsrc(0);
+  rtp_packet->SetPayloadType(kPayloadType);
+  rtp_packet->set_packet_type(RtpPacketMediaType::kVideo);
+  rtp_packet->set_capture_time(now);
+  send_module->SendPacket(std::move(rtp_packet), PacedPacketInfo());
+  EXPECT_EQ(0, send_module->SendRTCP(kRtcpSr));
+  EXPECT_EQ(transport.rtcp_packets_sent, 1);
+  EXPECT_EQ(observer.counter_for_zero.pli_packets, 1u);
 }
 
 }  // namespace webrtc

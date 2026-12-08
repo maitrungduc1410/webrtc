@@ -748,5 +748,59 @@ TEST_F(RtcpSenderTest, SendsReportsAndFeedbackWithSsrcZero) {
   EXPECT_THAT(parser()->nack()->packet_ids(), ElementsAre(1, 2));
 }
 
+TEST_F(RtcpSenderTest, DoesNotEmitFeedbackOrNotifyObserverWhenRemoteSsrcUnset) {
+  class CountingObserver : public RtcpPacketTypeCounterObserver {
+   public:
+    void RtcpPacketTypesCounterUpdated(
+        uint32_t ssrc,
+        const RtcpPacketTypeCounter& packet_counter) override {
+      ++calls;
+      last_ssrc = ssrc;
+      last_counter = packet_counter;
+    }
+    int calls = 0;
+    uint32_t last_ssrc = 0;
+    RtcpPacketTypeCounter last_counter;
+  } observer;
+
+  RTCPSender::Configuration config = GetDefaultConfig();
+  config.local_media_ssrc = 0;
+  config.rtcp_packet_type_counter_observer = &observer;
+  auto rtcp_sender = std::make_unique<RTCPSender>(env_, std::move(config));
+  rtcp_sender->SetTimestampOffset(kStartRtpTimestamp);
+  rtcp_sender->SetLastRtpTime(kRtpTimestamp, env_.clock().CurrentTime(),
+                              /*payload_type=*/0);
+  rtcp_sender->SetRTCPStatus(RtcpMode::kReducedSize);
+
+  RTCPSender::FeedbackState state = rtp_rtcp_impl_->GetFeedbackState();
+  rtcp_sender->SetSendingStatus(state, true);
+  EXPECT_EQ(0, rtcp_sender->SendRTCP(state, kRtcpSr));
+  EXPECT_EQ(0, observer.calls);
+
+  // Without remote_ssrc_ set, PLI/FIR/NACK must neither emit packets targeting
+  // SSRC 0 nor increment packet_type_counter_.
+  rtcp_sender->SetSendingStatus(state, false);
+  EXPECT_EQ(-1, rtcp_sender->SendRTCP(state, kRtcpPli));
+  EXPECT_EQ(0, parser()->pli()->num_packets());
+  EXPECT_EQ(-1, rtcp_sender->SendRTCP(state, kRtcpFir));
+  EXPECT_EQ(0, parser()->fir()->num_packets());
+  const uint16_t kNackList[] = {1, 2};
+  EXPECT_EQ(-1, rtcp_sender->SendRTCP(state, kRtcpNack, kNackList));
+  EXPECT_EQ(0, parser()->nack()->num_packets());
+  EXPECT_EQ(0, observer.calls);
+
+  // Once remote SSRC 0 is explicitly configured, feedback and observer
+  // notifications target SSRC 0 and counters reflect only the emitted packets.
+  rtcp_sender->SetRemoteSSRC(0);
+  EXPECT_EQ(0, rtcp_sender->SendRTCP(state, kRtcpPli));
+  EXPECT_EQ(1, parser()->pli()->num_packets());
+  EXPECT_EQ(0u, parser()->pli()->media_ssrc());
+  EXPECT_EQ(1, observer.calls);
+  EXPECT_EQ(0u, observer.last_ssrc);
+  EXPECT_EQ(1u, observer.last_counter.pli_packets);
+  EXPECT_EQ(0u, observer.last_counter.fir_packets);
+  EXPECT_EQ(0u, observer.last_counter.nack_packets);
+}
+
 }  // namespace
 }  // namespace webrtc

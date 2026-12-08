@@ -2009,4 +2009,122 @@ TEST(RtcpReceiverTest, ChangeLocalMediaSsrc) {
   receiver.IncomingPacket(nack.Build());
 }
 
+TEST(RtcpReceiverTest, IgnoresSenderReportFromSsrcZeroWhenRemoteSsrcUnset) {
+  ReceiverMocks mocks;
+  RTCPReceiver receiver = Create(mocks);
+
+  rtcp::SenderReport sr;
+  sr.SetSenderSsrc(0);
+  sr.SetPacketCount(42);
+  EXPECT_CALL(mocks.rtp_rtcp_impl, OnReceivedRtcpReportBlocks(IsEmpty()));
+  receiver.IncomingPacket(sr.Build());
+  EXPECT_FALSE(receiver.GetSenderReportStats().has_value());
+
+  // Once remote SSRC 0 is explicitly configured, SR with sender SSRC 0 is
+  // accepted.
+  receiver.SetRemoteSSRC(0);
+  EXPECT_CALL(mocks.rtp_rtcp_impl, OnReceivedRtcpReportBlocks(IsEmpty()));
+  receiver.IncomingPacket(sr.Build());
+  std::optional<RtpRtcpInterface::SenderReportStats> stats =
+      receiver.GetSenderReportStats();
+  ASSERT_TRUE(stats.has_value());
+  EXPECT_EQ(stats->packets_sent, 42u);
+}
+
+TEST(RtcpReceiverTest, AcceptsSenderReportFromSsrcZeroConfiguredInConfig) {
+  ReceiverMocks mocks;
+  mocks.config.remote_ssrc = 0;
+  RTCPReceiver receiver = Create(mocks);
+
+  rtcp::SenderReport sr;
+  sr.SetSenderSsrc(0);
+  sr.SetPacketCount(7);
+  EXPECT_CALL(mocks.rtp_rtcp_impl, OnReceivedRtcpReportBlocks(IsEmpty()));
+  receiver.IncomingPacket(sr.Build());
+
+  std::optional<RtpRtcpInterface::SenderReportStats> stats =
+      receiver.GetSenderReportStats();
+  ASSERT_TRUE(stats.has_value());
+  EXPECT_EQ(stats->packets_sent, 7u);
+}
+
+TEST(RtcpReceiverTest,
+     ReceiverOnlyDoesNotMatchSsrcZeroFeedbackBeforeOrAfterSet) {
+  ReceiverMocks mocks;
+  mocks.config.receiver_only = true;
+  mocks.config.intra_frame_callback = nullptr;
+  mocks.config.non_sender_rtt_measurement = true;
+  mocks.config.local_media_ssrc = 0;
+  mocks.config.rtx_send_ssrc = std::nullopt;
+  RTCPReceiver receiver = Create(mocks);
+  receiver.SetRemoteSSRC(0);
+
+  // Receiver-only modules must not notify packet_type_counter_observer or
+  // falsely match SSRC 0 feedback/report blocks before or after local SSRC is
+  // set.
+  EXPECT_CALL(mocks.packet_type_counter_observer, RtcpPacketTypesCounterUpdated)
+      .Times(0);
+  EXPECT_CALL(mocks.rtp_rtcp_impl, SetTmmbn).Times(0);
+  EXPECT_CALL(mocks.rtp_rtcp_impl, OnReceivedNack).Times(0);
+
+  rtcp::ReportBlock rb;
+  rb.SetMediaSsrc(0);
+  rtcp::ReceiverReport rr;
+  rr.SetSenderSsrc(kSenderSsrc);
+  rr.AddReportBlock(rb);
+  EXPECT_CALL(mocks.rtp_rtcp_impl, OnReceivedRtcpReportBlocks(IsEmpty()));
+  receiver.IncomingPacket(rr.Build());
+  EXPECT_THAT(receiver.GetLatestReportBlockData(), IsEmpty());
+
+  rtcp::Pli pli;
+  pli.SetSenderSsrc(kSenderSsrc);
+  pli.SetMediaSsrc(0);
+  receiver.IncomingPacket(pli.Build());
+
+  rtcp::Fir fir;
+  fir.SetSenderSsrc(kSenderSsrc);
+  fir.AddRequestTo(0, 1);
+  receiver.IncomingPacket(fir.Build());
+
+  // XR DLRR for SSRC 0 should not match before local SSRC is set.
+  constexpr TimeDelta kRtt = TimeDelta::Millis(100);
+  const uint32_t sent_ntp = CompactNtp(mocks.clock.CurrentNtpTime());
+  mocks.clock.AdvanceTime(kRtt);
+  rtcp::ExtendedReports xr_before_set;
+  xr_before_set.SetSenderSsrc(0);
+  xr_before_set.AddDlrrItem(ReceiveTimeInfo(0, sent_ntp, 0));
+  receiver.IncomingPacket(xr_before_set.Build());
+  EXPECT_FALSE(receiver.GetNonSenderRTT().round_trip_time().has_value());
+
+  // After local_media_ssrc is explicitly set to 0 on a receiver-only module,
+  // incoming sender-only feedback (PLI/FIR/TMMBR/NACK) for SSRC 0 is still
+  // ignored, while XR DLRR for SSRC 0 is processed.
+  receiver.set_local_media_ssrc(0);
+
+  receiver.IncomingPacket(pli.Build());
+  receiver.IncomingPacket(fir.Build());
+
+  rtcp::Tmmbr tmmbr;
+  tmmbr.SetSenderSsrc(kSenderSsrc);
+  tmmbr.AddTmmbr(rtcp::TmmbItem(0, 30000, 0));
+  receiver.IncomingPacket(tmmbr.Build());
+  EXPECT_THAT(receiver.TmmbrReceived(), IsEmpty());
+
+  rtcp::Nack nack;
+  nack.SetSenderSsrc(kSenderSsrc);
+  nack.SetMediaSsrc(0);
+  const uint16_t kNackList[] = {1, 2};
+  nack.SetPacketIds(kNackList, std::size(kNackList));
+  receiver.IncomingPacket(nack.Build());
+
+  const uint32_t sent_ntp_after = CompactNtp(mocks.clock.CurrentNtpTime());
+  mocks.clock.AdvanceTime(kRtt);
+  rtcp::ExtendedReports xr_after_set;
+  xr_after_set.SetSenderSsrc(0);
+  xr_after_set.AddDlrrItem(ReceiveTimeInfo(0, sent_ntp_after, 0));
+  receiver.IncomingPacket(xr_after_set.Build());
+  ASSERT_TRUE(receiver.GetNonSenderRTT().round_trip_time().has_value());
+  EXPECT_NEAR(receiver.GetNonSenderRTT().round_trip_time()->ms(), kRtt.ms(), 1);
+}
+
 }  // namespace webrtc

@@ -139,7 +139,6 @@ RTCPSender::RTCPSender(const Environment& env, Configuration config)
       sending_(false),
       timestamp_offset_(0),
       last_rtp_timestamp_(0),
-      remote_ssrc_(0),
       receive_statistics_(config.receive_statistics),
       sequence_number_fir_(0),
       remb_bitrate_(0),
@@ -356,20 +355,26 @@ void RTCPSender::BuildRR(const RtcpContext& ctx, PacketSender& sender) {
 }
 
 void RTCPSender::BuildPLI(const RtcpContext& /* ctx */, PacketSender& sender) {
+  if (!remote_ssrc_.has_value()) {
+    return;
+  }
   rtcp::Pli pli;
   pli.SetSenderSsrc(ComputeSsrc());
-  pli.SetMediaSsrc(remote_ssrc_);
+  pli.SetMediaSsrc(*remote_ssrc_);
 
   ++packet_type_counter_.pli_packets;
   sender.AppendPacket(pli);
 }
 
 void RTCPSender::BuildFIR(const RtcpContext& /* ctx */, PacketSender& sender) {
+  if (!remote_ssrc_.has_value()) {
+    return;
+  }
   ++sequence_number_fir_;
 
   rtcp::Fir fir;
   fir.SetSenderSsrc(ComputeSsrc());
-  fir.AddRequestTo(remote_ssrc_, sequence_number_fir_);
+  fir.AddRequestTo(*remote_ssrc_, sequence_number_fir_);
 
   ++packet_type_counter_.fir_packets;
   sender.AppendPacket(fir);
@@ -389,7 +394,7 @@ void RTCPSender::SetTargetBitrate(unsigned int target_bitrate) {
 }
 
 void RTCPSender::BuildTMMBR(const RtcpContext& ctx, PacketSender& sender) {
-  if (ctx.feedback_state_.receiver == nullptr)
+  if (ctx.feedback_state_.receiver == nullptr || !remote_ssrc_.has_value())
     return;
   // Before sending the TMMBR check the received TMMBN, only an owner is
   // allowed to raise the bitrate:
@@ -435,7 +440,7 @@ void RTCPSender::BuildTMMBR(const RtcpContext& ctx, PacketSender& sender) {
   rtcp::Tmmbr tmmbr;
   tmmbr.SetSenderSsrc(ComputeSsrc());
   rtcp::TmmbItem request;
-  request.set_ssrc(remote_ssrc_);
+  request.set_ssrc(*remote_ssrc_);
   request.set_bitrate_bps(tmmbr_send_bps_);
   request.set_packet_overhead(packet_oh_send_);
   tmmbr.AddTmmbr(request);
@@ -461,9 +466,12 @@ void RTCPSender::BuildAPP(const RtcpContext& /* ctx */, PacketSender& sender) {
 }
 
 void RTCPSender::BuildNACK(const RtcpContext& ctx, PacketSender& sender) {
+  if (!remote_ssrc_.has_value()) {
+    return;
+  }
   rtcp::Nack nack;
   nack.SetSenderSsrc(ComputeSsrc());
-  nack.SetMediaSsrc(remote_ssrc_);
+  nack.SetMediaSsrc(*remote_ssrc_);
   nack.SetPacketIds(ctx.nacks_.data(), ctx.nacks_.size());
 
   // Report stats.
@@ -604,9 +612,9 @@ std::optional<int32_t> RTCPSender::ComputeCompoundRTCPPacket(
     BuildBYE(context, sender);
   }
 
-  if (packet_type_counter_observer_ != nullptr) {
+  if (packet_type_counter_observer_ != nullptr && remote_ssrc_.has_value()) {
     packet_type_counter_observer_->RtcpPacketTypesCounterUpdated(
-        remote_ssrc_, packet_type_counter_);
+        *remote_ssrc_, packet_type_counter_);
   }
 
   RTC_DCHECK(AllVolatileFlagsConsumed());

@@ -248,7 +248,7 @@ class RTCPSender final {
   std::optional<Timestamp> last_frame_capture_time_
       RTC_GUARDED_BY(mutex_rtcp_sender_);
   // SSRC that we receive on our RTP channel
-  uint32_t remote_ssrc_ RTC_GUARDED_BY(mutex_rtcp_sender_);
+  std::optional<uint32_t> remote_ssrc_ RTC_GUARDED_BY(mutex_rtcp_sender_);
   std::string cname_ RTC_GUARDED_BY(mutex_rtcp_sender_);
 
   ReceiveStatisticsProvider* receive_statistics_

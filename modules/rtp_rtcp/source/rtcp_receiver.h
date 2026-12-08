@@ -97,7 +97,7 @@ class RTCPReceiver final {
   void IncomingPacket(std::span<const uint8_t> packet);
 
   void set_local_media_ssrc(uint32_t ssrc);
-  uint32_t local_media_ssrc() const;
+  std::optional<uint32_t> local_media_ssrc() const;
 
   void SetRemoteSSRC(uint32_t ssrc);
 
@@ -135,19 +135,20 @@ class RTCPReceiver final {
   // A lightweight inlined set of local SSRCs.
   class RegisteredSsrcs {
    public:
-    static constexpr size_t kMediaSsrcIndex = 0;
-    // Initializes the set of registered local SSRCS by extracting them from the
+    // Initializes the set of registered local SSRCs by extracting them from the
     // provided `config`.
     explicit RegisteredSsrcs(const RtpRtcpInterface::Configuration& config);
 
     // Indicates if `ssrc` is in the set of registered local SSRCs.
     bool contains(uint32_t ssrc) const;
-    uint32_t media_ssrc() const;
+    std::optional<uint32_t> media_ssrc() const;
     void set_media_ssrc(uint32_t ssrc);
 
    private:
     RTC_NO_UNIQUE_ADDRESS SequenceChecker packet_sequence_checker_;
-    absl::InlinedVector<uint32_t, kMaxSimulcastStreams> ssrcs_
+    std::optional<uint32_t> media_ssrc_
+        RTC_GUARDED_BY(packet_sequence_checker_);
+    absl::InlinedVector<uint32_t, kMaxSimulcastStreams> secondary_ssrcs_
         RTC_GUARDED_BY(packet_sequence_checker_);
   };
 
@@ -296,7 +297,7 @@ class RTCPReceiver final {
   const TimeDelta report_interval_;
 
   mutable Mutex rtcp_receiver_lock_;
-  uint32_t remote_ssrc_ RTC_GUARDED_BY(rtcp_receiver_lock_);
+  std::optional<uint32_t> remote_ssrc_ RTC_GUARDED_BY(rtcp_receiver_lock_);
 
   // Received sender report.
   RtpRtcpInterface::SenderReportStats remote_sender_

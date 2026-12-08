@@ -103,33 +103,39 @@ bool ResetTimestampIfExpired(const Timestamp now,
 RTCPReceiver::RegisteredSsrcs::RegisteredSsrcs(
     const RtpRtcpInterface::Configuration& config) {
   packet_sequence_checker_.Detach();
-  ssrcs_.push_back(config.local_media_ssrc);
+  if (!config.receiver_only) {
+    media_ssrc_ = config.local_media_ssrc;
+  }
   if (config.rtx_send_ssrc) {
-    ssrcs_.push_back(*config.rtx_send_ssrc);
+    RTC_DCHECK(media_ssrc_ != *config.rtx_send_ssrc);
+    secondary_ssrcs_.push_back(*config.rtx_send_ssrc);
   }
   if (config.fec_generator) {
     std::optional<uint32_t> flexfec_ssrc = config.fec_generator->FecSsrc();
     if (flexfec_ssrc) {
-      ssrcs_.push_back(*flexfec_ssrc);
+      RTC_DCHECK(media_ssrc_ != *flexfec_ssrc);
+      RTC_DCHECK(!absl::c_linear_search(secondary_ssrcs_, *flexfec_ssrc));
+      secondary_ssrcs_.push_back(*flexfec_ssrc);
     }
   }
   // Ensure that the RegisteredSsrcs can inline the SSRCs.
-  RTC_DCHECK_LE(ssrcs_.size(), kMaxSimulcastStreams);
+  RTC_DCHECK_LE(secondary_ssrcs_.size() + (media_ssrc_.has_value() ? 1 : 0),
+                kMaxSimulcastStreams);
 }
 
 bool RTCPReceiver::RegisteredSsrcs::contains(uint32_t ssrc) const {
   RTC_DCHECK_RUN_ON(&packet_sequence_checker_);
-  return absl::c_linear_search(ssrcs_, ssrc);
+  return media_ssrc_ == ssrc || absl::c_linear_search(secondary_ssrcs_, ssrc);
 }
 
-uint32_t RTCPReceiver::RegisteredSsrcs::media_ssrc() const {
+std::optional<uint32_t> RTCPReceiver::RegisteredSsrcs::media_ssrc() const {
   RTC_DCHECK_RUN_ON(&packet_sequence_checker_);
-  return ssrcs_[kMediaSsrcIndex];
+  return media_ssrc_;
 }
 
 void RTCPReceiver::RegisteredSsrcs::set_media_ssrc(uint32_t ssrc) {
   RTC_DCHECK_RUN_ON(&packet_sequence_checker_);
-  ssrcs_[kMediaSsrcIndex] = ssrc;
+  media_ssrc_ = ssrc;
 }
 
 struct RTCPReceiver::PacketInformation {
@@ -162,8 +168,7 @@ RTCPReceiver::RTCPReceiver(const Environment& env,
                            ? TimeDelta::Millis(config.rtcp_report_interval_ms)
                            : (config.audio ? kDefaultAudioReportInterval
                                            : kDefaultVideoReportInterval)),
-      // TODO(bugs.webrtc.org/10774): Remove fallback.
-      remote_ssrc_(0),
+      remote_ssrc_(config.remote_ssrc),
       xr_rrtr_status_(config.non_sender_rtt_measurement),
       cname_callback_(config.rtcp_cname_callback),
       report_block_data_observer_(config.report_block_data_observer),
@@ -202,7 +207,7 @@ void RTCPReceiver::set_local_media_ssrc(uint32_t ssrc) {
   registered_ssrcs_.set_media_ssrc(ssrc);
 }
 
-uint32_t RTCPReceiver::local_media_ssrc() const {
+std::optional<uint32_t> RTCPReceiver::local_media_ssrc() const {
   return registered_ssrcs_.media_ssrc();
 }
 
@@ -445,15 +450,20 @@ bool RTCPReceiver::ParseCompoundPacket(std::span<const uint8_t> packet,
     return false;
   }
 
-  if (auto it = received_blocks.find(remote_ssrc_);
-      it != received_blocks.end() && it->second.sender_report &&
-      !it->second.dlrr) {
-    non_sender_rtts_.Invalidate();
+  if (remote_ssrc_.has_value()) {
+    if (auto it = received_blocks.find(*remote_ssrc_);
+        it != received_blocks.end() && it->second.sender_report &&
+        !it->second.dlrr) {
+      non_sender_rtts_.Invalidate();
+    }
   }
 
-  if (packet_type_counter_observer_) {
-    packet_type_counter_observer_->RtcpPacketTypesCounterUpdated(
-        local_media_ssrc(), packet_type_counter_);
+  if (!receiver_only_ && packet_type_counter_observer_) {
+    if (std::optional<uint32_t> local_ssrc = local_media_ssrc();
+        local_ssrc.has_value()) {
+      packet_type_counter_observer_->RtcpPacketTypesCounterUpdated(
+          *local_ssrc, packet_type_counter_);
+    }
   }
 
   return true;
@@ -574,7 +584,9 @@ void RTCPReceiver::HandleReportBlock(const ReportBlock& report_block,
 
 std::vector<rtcp::TmmbItem> RTCPReceiver::BoundingSet(bool* tmmbr_owner) {
   MutexLock lock(&rtcp_receiver_lock_);
-  *tmmbr_owner = TMMBRHelp::IsOwner(tmmbn_, local_media_ssrc());
+  std::optional<uint32_t> local_ssrc = local_media_ssrc();
+  *tmmbr_owner =
+      local_ssrc.has_value() && TMMBRHelp::IsOwner(tmmbn_, *local_ssrc);
   return tmmbn_;
 }
 
@@ -743,7 +755,7 @@ bool RTCPReceiver::HandlePli(const CommonHeader& rtcp_block,
     return false;
   }
 
-  if (local_media_ssrc() == pli.media_ssrc()) {
+  if (!receiver_only_ && local_media_ssrc() == pli.media_ssrc()) {
     ++packet_type_counter_.pli_packets;
 
     Timestamp now = env_.clock().CurrentTime();
@@ -763,6 +775,10 @@ bool RTCPReceiver::HandleTmmbr(const CommonHeader& rtcp_block,
   rtcp::Tmmbr tmmbr;
   if (!tmmbr.Parse(rtcp_block)) {
     return false;
+  }
+
+  if (receiver_only_) {
+    return true;
   }
 
   uint32_t sender_ssrc = tmmbr.sender_ssrc();
@@ -842,6 +858,10 @@ bool RTCPReceiver::HandleFir(const CommonHeader& rtcp_block,
     return false;
   }
 
+  if (receiver_only_) {
+    return true;
+  }
+
   const Timestamp now = env_.clock().CurrentTime();
   for (const rtcp::Fir::Request& fir_request : fir.requests()) {
     // Is it our sender that is requested to generate a new keyframe.
@@ -884,8 +904,7 @@ void RTCPReceiver::HandleTransportFeedback(
     return;
   }
   uint32_t media_source_ssrc = transport_feedback->media_ssrc();
-  if (media_source_ssrc == local_media_ssrc() ||
-      registered_ssrcs_.contains(media_source_ssrc)) {
+  if (registered_ssrcs_.contains(media_source_ssrc)) {
     packet_information->packet_type_flags |= kRtcpTransportFeedback;
     packet_information->transport_feedbacks.push_back(
         std::move(transport_feedback));
@@ -900,8 +919,7 @@ bool RTCPReceiver::HandleCongestionControlFeedback(
     return false;
   }
   uint32_t first_media_source_ssrc = feedback.packets()[0].ssrc;
-  if (first_media_source_ssrc == local_media_ssrc() ||
-      registered_ssrcs_.contains(first_media_source_ssrc)) {
+  if (registered_ssrcs_.contains(first_media_source_ssrc)) {
     packet_information->congestion_control_feedbacks.push_back(
         std::move(feedback));
   }
@@ -962,8 +980,9 @@ void RTCPReceiver::TriggerCallbacksFromRtcpPacket(
         RTC_LOG(LS_VERBOSE)
             << "Incoming FIR from SSRC " << packet_information.remote_ssrc;
       }
-      rtcp_intra_frame_observer_->OnReceivedIntraFrameRequest(
-          local_media_ssrc());
+      std::optional<uint32_t> local_ssrc = local_media_ssrc();
+      RTC_DCHECK(local_ssrc.has_value());
+      rtcp_intra_frame_observer_->OnReceivedIntraFrameRequest(*local_ssrc);
     }
   }
   // Network state estimate should be applied before other feedback since it may

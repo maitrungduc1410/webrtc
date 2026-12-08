@@ -132,10 +132,10 @@ class ModuleRtpRtcpImpl2 final : public RtpRtcpInterface,
 
   uint32_t SSRC() const override { return rtcp_sender_.SSRC(); }
 
-  // Semantically identical to `SSRC()` but must be called on the packet
-  // delivery thread/tq and returns the ssrc that maps to
-  // RtpRtcpInterface::Configuration::local_media_ssrc.
-  uint32_t local_media_ssrc() const;
+  // Semantically identical to `SSRC()` for send modules, but must be called on
+  // the packet delivery thread/tq and returns std::nullopt on receiver-only
+  // modules until the local RTCP SSRC is set.
+  std::optional<uint32_t> local_media_ssrc() const;
 
   RTCPSender::FeedbackState GetFeedbackState();
 

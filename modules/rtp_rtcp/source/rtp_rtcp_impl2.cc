@@ -228,10 +228,14 @@ void ModuleRtpRtcpImpl2::SetNonSenderRttMeasurement(bool enabled) {
   rtcp_receiver_.SetNonSenderRttMeasurement(enabled);
 }
 
-uint32_t ModuleRtpRtcpImpl2::local_media_ssrc() const {
+std::optional<uint32_t> ModuleRtpRtcpImpl2::local_media_ssrc() const {
   RTC_DCHECK_RUN_ON(&rtcp_thread_checker_);
-  RTC_DCHECK_EQ(rtcp_receiver_.local_media_ssrc(), rtcp_sender_.SSRC());
-  return rtcp_receiver_.local_media_ssrc();
+  std::optional<uint32_t> local_ssrc = rtcp_receiver_.local_media_ssrc();
+  if (rtp_sender_) {
+    RTC_DCHECK(local_ssrc.has_value());
+    RTC_DCHECK_EQ(*local_ssrc, rtcp_sender_.SSRC());
+  }
+  return local_ssrc;
 }
 
 // TODO(pbos): Handle media and RTX streams separately (separate RTCP
