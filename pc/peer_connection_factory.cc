@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/strings/string_view.h"
 #include "api/audio_options.h"
 #include "api/environment/environment.h"
@@ -31,11 +32,15 @@
 #include "api/rtp_parameters.h"
 #include "api/scoped_refptr.h"
 #include "api/sequence_checker.h"
+#include "api/sframe/sframe_encryptor_interface.h"
+#include "api/sframe/sframe_types.h"
 #include "api/transport/bitrate_settings.h"
 #include "api/units/data_rate.h"
 #include "call/call_config.h"
 #include "media/base/codec.h"
 #include "media/base/media_engine.h"
+#include "modules/sframe/sframe_encryptor_handle.h"
+#include "modules/sframe/synchronized_sframe_encryptor.h"
 #include "p2p/base/basic_async_resolver_factory.h"
 #include "p2p/base/default_ice_transport_factory.h"
 #include "p2p/base/ice_transport_internal.h"
@@ -62,6 +67,7 @@
 #include "rtc_base/numerics/safe_conversions.h"
 #include "rtc_base/rtc_certificate_generator.h"
 #include "rtc_base/system/file_wrapper.h"
+#include "rtc_base/thread.h"
 
 namespace webrtc {
 namespace {
@@ -80,6 +86,35 @@ Environment AssembleEnvironment(PeerConnectionFactoryDependencies& deps) {
   deps.env = std::nullopt;
   return env;
 }
+
+// Keeps the ConnectionContext alive for as long as the encryptor is used,
+// since key updates are applied on its network thread and their results are
+// reported on its signaling thread.
+class ContextSframeEncryptorHandle : public SframeEncryptorHandle {
+ public:
+  ContextSframeEncryptorHandle(
+      absl_nonnull scoped_refptr<ConnectionContext> context,
+      SframeCipherSuite cipher_suite)
+      : SframeEncryptorHandle(
+            context->signaling_thread(),
+            context->network_thread(),
+            SynchronizedSframeEncryptor::Create(cipher_suite)),
+        context_(std::move(context)) {}
+
+  ~ContextSframeEncryptorHandle() override {
+    // A sender may release the encryptor on a media thread, but the context
+    // must be released on the signaling thread.
+    Thread* signaling_thread = context_->signaling_thread();
+    if (!signaling_thread->IsCurrent()) {
+      signaling_thread->PostTask([context = std::move(context_)] {});
+    }
+  }
+
+ private:
+  // Released before the base class is destroyed, possibly with the threads it
+  // refers to, so ~SframeEncryptorHandle() must not use them.
+  absl_nonnull scoped_refptr<ConnectionContext> context_;
+};
 
 }  // namespace
 
@@ -359,6 +394,14 @@ scoped_refptr<AudioTrackInterface> PeerConnectionFactory::CreateAudioTrack(
   scoped_refptr<AudioTrackInterface> track =
       AudioTrack::Create(id, scoped_refptr<AudioSourceInterface>(source));
   return AudioTrackProxy::Create(signaling_thread(), track);
+}
+
+RTCErrorOr<scoped_refptr<SframeEncryptorInterface>>
+PeerConnectionFactory::CreateSframeEncryptorOrError(
+    SframeCipherSuite cipher_suite) {
+  RTC_DCHECK_RUN_ON(signaling_thread());
+  return scoped_refptr<SframeEncryptorInterface>(
+      make_ref_counted<ContextSframeEncryptorHandle>(context_, cipher_suite));
 }
 
 std::unique_ptr<Call> PeerConnectionFactory::CreateCall_s(

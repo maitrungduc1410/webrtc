@@ -23,6 +23,8 @@
 #include "api/rtc_error.h"
 #include "api/rtp_parameters.h"
 #include "api/scoped_refptr.h"
+#include "api/sframe/sframe_encryptor_interface.h"
+#include "api/sframe/sframe_types.h"
 #include "pc/proxy.h"
 
 namespace webrtc {
@@ -54,6 +56,9 @@ PROXY_METHOD2(scoped_refptr<AudioTrackInterface>,
               CreateAudioTrack,
               const std::string&,
               AudioSourceInterface*)
+PROXY_METHOD1(RTCErrorOr<scoped_refptr<SframeEncryptorInterface>>,
+              CreateSframeEncryptorOrError,
+              SframeCipherSuite)
 PROXY_SECONDARY_METHOD2(bool, StartAecDump, FILE*, int64_t)
 PROXY_SECONDARY_METHOD0(void, StopAecDump)
 END_PROXY_MAP(PeerConnectionFactory)

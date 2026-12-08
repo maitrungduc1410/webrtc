@@ -11,9 +11,12 @@
 #include "pc/peer_connection_factory.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,9 +36,13 @@
 #include "api/media_stream_interface.h"
 #include "api/media_types.h"
 #include "api/peer_connection_interface.h"
+#include "api/rtc_error.h"
 #include "api/rtp_parameters.h"
 #include "api/scoped_refptr.h"
+#include "api/sframe/sframe_encryptor_interface.h"
+#include "api/sframe/sframe_types.h"
 #include "api/test/mock_packet_socket_factory.h"
+#include "api/test/rtc_error_matchers.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
 #include "api/video_codecs/scalability_mode.h"
@@ -67,6 +74,7 @@
 #include "rtc_base/network.h"
 #include "rtc_base/socket_address.h"
 #include "rtc_base/socket_server.h"
+#include "rtc_base/task_queue_for_test.h"
 #include "rtc_base/thread.h"
 #include "test/create_test_environment.h"
 #include "test/create_test_field_trials.h"
@@ -74,6 +82,7 @@
 #include "test/gtest.h"
 #include "test/run_loop.h"
 #include "test/testsupport/file_utils.h"
+#include "test/wait_until.h"
 
 namespace webrtc {
 namespace {
@@ -83,6 +92,7 @@ using test::MockAudioProcessingBuilder;
 using ::testing::_;
 using ::testing::A;
 using ::testing::AtLeast;
+using ::testing::IsTrue;
 using ::testing::NiceMock;
 using ::testing::NotNull;
 using ::testing::Return;
@@ -107,6 +117,11 @@ constexpr char kStunIceServerWithIPv6Address[] = "stun:[2401:fa00:4::]:1234";
 constexpr char kStunIceServerWithIPv6AddressWithoutPort[] =
     "stun:[2401:fa00:4::]";
 constexpr char kTurnIceServerWithIPv6Address[] = "turn:[2401:fa00:4::]:1234";
+constexpr SframeCipherSuite kSframeCipherSuite =
+    SframeCipherSuite::kAes128GcmSha256_128;
+constexpr std::array<uint8_t, 16> kSframeKey = {
+    0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+    0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f};
 
 class MockNetworkManager : public NetworkManager {
  public:
@@ -590,6 +605,69 @@ TEST_F(PeerConnectionFactoryTest, LocalRendering) {
   source->InjectFrame(frame_source.GetFrame());
   EXPECT_EQ(3, local_renderer.num_rendered_frames());
   EXPECT_FALSE(local_renderer.black_frame());
+}
+
+TEST_F(PeerConnectionFactoryTest, SetsKeyOfSframeEncryptorNotUsedBySender) {
+  RTCErrorOr<scoped_refptr<SframeEncryptorInterface>> encryptor =
+      factory_->CreateSframeEncryptorOrError(kSframeCipherSuite);
+  ASSERT_TRUE(encryptor.ok());
+
+  std::optional<RTCError> result;
+  encryptor.value()->SetEncryptionKey(
+      /*key_id=*/1, kSframeKey,
+      /*callback=*/[&](RTCError error) { result = std::move(error); });
+
+  ASSERT_THAT(WaitUntil([&] { return result.has_value(); }, IsTrue()),
+              IsRtcOk());
+  EXPECT_TRUE(result->ok());
+}
+
+TEST(PeerConnectionFactorySframeTest,
+     SetsKeyOfSframeEncryptorAfterFactoryIsReleased) {
+  test::RunLoop run_loop;
+  // Without an injected network thread, the factory owns it.
+  PeerConnectionFactoryDependencies dependencies;
+  dependencies.signaling_thread = Thread::Current();
+  dependencies.env = CreateTestEnvironment();
+  scoped_refptr<PeerConnectionFactoryInterface> factory =
+      CreateModularPeerConnectionFactory(std::move(dependencies));
+  ASSERT_THAT(factory, NotNull());
+  RTCErrorOr<scoped_refptr<SframeEncryptorInterface>> encryptor =
+      factory->CreateSframeEncryptorOrError(kSframeCipherSuite);
+  ASSERT_TRUE(encryptor.ok());
+
+  factory = nullptr;
+
+  std::optional<RTCError> result;
+  encryptor.value()->SetEncryptionKey(
+      /*key_id=*/1, kSframeKey, /*callback=*/[&](RTCError error) {
+        result = std::move(error);
+        run_loop.Quit();
+      });
+  run_loop.Run();
+
+  ASSERT_TRUE(result.has_value());
+  EXPECT_TRUE(result->ok());
+}
+
+TEST(PeerConnectionFactorySframeTest,
+     ReleasesSframeEncryptorOffSignalingThreadAfterFactory) {
+  test::RunLoop run_loop;
+  PeerConnectionFactoryDependencies dependencies;
+  dependencies.signaling_thread = Thread::Current();
+  dependencies.env = CreateTestEnvironment();
+  scoped_refptr<PeerConnectionFactoryInterface> factory =
+      CreateModularPeerConnectionFactory(std::move(dependencies));
+  ASSERT_THAT(factory, NotNull());
+  RTCErrorOr<scoped_refptr<SframeEncryptorInterface>> encryptor =
+      factory->CreateSframeEncryptorOrError(kSframeCipherSuite);
+  ASSERT_TRUE(encryptor.ok());
+  factory = nullptr;
+
+  // Like a sender that releases its encryptor on a media thread.
+  TaskQueueForTest media_queue("Media");
+  media_queue.SendTask([&] { encryptor.value() = nullptr; });
+  run_loop.Flush();
 }
 
 TEST(PeerConnectionFactoryDependenciesTest,

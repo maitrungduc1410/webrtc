@@ -23,6 +23,8 @@
 #include "api/rtc_error.h"
 #include "api/rtp_parameters.h"
 #include "api/scoped_refptr.h"
+#include "api/sframe/sframe_encryptor_interface.h"
+#include "api/sframe/sframe_types.h"
 #include "rtc_base/ref_counted_object.h"
 #include "test/gmock.h"
 
@@ -65,6 +67,10 @@ class MockPeerConnectionFactoryInterface
   MOCK_METHOD(scoped_refptr<AudioTrackInterface>,
               CreateAudioTrack,
               (const std::string&, AudioSourceInterface*),
+              (override));
+  MOCK_METHOD(RTCErrorOr<scoped_refptr<SframeEncryptorInterface>>,
+              CreateSframeEncryptorOrError,
+              (SframeCipherSuite),
               (override));
   MOCK_METHOD(bool, StartAecDump, (FILE*, int64_t), (override));
   MOCK_METHOD(void, StopAecDump, (), (override));

@@ -117,6 +117,8 @@
 #include "api/sctp_transport_interface.h"
 #include "api/set_local_description_observer_interface.h"
 #include "api/set_remote_description_observer_interface.h"
+#include "api/sframe/sframe_encryptor_interface.h"
+#include "api/sframe/sframe_types.h"
 #include "api/stats/rtc_stats_collector_callback.h"
 #include "api/transport/bandwidth_estimation_settings.h"
 #include "api/transport/bitrate_settings.h"
@@ -1607,6 +1609,17 @@ class RTC_EXPORT PeerConnectionFactoryInterface : public RefCountInterface {
   virtual scoped_refptr<AudioTrackInterface> CreateAudioTrack(
       const std::string& label,
       AudioSourceInterface* source) = 0;
+
+  // Creates an Sframe encryptor, whose keys can be set before it is used by a
+  // sender.
+  // TODO: webrtc:479862368 - Make pure virtual when all implementations are
+  // updated.
+  virtual RTCErrorOr<scoped_refptr<SframeEncryptorInterface>>
+  CreateSframeEncryptorOrError(SframeCipherSuite /* cipher_suite */) {
+    RTC_DCHECK_NOTREACHED();
+    return RTCError(RTCErrorType::UNSUPPORTED_OPERATION,
+                    "Sframe encryptors are not supported");
+  }
 
   // Starts AEC dump using existing file. Takes ownership of `file` and passes
   // it on to VoiceEngine (via other objects) immediately, which will take

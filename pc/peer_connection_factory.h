@@ -34,6 +34,8 @@
 #include "api/rtp_parameters.h"
 #include "api/scoped_refptr.h"
 #include "api/sequence_checker.h"
+#include "api/sframe/sframe_encryptor_interface.h"
+#include "api/sframe/sframe_types.h"
 #include "api/transport/network_control.h"
 #include "api/transport/sctp_transport_factory_interface.h"
 #include "api/video/timing/video_jitter_timing_factory.h"
@@ -82,6 +84,9 @@ class PeerConnectionFactory : public PeerConnectionFactoryInterface {
   scoped_refptr<AudioTrackInterface> CreateAudioTrack(
       const std::string& id,
       AudioSourceInterface* audio_source) override;
+
+  RTCErrorOr<scoped_refptr<SframeEncryptorInterface>>
+  CreateSframeEncryptorOrError(SframeCipherSuite cipher_suite) override;
 
   bool StartAecDump(FILE* file, int64_t max_size_bytes) override;
   void StopAecDump() override;

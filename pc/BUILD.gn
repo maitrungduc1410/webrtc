@@ -508,6 +508,8 @@ rtc_source_set("peer_connection_factory_proxy") {
     "../api:rtc_error",
     "../api:rtp_parameters",
     "../api:scoped_refptr",
+    "../api:sframe_encryptor_interface",
+    "../api:sframe_types",
     "//third_party/abseil-cpp/absl/strings:string_view",
   ]
 }
@@ -1676,6 +1678,8 @@ rtc_library("peer_connection_factory") {
     "../api:rtp_parameters",
     "../api:scoped_refptr",
     "../api:sequence_checker",
+    "../api:sframe_encryptor_interface",
+    "../api:sframe_types",
     "../api/environment",
     "../api/environment:environment_factory",
     "../api/metronome",
@@ -1689,6 +1693,8 @@ rtc_library("peer_connection_factory") {
     "../call:call_interfaces",
     "../media:codec",
     "../media:media_engine",
+    "../modules/sframe:sframe_encryptor_handle",
+    "../modules/sframe:synchronized_sframe_encryptor",
     "../p2p:basic_async_resolver_factory",
     "../p2p:basic_port_allocator",
     "../p2p:default_ice_transport_factory",
@@ -1703,6 +1709,7 @@ rtc_library("peer_connection_factory") {
     "../rtc_base:threading",
     "../rtc_base/experiments:field_trial_parser",
     "../rtc_base/system:file_wrapper",
+    "//third_party/abseil-cpp/absl/base:nullability",
     "//third_party/abseil-cpp/absl/strings",
     "//third_party/abseil-cpp/absl/strings:string_view",
   ]
@@ -3571,8 +3578,12 @@ if (rtc_include_tests && !build_with_chromium) {
       "../api:media_stream_interface",
       "../api:mock_packet_socket_factory",
       "../api:peer_connection_interface",
+      "../api:rtc_error",
+      "../api:rtc_error_matchers",
       "../api:rtp_parameters",
       "../api:scoped_refptr",
+      "../api:sframe_encryptor_interface",
+      "../api:sframe_types",
       "../api/audio:audio_device",
       "../api/audio:audio_processing",
       "../api/audio_codecs:builtin_audio_decoder_factory",
@@ -3603,12 +3614,14 @@ if (rtc_include_tests && !build_with_chromium) {
       "../rtc_base:rtc_event",
       "../rtc_base:socket_address",
       "../rtc_base:socket_server",
+      "../rtc_base:task_queue_for_test",
       "../rtc_base:threading",
       "../test:create_test_environment",
       "../test:create_test_field_trials",
       "../test:fileutils",
       "../test:run_loop",
       "../test:test_support",
+      "../test:wait_until",
     ]
   }
 
