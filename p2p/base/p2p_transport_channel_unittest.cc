@@ -5362,7 +5362,7 @@ TEST_F(P2PTransportChannelPingTest,
 }
 
 TEST_F(P2PTransportChannelPingTest,
-       SendProbeIsCancelledWhenSelectedConnectionIsCleared) {
+       SendProbeIsNotCancelledWhenSelectedConnectionIsClearedOnActivePort) {
   FakePortAllocator pa(env_, ss());
   P2PTransportChannel ch(env_, "probe", 1, &pa);
   PrepareChannel(&ch);
@@ -5388,9 +5388,341 @@ TEST_F(P2PTransportChannelPingTest,
   EXPECT_FALSE(result.has_value());
 
   // Clears `selected_connection_` before calling OnSelectedConnectionDestroyed
-  // (same pattern as HandleAllTimedOut).
+  // (same pattern as HandleAllTimedOut) while the local port stays active.
   ch.RestrictRemoteCandidateAddresses();
-  EXPECT_EQ(ch.selected_connection(), nullptr);
+  ASSERT_EQ(ch.selected_connection(), nullptr);
+  ASSERT_NE(GetPort(&ch), nullptr);
+
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(result.has_value());
+  time_controller_.AdvanceTime(TimeDelta::Seconds(6));
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->probe_id, probe.value());
+  EXPECT_EQ(result->status, SendProbeStatus::kTimeout);
+  EXPECT_EQ(callback_count, 1);
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       SendProbeUsesLastSelectedPortAfterAllConnectionsTimeOut) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  SelectRemoteUdpConnection(&ch);
+  TestStunServer::StunServerPtr stun_server = ConfigureVerifiedStunServer(&ch);
+
+  // Advance until HandleAllTimedOut() destroys all connections while leaving
+  // the local port active.
+  ASSERT_THAT(
+      Waiter({.timeout = TimeDelta::Seconds(30), .clock = &time_controller_})
+          .Until([&] { return ch.selected_connection(); }, Eq(nullptr)),
+      IsRtcOk());
+  ASSERT_NE(GetPort(&ch), nullptr);
+
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(
+      this, [&](IceTransportInternal*, const ProbeResult& r) { result = r; });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(5));
+  ASSERT_TRUE(probe.ok());
+  ASSERT_TRUE(DefaultWait().Until([&] { return result.has_value(); }));
+  EXPECT_EQ(result->probe_id, probe.value());
+  EXPECT_EQ(result->status, SendProbeStatus::kSuccess);
+  EXPECT_TRUE(result->rtt.has_value());
+
+  // Once the cached port is pruned, SendProbe() stops falling back to it.
+  ch.allocator_session()->NotifyPortsPruned(ch.allocator_session(),
+                                            {GetPort(&ch)});
+  RTCErrorOr<uint32_t> after_prune = ch.SendProbe(TimeDelta::Seconds(5));
+  ASSERT_FALSE(after_prune.ok());
+  EXPECT_EQ(after_prune.error().type(), RTCErrorType::NETWORK_ERROR);
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       SendProbeIsCancelledWhenCachedPortIsPruned) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  PrepareChannel(&ch);
+  ch.MaybeStartGathering();
+  Connection* conn = CreateConnectionWithCandidate(
+      &ch, "127.0.0.1", 12580, /*priority=*/100, /*writable=*/true);
+  ASSERT_TRUE(conn != nullptr);
+  ASSERT_THAT(
+      DefaultWait().Until([&] { return ch.selected_connection(); }, Eq(conn)),
+      IsRtcOk());
+  ConfigureVerifiedStunServer(&ch);
+  ch.RestrictRemoteCandidateAddresses();
+  ASSERT_EQ(ch.selected_connection(), nullptr);
+
+  int callback_count = 0;
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(this,
+                          [&](IceTransportInternal*, const ProbeResult& r) {
+                            ++callback_count;
+                            result = r;
+                          });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(5));
+  ASSERT_TRUE(probe.ok());
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(result.has_value());
+
+  ch.allocator_session()->NotifyPortsPruned(ch.allocator_session(),
+                                            {GetPort(&ch)});
+  ASSERT_TRUE(DefaultWait().Until([&] { return result.has_value(); }));
+  EXPECT_EQ(result->probe_id, probe.value());
+  EXPECT_EQ(result->status, SendProbeStatus::kCancelled);
+  time_controller_.AdvanceTime(TimeDelta::Seconds(6));
+  EXPECT_EQ(callback_count, 1);
+
+  EXPECT_EQ(ch.SendProbe(TimeDelta::Seconds(5)).error().type(),
+            RTCErrorType::NETWORK_ERROR);
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       SendProbeIsCancelledWhenCachedPortIsDestroyed) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  PrepareChannel(&ch);
+  ch.MaybeStartGathering();
+  Connection* conn = CreateConnectionWithCandidate(
+      &ch, "127.0.0.1", 12580, /*priority=*/100, /*writable=*/true);
+  ASSERT_TRUE(conn != nullptr);
+  ASSERT_THAT(
+      DefaultWait().Until([&] { return ch.selected_connection(); }, Eq(conn)),
+      IsRtcOk());
+  ConfigureVerifiedStunServer(&ch);
+  ch.RestrictRemoteCandidateAddresses();
+  ASSERT_EQ(ch.selected_connection(), nullptr);
+  // Advance past Port's idle timeout delay (kPortTimeoutDelay) so Prune()
+  // destroys the port immediately when invoked below.
+  time_controller_.AdvanceTime(TimeDelta::Seconds(60));
+  ASSERT_NE(GetPort(&ch), nullptr);
+
+  int callback_count = 0;
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(this,
+                          [&](IceTransportInternal*, const ProbeResult& r) {
+                            ++callback_count;
+                            result = r;
+                          });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(5));
+  ASSERT_TRUE(probe.ok());
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(result.has_value());
+
+  // FakePortAllocatorSession::PruneAllPorts() destroys the idle port directly
+  // without notifying OnPortsPruned, exercising OnPortDestroyed().
+  ch.allocator_session()->PruneAllPorts();
+  ASSERT_TRUE(DefaultWait().Until([&] { return result.has_value(); }));
+  EXPECT_EQ(GetPort(&ch), nullptr);
+  EXPECT_EQ(result->probe_id, probe.value());
+  EXPECT_EQ(result->status, SendProbeStatus::kCancelled);
+  time_controller_.AdvanceTime(TimeDelta::Seconds(6));
+  EXPECT_EQ(callback_count, 1);
+
+  EXPECT_EQ(ch.SendProbe(TimeDelta::Seconds(5)).error().type(),
+            RTCErrorType::NETWORK_ERROR);
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       SendProbeIsCancelledWhenSelectedConnectionIsClearedOnPrunedPort) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  PrepareChannel(&ch);
+  ch.MaybeStartGathering();
+  Connection* conn = CreateConnectionWithCandidate(
+      &ch, "127.0.0.1", 12580, /*priority=*/100, /*writable=*/true);
+  ASSERT_TRUE(conn != nullptr);
+  ASSERT_THAT(
+      DefaultWait().Until([&] { return ch.selected_connection(); }, Eq(conn)),
+      IsRtcOk());
+  ConfigureVerifiedStunServer(&ch);
+
+  // Pruning the port while a connection is still selected keeps probing on that
+  // selected connection's port until the selected connection is cleared.
+  ch.allocator_session()->NotifyPortsPruned(ch.allocator_session(),
+                                            {conn->PortForTest()});
+
+  int callback_count = 0;
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(this,
+                          [&](IceTransportInternal*, const ProbeResult& r) {
+                            ++callback_count;
+                            result = r;
+                          });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(5));
+  ASSERT_TRUE(probe.ok());
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(result.has_value());
+
+  ch.RestrictRemoteCandidateAddresses();
+  ASSERT_EQ(ch.selected_connection(), nullptr);
+
+  ASSERT_TRUE(DefaultWait().Until([&] { return result.has_value(); }));
+  EXPECT_EQ(result->probe_id, probe.value());
+  EXPECT_EQ(result->status, SendProbeStatus::kCancelled);
+  time_controller_.AdvanceTime(TimeDelta::Seconds(6));
+  EXPECT_EQ(callback_count, 1);
+
+  EXPECT_EQ(ch.SendProbe(TimeDelta::Seconds(5)).error().type(),
+            RTCErrorType::NETWORK_ERROR);
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       SendProbeOnCachedPortIsNotCancelledWhenReconnectingOnSamePort) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  PrepareChannel(&ch);
+  ch.MaybeStartGathering();
+  Connection* conn = CreateConnectionWithCandidate(
+      &ch, "127.0.0.1", 12580, /*priority=*/100, /*writable=*/true);
+  ASSERT_TRUE(conn != nullptr);
+  ASSERT_THAT(
+      DefaultWait().Until([&] { return ch.selected_connection(); }, Eq(conn)),
+      IsRtcOk());
+  const PortInterface* original_port = std::as_const(*conn).port();
+  ConfigureVerifiedStunServer(&ch);
+  ch.RestrictRemoteCandidateAddresses();
+  ASSERT_EQ(ch.selected_connection(), nullptr);
+
+  int callback_count = 0;
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(this,
+                          [&](IceTransportInternal*, const ProbeResult& r) {
+                            ++callback_count;
+                            result = r;
+                          });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(5));
+  ASSERT_TRUE(probe.ok());
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(result.has_value());
+
+  // Reconnecting on the same local port leaves the probed leg unchanged.
+  Connection* conn2 = CreateConnectionWithCandidate(
+      &ch, "2.2.2.2", 2, /*priority=*/100, /*writable=*/true);
+  ASSERT_TRUE(conn2 != nullptr);
+  ASSERT_EQ(std::as_const(*conn2).port(), original_port);
+  ASSERT_THAT(
+      DefaultWait().Until([&] { return ch.selected_connection(); }, Eq(conn2)),
+      IsRtcOk());
+
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(result.has_value());
+  time_controller_.AdvanceTime(TimeDelta::Seconds(6));
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->probe_id, probe.value());
+  EXPECT_EQ(result->status, SendProbeStatus::kTimeout);
+  EXPECT_EQ(callback_count, 1);
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       SendProbeOnCachedPortIsCancelledOnIceRestart) {
+  FakePortAllocator pa(env_, ss());
+  P2PTransportChannel ch(env_, "probe", 1, &pa);
+  PrepareChannel(&ch);
+  ch.MaybeStartGathering();
+  Connection* conn = CreateConnectionWithCandidate(
+      &ch, "127.0.0.1", 12580, /*priority=*/100, /*writable=*/true);
+  ASSERT_TRUE(conn != nullptr);
+  ASSERT_THAT(
+      DefaultWait().Until([&] { return ch.selected_connection(); }, Eq(conn)),
+      IsRtcOk());
+  ConfigureVerifiedStunServer(&ch);
+  ch.RestrictRemoteCandidateAddresses();
+  ASSERT_EQ(ch.selected_connection(), nullptr);
+
+  int callback_count = 0;
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(this,
+                          [&](IceTransportInternal*, const ProbeResult& r) {
+                            ++callback_count;
+                            result = r;
+                          });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(5));
+  ASSERT_TRUE(probe.ok());
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(result.has_value());
+
+  // An ICE restart calls PruneAllPorts(), invalidating the cached port.
+  ch.SetIceParameters(kIceParams[1]);
+  ch.MaybeStartGathering();
+  ASSERT_TRUE(DefaultWait().Until([&] { return result.has_value(); }));
+  EXPECT_EQ(result->probe_id, probe.value());
+  EXPECT_EQ(result->status, SendProbeStatus::kCancelled);
+  time_controller_.AdvanceTime(TimeDelta::Seconds(6));
+  EXPECT_EQ(callback_count, 1);
+
+  EXPECT_EQ(ch.SendProbe(TimeDelta::Seconds(5)).error().type(),
+            RTCErrorType::NETWORK_ERROR);
+}
+
+TEST_F(P2PTransportChannelPingTest,
+       SendProbeOnCachedPortIsCancelledWhenReconnectingOnDifferentPort) {
+  FakeNetworkManager network_manager(thread_);
+  network_manager.AddInterface(kPublicAddrs[0]);
+  network_manager.AddInterface(kPublicAddrs[1]);
+  TestStunServer::StunServerPtr stun_server =
+      TestStunServer::Create(env_, kStunAddr, *ss(), *thread_);
+  std::unique_ptr<BasicPortAllocator> pa = CreateBasicPortAllocator(
+      env_, &network_manager, packet_socket_factory(),
+      ServerAddresses{kStunAddr}, SocketAddress(), SocketAddress());
+  pa->set_flags(PORTALLOCATOR_DISABLE_TCP | PORTALLOCATOR_DISABLE_RELAY |
+                PORTALLOCATOR_ENABLE_SHARED_SOCKET);
+  pa->set_step_delay(kMinimumStepDelay);
+
+  P2PTransportChannel ch(env_, "probe", 1, pa.get());
+  PrepareChannel(&ch);
+  ch.MaybeStartGathering();
+  ASSERT_THAT(DefaultWait().Until([&] { return ch.gathering_state(); },
+                                  Eq(kIceGatheringComplete)),
+              IsRtcOk());
+  ASSERT_EQ(ch.ports().size(), 2u);
+  // Stop the STUN server after gathering so subsequent probes stay in flight.
+  stun_server.reset();
+
+  ch.AddRemoteCandidate(
+      CreateUdpCandidate(IceCandidateType::kHost, "127.0.0.1", 12580, 100));
+  ASSERT_THAT(
+      DefaultWait().Until([&] { return ch.connections().size(); }, Eq(2u)),
+      IsRtcOk());
+  Connection* conn1 = ch.connections()[0];
+  const PortInterface* port1 = std::as_const(*conn1).port();
+  conn1->ReceivedPingResponse(kLowRtt, "id");
+  ASSERT_THAT(
+      DefaultWait().Until([&] { return ch.selected_connection(); }, Eq(conn1)),
+      IsRtcOk());
+
+  ch.RestrictRemoteCandidateAddresses();
+  ASSERT_EQ(ch.selected_connection(), nullptr);
+  ASSERT_EQ(ch.ports().size(), 2u);
+
+  int callback_count = 0;
+  std::optional<ProbeResult> result;
+  ch.SubscribeProbeResult(this,
+                          [&](IceTransportInternal*, const ProbeResult& r) {
+                            ++callback_count;
+                            result = r;
+                          });
+  RTCErrorOr<uint32_t> probe = ch.SendProbe(TimeDelta::Seconds(5));
+  ASSERT_TRUE(probe.ok());
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_FALSE(result.has_value());
+
+  // Reconnecting on the other active port cancels the cached-port probe even
+  // though `port1` has not been pruned.
+  ch.AddRemoteCandidate(
+      CreateUdpCandidate(IceCandidateType::kHost, "2.2.2.2", 2, 100));
+  Connection* conn2 = nullptr;
+  ASSERT_TRUE(DefaultWait().Until([&] {
+    for (Connection* c : ch.connections()) {
+      if (std::as_const(*c).port() != port1) {
+        conn2 = c;
+        return true;
+      }
+    }
+    return false;
+  }));
+  conn2->ReceivedPingResponse(kLowRtt, "id");
+  ASSERT_THAT(
+      DefaultWait().Until([&] { return ch.selected_connection(); }, Eq(conn2)),
+      IsRtcOk());
 
   ASSERT_TRUE(DefaultWait().Until([&] { return result.has_value(); }));
   EXPECT_EQ(result->probe_id, probe.value());

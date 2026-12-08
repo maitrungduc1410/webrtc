@@ -308,13 +308,22 @@ class RTC_EXPORT P2PTransportChannel : public IceTransportInternal,
   void MaybeStopPortAllocatorSessions();
   void OnSelectedConnectionDestroyed() RTC_RUN_ON(network_thread_);
 
+  // Returns the mutable port among `ports_` that matches `port`, or null.
+  PortInterface* FindActivePort(const PortInterface* port) const
+      RTC_RUN_ON(network_thread_);
   // Returns the mutable port among `ports_` and `pruned_ports_` that matches
   // `port` (e.g. the port of the selected connection), or null.
   PortInterface* FindPort(const PortInterface* port) const
       RTC_RUN_ON(network_thread_);
+  // Returns the port to probe: the selected connection's port if present,
+  // otherwise `last_selected_port_` while it remains active in `ports_`.
+  PortInterface* ResolveProbePort() const RTC_RUN_ON(network_thread_);
   // Handles a probe's final outcome from the port (response, timeout, send
   // failure, or cancellation), dropping it if already cancelled locally.
   void OnProbeCompleted(const ProbeResult& result) RTC_RUN_ON(network_thread_);
+  // Cancels outstanding probes if the active probe port no longer matches
+  // `pending_probe_port_`.
+  void MaybeCancelPendingProbes() RTC_RUN_ON(network_thread_);
   // Completes all outstanding probes with SendProbeStatus::kCancelled.
   void CancelPendingProbes() RTC_RUN_ON(network_thread_);
   // Posts a task notifying the probe result subscribers of `result`.
@@ -542,6 +551,13 @@ class RTC_EXPORT P2PTransportChannel : public IceTransportInternal,
   bool restrict_remote_candidate_addresses_ RTC_GUARDED_BY(&network_thread_) =
       false;
 
+  // Active (unpruned) local port of the most recent selected connection, used
+  // by SendProbe() if `selected_connection_` is cleared while the port stays
+  // alive in `ports_`. Always null or an element of `ports_`.
+  PortInterface* last_selected_port_ RTC_GUARDED_BY(&network_thread_) = nullptr;
+  // Port that owns the probes in `pending_probes_`, or null when empty.
+  const PortInterface* pending_probe_port_ RTC_GUARDED_BY(&network_thread_) =
+      nullptr;
   // Ids of outstanding probes started by SendProbe().
   absl::flat_hash_set<uint32_t> pending_probes_
       RTC_GUARDED_BY(&network_thread_);

@@ -411,16 +411,15 @@ RTCErrorOr<uint32_t> P2PTransportChannel::SendProbe(TimeDelta timeout) {
   if (!timeout.IsFinite() || timeout <= TimeDelta::Zero()) {
     return RTCError::InvalidParameter("Probe timeout must be positive.");
   }
-  // Connection only exposes its port as const publicly; look up the mutable
-  // port among the ports owned by this channel.
-  const Connection* selected = selected_connection_;
-  PortInterface* port =
-      selected != nullptr ? FindPort(selected->port()) : nullptr;
+  PortInterface* port = ResolveProbePort();
   if (port == nullptr) {
-    return RTCError::NetworkError("No selected connection.");
+    return RTCError::NetworkError(
+        "No selected connection or active fallback port.");
   }
+  MaybeCancelPendingProbes();
   const uint32_t probe_id = next_probe_id_++;
   pending_probes_.insert(probe_id);
+  pending_probe_port_ = port;
   // The port may complete the probe from its own destructor, possibly after
   // this channel is gone, hence the safety flag.
   RTCError error = port->SendProbe(
@@ -434,35 +433,77 @@ RTCErrorOr<uint32_t> P2PTransportChannel::SendProbe(TimeDelta timeout) {
       });
   if (!error.ok()) {
     pending_probes_.erase(probe_id);
+    if (pending_probes_.empty()) {
+      pending_probe_port_ = nullptr;
+    }
     return error;
   }
   return probe_id;
+}
+
+PortInterface* P2PTransportChannel::FindActivePort(
+    const PortInterface* port) const {
+  if (port == nullptr) {
+    return nullptr;
+  }
+  for (PortInterface* candidate : ports_) {
+    if (candidate == port) {
+      return candidate;
+    }
+  }
+  return nullptr;
 }
 
 PortInterface* P2PTransportChannel::FindPort(const PortInterface* port) const {
   if (port == nullptr) {
     return nullptr;
   }
-  for (const std::vector<PortInterface*>* list : {&ports_, &pruned_ports_}) {
-    auto it = absl::c_find(*list, port);
-    if (it != list->end()) {
-      return *it;
+  PortInterface* active_port = FindActivePort(port);
+  if (active_port != nullptr) {
+    return active_port;
+  }
+  for (PortInterface* candidate : pruned_ports_) {
+    if (candidate == port) {
+      return candidate;
     }
   }
   return nullptr;
 }
 
+PortInterface* P2PTransportChannel::ResolveProbePort() const {
+  if (selected_connection_ != nullptr) {
+    // Connection only exposes its port as const publicly; look up the mutable
+    // port among the ports owned by this channel.
+    const Connection* selected = selected_connection_;
+    return FindPort(selected->port());
+  }
+  return last_selected_port_;
+}
+
 void P2PTransportChannel::OnProbeCompleted(const ProbeResult& result) {
   if (pending_probes_.erase(result.probe_id) == 0) {
-    // Already completed, e.g. cancelled because the selected connection
-    // changed.
+    // Already completed, e.g. cancelled because the probed port changed or was
+    // pruned.
     return;
+  }
+  if (pending_probes_.empty()) {
+    pending_probe_port_ = nullptr;
   }
 
   PostProbeResult(result);
 }
 
+void P2PTransportChannel::MaybeCancelPendingProbes() {
+  if (pending_probes_.empty()) {
+    return;
+  }
+  if (ResolveProbePort() != pending_probe_port_) {
+    CancelPendingProbes();
+  }
+}
+
 void P2PTransportChannel::CancelPendingProbes() {
+  pending_probe_port_ = nullptr;
   for (uint32_t probe_id : std::exchange(pending_probes_, {})) {
     PostProbeResult(
         {.probe_id = probe_id, .status = SendProbeStatus::kCancelled});
@@ -2009,16 +2050,12 @@ void P2PTransportChannel::SwitchSelectedConnectionInternal(
   // destroyed, so don't use it.
   Connection* old_selected_connection = selected_connection_;
   selected_connection_ = conn;
-  // Probes measure the local port's leg, so keep them across same-port switches
-  // (e.g. peer handoff). Always cancel when `conn` is null, since callers might
-  // have already cleared `selected_connection_` beforehand.
-  const bool same_port = old_selected_connection != nullptr &&
-                         conn != nullptr &&
-                         std::as_const(*old_selected_connection).port() ==
-                             std::as_const(*conn).port();
-  if (!same_port) {
-    CancelPendingProbes();
+  if (conn != nullptr) {
+    last_selected_port_ = FindActivePort(std::as_const(*conn).port());
   }
+  // Probes measure the local port's leg, so keep them as long as the probed
+  // port stays selected or active in `ports_`.
+  MaybeCancelPendingProbes();
   LogCandidatePairConfig(conn, IceCandidatePairConfigType::kSelected);
   network_route_.reset();
   if (old_selected_connection) {
@@ -2367,6 +2404,10 @@ void P2PTransportChannel::OnPortDestroyed(PortInterface* port) {
 
   std::erase(ports_, port);
   std::erase(pruned_ports_, port);
+  if (last_selected_port_ == port) {
+    last_selected_port_ = nullptr;
+  }
+  MaybeCancelPendingProbes();
   RTC_LOG(LS_INFO) << "Removed port because it is destroyed: " << ports_.size()
                    << " remaining";
 }
@@ -2402,6 +2443,8 @@ void P2PTransportChannel::PruneAllPorts() {
   RTC_DCHECK_RUN_ON(&network_thread_);
   pruned_ports_.insert(pruned_ports_.end(), ports_.begin(), ports_.end());
   ports_.clear();
+  last_selected_port_ = nullptr;
+  MaybeCancelPendingProbes();
 }
 
 bool P2PTransportChannel::PrunePort(PortInterface* port) {
@@ -2414,6 +2457,10 @@ bool P2PTransportChannel::PrunePort(PortInterface* port) {
   }
   ports_.erase(it);
   pruned_ports_.push_back(port);
+  if (last_selected_port_ == port) {
+    last_selected_port_ = nullptr;
+  }
+  MaybeCancelPendingProbes();
   return true;
 }
 

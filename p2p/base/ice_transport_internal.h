@@ -328,13 +328,17 @@ class RTC_EXPORT IceTransportInternal : public PacketTransportInternal {
   // Sends a single, non-retransmitted STUN Binding request towards the STUN
   // server (for a host/srflx local candidate) or the TURN server (for a UDP
   // relay local candidate) associated with the local candidate of the selected
-  // connection, on the same socket as the media. This measures the health of
-  // the local network leg independently of the remote peer.
+  // connection, on the same socket as the media. If the selected connection is
+  // cleared (e.g. all connections time out during a remote peer outage), probes
+  // continue on the last selected connection's local port while that port
+  // remains active (not pruned or destroyed). This measures the health of the
+  // local network leg independently of the remote peer.
   //
   // Returns an error directly if the probe cannot be sent:
   //  - INVALID_PARAMETER if `timeout` is not positive and finite,
-  //  - NETWORK_ERROR if there is no selected connection or its port is not
-  //    ready to send (e.g. unbound socket, no TURN allocation),
+  //  - NETWORK_ERROR if there is no selected connection or active fallback
+  //    port, or the port is not ready to send (e.g. unbound socket, no TURN
+  //    allocation),
   //  - UNSUPPORTED_OPERATION if the path cannot be probed (e.g. TCP/TLS, or
   //    no STUN server has answered a binding request). This is also what the
   //    default implementation returns.
@@ -342,10 +346,10 @@ class RTC_EXPORT IceTransportInternal : public PacketTransportInternal {
   // that `probe_id` is later delivered asynchronously to the
   // SubscribeProbeResult() subscribers on the network thread: kSuccess (with
   // the RTT) on any response from the server, kTimeout if no response arrives
-  // within `timeout`, kCancelled if the selected connection's local port
-  // changes or the selected connection is cleared while the probe is
-  // outstanding, and kFailed if sending the probe failed. If the transport is
-  // destroyed, pending results are dropped.
+  // within `timeout`, kCancelled if the transport switches to a different
+  // local port or the probed port is neither selected nor active (e.g. pruned
+  // or destroyed) while the probe is outstanding, and kFailed if sending the
+  // probe failed. If the transport is destroyed, pending results are dropped.
   virtual RTCErrorOr<uint32_t> SendProbe(TimeDelta timeout);
 
   // Subscribes to the results of probes sent with SendProbe().
