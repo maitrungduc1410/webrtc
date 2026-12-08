@@ -66,12 +66,14 @@ class AudioDeviceModule : public RefCountInterface {
   };
 
   // Minimum, average, and maximum audio capture frame processing times in
-  // nanoseconds accumulated over the interval since the previous call to
+  // nanoseconds, along with the number of processed frames, accumulated over
+  // the interval since the previous call to
   // GetAndResetCaptureProcessingTimeStats().
   struct ProcessingTimeStats {
     int32_t min_processing_time_ns = 0;
     int32_t avg_processing_time_ns = 0;
     int32_t max_processing_time_ns = 0;
+    int32_t frame_count = 0;
   };
 
  public:
