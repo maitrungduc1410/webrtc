@@ -1005,8 +1005,9 @@ RTCError BaseChannel::UpdateRemoteStreams_n(
     // We allow a StreamParams with an empty list of SSRCs, in which case the
     // MediaChannel will cache the parameters and use them for any unsignaled
     // stream received later.
-    if ((!new_stream.has_ssrcs() && !old_has_unsignaled_ssrcs) ||
-        !GetStreamBySsrc(remote_streams_, new_stream.first_ssrc())) {
+    if (new_stream.has_ssrcs()
+            ? !GetStreamBySsrc(remote_streams_, new_stream.first_ssrc())
+            : !old_has_unsignaled_ssrcs) {
       if (media_receive_channel()->AddRecvStream(new_stream)) {
         RTC_LOG(LS_INFO) << "Add remote ssrc: "
                          << (new_stream.has_ssrcs()

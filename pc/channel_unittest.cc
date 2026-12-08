@@ -1603,6 +1603,71 @@ class ChannelTest : public ::testing::Test {
     EXPECT_TRUE(found_cleared_ssrc);
   }
 
+  void TestUpdateRemoteStreamsUnsignaledAndSsrcZero() {
+    CreateChannels(0, 0);
+
+    // 1. Add an unsignaled remote stream.
+    typename T::Content content1;
+    CreateContent(0, kPcmuCodec, kH264Codec, &content1);
+    StreamParams unsignaled_stream;
+    content1.AddStream(unsignaled_stream);
+    EXPECT_TRUE(channel1_->SetRemoteContent(&content1, SdpType::kOffer).ok());
+    ASSERT_EQ(media_receive_channel1_impl()->recv_streams().size(), 1u);
+
+    // 2. Renegotiating with the same unsignaled stream must not re-add it
+    // (nor fall through to looking up SSRC 0).
+    EXPECT_TRUE(channel1_->SetRemoteContent(&content1, SdpType::kOffer).ok());
+    EXPECT_EQ(media_receive_channel1_impl()->recv_streams().size(), 1u);
+
+    // 3. Adding a signaled stream with SSRC 0 alongside the unsignaled stream
+    // must add the SSRC 0 stream cleanly without colliding with unsignaled.
+    typename T::Content content2;
+    CreateContent(0, kPcmuCodec, kH264Codec, &content2);
+    content2.AddStream(unsignaled_stream);
+    AddLegacyStreamInContent(/*ssrc=*/0, 0, &content2);
+    EXPECT_TRUE(channel1_->SetRemoteContent(&content2, SdpType::kOffer).ok());
+    EXPECT_EQ(media_receive_channel1_impl()->recv_streams().size(), 2u);
+    EXPECT_TRUE(GetStreamBySsrc(media_receive_channel1_impl()->recv_streams(),
+                                0u) != nullptr);
+
+    // 4. Renegotiating again with both SSRC 0 and the unsignaled stream must
+    // keep both streams unchanged without re-adding either.
+    EXPECT_TRUE(channel1_->SetRemoteContent(&content2, SdpType::kOffer).ok());
+    EXPECT_EQ(media_receive_channel1_impl()->recv_streams().size(), 2u);
+
+    // 5. Verify direct transitions between signaled SSRC 0 only and
+    // unsignaled-only on a separate channel.
+    typename T::Content content_ssrc_zero;
+    CreateContent(0, kPcmuCodec, kH264Codec, &content_ssrc_zero);
+    AddLegacyStreamInContent(/*ssrc=*/0, 0, &content_ssrc_zero);
+
+    // Signaled SSRC 0 only.
+    EXPECT_TRUE(
+        channel2_->SetRemoteContent(&content_ssrc_zero, SdpType::kOffer).ok());
+    ASSERT_EQ(channel2_->remote_streams().size(), 1u);
+    EXPECT_TRUE(channel2_->remote_streams()[0].has_ssrcs());
+    EXPECT_EQ(channel2_->remote_streams()[0].first_ssrc(), 0u);
+    EXPECT_TRUE(GetStreamBySsrc(media_receive_channel2_impl()->recv_streams(),
+                                0u) != nullptr);
+
+    // Transition signaled SSRC 0 only -> unsignaled only.
+    EXPECT_TRUE(channel2_->SetRemoteContent(&content1, SdpType::kOffer).ok());
+    ASSERT_EQ(channel2_->remote_streams().size(), 1u);
+    EXPECT_FALSE(channel2_->remote_streams()[0].has_ssrcs());
+    EXPECT_EQ(
+        GetStreamBySsrc(media_receive_channel2_impl()->recv_streams(), 0u),
+        nullptr);
+
+    // Transition unsignaled only -> signaled SSRC 0 only.
+    EXPECT_TRUE(
+        channel2_->SetRemoteContent(&content_ssrc_zero, SdpType::kOffer).ok());
+    ASSERT_EQ(channel2_->remote_streams().size(), 1u);
+    EXPECT_TRUE(channel2_->remote_streams()[0].has_ssrcs());
+    EXPECT_EQ(channel2_->remote_streams()[0].first_ssrc(), 0u);
+    EXPECT_TRUE(GetStreamBySsrc(media_receive_channel2_impl()->recv_streams(),
+                                0u) != nullptr);
+  }
+
   test::RunLoop main_thread_;
   const Environment env_ = CreateTestEnvironment();
   // TODO(pbos): Remove playout from all media channels and let renderers mute
@@ -1917,6 +1982,10 @@ TEST_F(VoiceChannelTest, TestUpdateRemoteStreamsClearsRemovedSinks) {
 
 TEST_F(VoiceChannelTest, TestUpdateRemoteStreamsClearsUnsignaledSinks) {
   Base::TestUpdateRemoteStreamsClearsUnsignaledSinks();
+}
+
+TEST_F(VoiceChannelTest, TestUpdateRemoteStreamsUnsignaledAndSsrcZero) {
+  Base::TestUpdateRemoteStreamsUnsignaledAndSsrcZero();
 }
 
 // The send streams are added with the local offer, but the send parameters are
@@ -2395,6 +2464,10 @@ TEST_F(VideoChannelTest, TestUpdateRemoteStreamsClearsRemovedSinks) {
 
 TEST_F(VideoChannelTest, TestUpdateRemoteStreamsClearsUnsignaledSinks) {
   Base::TestUpdateRemoteStreamsClearsUnsignaledSinks();
+}
+
+TEST_F(VideoChannelTest, TestUpdateRemoteStreamsUnsignaledAndSsrcZero) {
+  Base::TestUpdateRemoteStreamsUnsignaledAndSsrcZero();
 }
 
 }  // namespace
