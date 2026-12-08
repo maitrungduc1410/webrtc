@@ -11,6 +11,7 @@
 #ifndef MODULES_SFRAME_SFRAME_ENCRYPTOR_HANDLE_H_
 #define MODULES_SFRAME_SFRAME_ENCRYPTOR_HANDLE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
@@ -19,17 +20,17 @@
 #include "api/scoped_refptr.h"
 #include "api/sframe/sframe_encryptor_interface.h"
 #include "api/sframe/sframe_types.h"
-#include "api/task_queue/pending_task_safety_flag.h"
 #include "api/task_queue/task_queue_base.h"
 #include "modules/sframe/sframe_media_encryptor_internal.h"
 
 namespace webrtc {
 
-// Implements the public key management API on top of an encryptor that is used
-// on `encryptor_queue`. Results are reported on `callback_queue`.
-// `callback_queue` and `encryptor_queue` must be non-null and outlive instances
-// of this class, and `callback_queue` must also outlive tasks pending on
-// `encryptor_queue`.
+// Implements the public encryptor API on top of `encryptor`, whose keys are
+// set on `encryptor_queue` and which encrypts on the calling thread, so it must
+// be thread-safe if the handle is used on several threads. Key update results
+// are reported on `callback_queue`. `callback_queue` and `encryptor_queue` must
+// be non-null and outlive instances of this class, and `callback_queue` must
+// also outlive tasks pending on `encryptor_queue`.
 class SframeEncryptorHandle : public SframeEncryptorInterface {
  public:
   static absl_nonnull scoped_refptr<SframeEncryptorHandle> Create(
@@ -37,8 +38,7 @@ class SframeEncryptorHandle : public SframeEncryptorInterface {
       TaskQueueBase* absl_nonnull encryptor_queue,
       absl_nonnull scoped_refptr<SframeMediaEncryptorInternal> encryptor);
 
-  // Must be destroyed on `callback_queue`. Key updates that are still pending
-  // are applied, but their callbacks are dropped.
+  // Key updates that are still pending are applied and reported.
   ~SframeEncryptorHandle() override;
 
   // SframeEncryptorInterface implementation.
@@ -49,6 +49,10 @@ class SframeEncryptorHandle : public SframeEncryptorInterface {
   // thread-safe.
   RTCError SetEncryptionKey(uint64_t key_id,
                             std::span<const uint8_t> key_material) override;
+  RTCErrorOr<size_t> Encrypt(std::span<const uint8_t> frame,
+                             std::span<const uint8_t> additional_data,
+                             std::span<uint8_t> encrypted_frame) override;
+  size_t GetMaxCiphertextByteSize(size_t frame_size) const override;
 
  protected:
   SframeEncryptorHandle(
@@ -59,9 +63,6 @@ class SframeEncryptorHandle : public SframeEncryptorInterface {
  private:
   TaskQueueBase& callback_queue_;
   TaskQueueBase& encryptor_queue_;
-
-  // Alive until the handle is destroyed; no callback runs after that.
-  const absl_nonnull scoped_refptr<PendingTaskSafetyFlag> callback_safety_;
 
   const absl_nonnull scoped_refptr<SframeMediaEncryptorInternal> encryptor_;
 };

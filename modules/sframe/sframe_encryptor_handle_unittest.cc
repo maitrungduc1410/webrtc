@@ -10,6 +10,7 @@
 
 #include "modules/sframe/sframe_encryptor_handle.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -20,7 +21,6 @@
 #include "api/sframe/sframe_types.h"
 #include "api/task_queue/task_queue_base.h"
 #include "modules/sframe/mock_sframe_media_encryptor.h"
-#include "rtc_base/checks.h"
 #include "rtc_base/task_queue_for_test.h"
 #include "test/gmock.h"
 #include "test/gtest.h"
@@ -33,6 +33,7 @@ using ::testing::_;
 using ::testing::ElementsAreArray;
 using ::testing::InSequence;
 using ::testing::Return;
+using ::testing::SizeIs;
 
 constexpr uint64_t kKeyId = 7;
 
@@ -135,8 +136,7 @@ TEST(SframeEncryptorHandleTest, AppliesKeyUpdatesInOrder) {
   EXPECT_TRUE(second_result.ok());
 }
 
-TEST(SframeEncryptorHandleTest,
-     AppliesKeyUpdateButDropsCallbackAfterHandleIsReleased) {
+TEST(SframeEncryptorHandleTest, ReportsKeyUpdateAfterHandleIsReleased) {
   test::RunLoop run_loop;
   TaskQueueForTest encryptor_queue;
   scoped_refptr<MockSframeMediaEncryptor> encryptor =
@@ -155,7 +155,7 @@ TEST(SframeEncryptorHandleTest,
   encryptor_queue.WaitForPreviouslyPostedTasks();
   run_loop.Flush();
 
-  EXPECT_FALSE(callback_called);
+  EXPECT_TRUE(callback_called);
 }
 
 TEST(SframeEncryptorHandleTest, ReportsResultOnCallbackQueue) {
@@ -198,24 +198,52 @@ TEST(SframeEncryptorHandleTest, SynchronousKeyUpdateIsAppliedOnCallingThread) {
             RTCErrorType::INTERNAL_ERROR);
 }
 
-#if RTC_DCHECK_IS_ON && GTEST_HAS_DEATH_TEST && !defined(WEBRTC_ANDROID)
-TEST(SframeEncryptorHandleDeathTest, ReleasingOffCallbackQueueDies) {
-  // The task queues are created inside EXPECT_DEATH, so that they exist in the
-  // child process that runs the statement.
-  EXPECT_DEATH(
-      {
-        test::RunLoop run_loop;
-        TaskQueueForTest encryptor_queue;
-        TaskQueueForTest other_queue("Other");
-        scoped_refptr<SframeEncryptorHandle> handle =
-            SframeEncryptorHandle::Create(
-                run_loop.task_queue(), encryptor_queue.Get(),
-                make_ref_counted<MockSframeMediaEncryptor>());
-        other_queue.SendTask([&] { handle = nullptr; });
-      },
-      "");
+TEST(SframeEncryptorHandleTest, CanBeReleasedOffCallbackQueue) {
+  test::RunLoop run_loop;
+  TaskQueueForTest encryptor_queue;
+  TaskQueueForTest other_queue("Other");
+  scoped_refptr<SframeEncryptorHandle> handle = SframeEncryptorHandle::Create(
+      run_loop.task_queue(), encryptor_queue.Get(),
+      make_ref_counted<MockSframeMediaEncryptor>());
+
+  other_queue.SendTask([&] { handle = nullptr; });
+
+  EXPECT_EQ(handle, nullptr);
 }
-#endif
+
+TEST(SframeEncryptorHandleTest, EncryptsWithEncryptor) {
+  test::RunLoop run_loop;
+  TaskQueueForTest encryptor_queue;
+  scoped_refptr<MockSframeMediaEncryptor> encryptor =
+      make_ref_counted<MockSframeMediaEncryptor>();
+  scoped_refptr<SframeEncryptorHandle> handle = SframeEncryptorHandle::Create(
+      run_loop.task_queue(), encryptor_queue.Get(), encryptor);
+  const std::vector<uint8_t> frame = {1, 2, 3};
+  const std::vector<uint8_t> additional_data = {4, 5};
+  std::vector<uint8_t> encrypted_frame(8);
+  EXPECT_CALL(*encryptor, Encrypt(ElementsAreArray(frame),
+                                  ElementsAreArray(additional_data),
+                                  SizeIs(encrypted_frame.size())))
+      .WillOnce(Return(5));
+
+  RTCErrorOr<size_t> result =
+      handle->Encrypt(frame, additional_data, encrypted_frame);
+
+  ASSERT_TRUE(result.ok());
+  EXPECT_EQ(result.value(), 5u);
+}
+
+TEST(SframeEncryptorHandleTest, GetsMaxCiphertextByteSizeOfEncryptor) {
+  test::RunLoop run_loop;
+  TaskQueueForTest encryptor_queue;
+  scoped_refptr<MockSframeMediaEncryptor> encryptor =
+      make_ref_counted<MockSframeMediaEncryptor>();
+  scoped_refptr<SframeEncryptorHandle> handle = SframeEncryptorHandle::Create(
+      run_loop.task_queue(), encryptor_queue.Get(), encryptor);
+  EXPECT_CALL(*encryptor, GetMaxCiphertextByteSize(10)).WillOnce(Return(43));
+
+  EXPECT_EQ(handle->GetMaxCiphertextByteSize(10), 43u);
+}
 
 }  // namespace
 }  // namespace webrtc

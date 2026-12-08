@@ -11,12 +11,13 @@
 #ifndef API_SFRAME_SFRAME_ENCRYPTOR_INTERFACE_H_
 #define API_SFRAME_SFRAME_ENCRYPTOR_INTERFACE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
 #include "absl/base/nullability.h"
-#include "api/ref_count.h"
 #include "api/rtc_error.h"
+#include "api/sframe/sframe_media_encryptor_interface.h"
 #include "api/sframe/sframe_types.h"
 #include "rtc_base/checks.h"
 
@@ -27,11 +28,12 @@ struct SframeEncryptorInit {
   SframeCipherSuite cipher_suite;
 };
 
-// Key management handle for Sframe sender encryption. Key updates are applied
+// Sframe encryptor of an RTP sender, with key management. A sender only uses
+// it as a SframeMediaEncryptorInterface. Key updates are applied
 // asynchronously, in the order they were requested, and their results are
-// reported on the signaling thread. The `SframeEncryptorInterface` instance
-// must be released on the signaling thread; no result is reported after that.
-class SframeEncryptorInterface : public RefCountInterface {
+// reported on the signaling thread, also after the application has released
+// its reference. The encryptor can be released on any thread.
+class SframeEncryptorInterface : public SframeMediaEncryptorInterface {
  public:
   // TODO(bugs.webrtc.org/479862368): Make pure virtual once all implementations
   // are updated.
@@ -50,6 +52,22 @@ class SframeEncryptorInterface : public RefCountInterface {
                                     std::span<const uint8_t> key_material) {
     RTC_DCHECK_NOTREACHED();
     return RTCError::InternalError();
+  }
+
+  // SframeMediaEncryptorInterface implementation.
+  // TODO: webrtc:479862368 - Make pure virtual, by removing these defaults,
+  // once all implementations are updated.
+  RTCErrorOr<size_t> Encrypt(
+      std::span<const uint8_t> /* frame */,
+      std::span<const uint8_t> /* additional_data */,
+      std::span<uint8_t> /* encrypted_frame */) override {
+    RTC_DCHECK_NOTREACHED();
+    return RTCError(RTCErrorType::UNSUPPORTED_OPERATION);
+  }
+
+  size_t GetMaxCiphertextByteSize(size_t /* frame_size */) const override {
+    RTC_DCHECK_NOTREACHED();
+    return 0;
   }
 
  protected:

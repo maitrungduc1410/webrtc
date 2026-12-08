@@ -10,6 +10,7 @@
 
 #include "modules/sframe/sframe_encryptor_handle.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <utility>
@@ -18,9 +19,7 @@
 #include "api/make_ref_counted.h"
 #include "api/rtc_error.h"
 #include "api/scoped_refptr.h"
-#include "api/sequence_checker.h"
 #include "api/sframe/sframe_types.h"
-#include "api/task_queue/pending_task_safety_flag.h"
 #include "api/task_queue/task_queue_base.h"
 #include "modules/sframe/sframe_media_encryptor_internal.h"
 #include "rtc_base/buffer.h"
@@ -42,17 +41,11 @@ SframeEncryptorHandle::SframeEncryptorHandle(
     absl_nonnull scoped_refptr<SframeMediaEncryptorInternal> encryptor)
     : callback_queue_(*callback_queue),
       encryptor_queue_(*encryptor_queue),
-      callback_safety_(
-          PendingTaskSafetyFlag::CreateAttachedToTaskQueue(/*alive=*/true,
-                                                           callback_queue)),
       encryptor_(std::move(encryptor)) {
   RTC_DCHECK(encryptor_);
 }
 
-SframeEncryptorHandle::~SframeEncryptorHandle() {
-  RTC_DCHECK_RUN_ON(&callback_queue_);
-  callback_safety_->SetNotAlive();
-}
+SframeEncryptorHandle::~SframeEncryptorHandle() = default;
 
 void SframeEncryptorHandle::SetEncryptionKey(
     uint64_t key_id,
@@ -67,18 +60,16 @@ void SframeEncryptorHandle::SetEncryptionKey(
   ZeroOnFreeBuffer<uint8_t> key(key_material.data(), key_material.size());
   scoped_refptr<SframeMediaEncryptorInternal> encryptor = encryptor_;
   TaskQueueBase* callback_queue = &callback_queue_;
-  scoped_refptr<PendingTaskSafetyFlag> callback_safety = callback_safety_;
 
-  encryptor_queue_.PostTask([encryptor, callback_queue, callback_safety, key_id,
+  encryptor_queue_.PostTask([encryptor, callback_queue, key_id,
                              key = std::move(key),
                              callback = std::move(callback)]() mutable {
     RTCError error = encryptor->SetEncryptionKey(key_id, key);
 
-    callback_queue->PostTask(SafeTask(
-        std::move(callback_safety),
+    callback_queue->PostTask(
         [callback = std::move(callback), error = std::move(error)]() mutable {
           std::move(callback)(std::move(error));
-        }));
+        });
   });
 }
 
@@ -86,6 +77,18 @@ RTCError SframeEncryptorHandle::SetEncryptionKey(
     uint64_t key_id,
     std::span<const uint8_t> key_material) {
   return encryptor_->SetEncryptionKey(key_id, key_material);
+}
+
+RTCErrorOr<size_t> SframeEncryptorHandle::Encrypt(
+    std::span<const uint8_t> frame,
+    std::span<const uint8_t> additional_data,
+    std::span<uint8_t> encrypted_frame) {
+  return encryptor_->Encrypt(frame, additional_data, encrypted_frame);
+}
+
+size_t SframeEncryptorHandle::GetMaxCiphertextByteSize(
+    size_t frame_size) const {
+  return encryptor_->GetMaxCiphertextByteSize(frame_size);
 }
 
 }  // namespace webrtc

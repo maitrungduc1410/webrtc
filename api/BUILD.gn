@@ -276,8 +276,8 @@ rtc_library("sframe_encryptor_interface") {
   visibility = [ "*" ]
   sources = [ "sframe/sframe_encryptor_interface.h" ]
   deps = [
-    ":ref_count",
     ":rtc_error",
+    ":sframe_media_encryptor_interface",
     ":sframe_types",
     "../rtc_base:checks",
     "//third_party/abseil-cpp/absl/base:nullability",
