@@ -90,7 +90,7 @@ ScopedJavaLocalRef<jobjectArray> NativeToJavaFrameTypeArray(
 
 EncodedImage JavaToNativeEncodedImage(JNIEnv* env,
                                       const JavaRef<jobject>& j_encoded_image) {
-  const JavaRef<jobject>& j_buffer =
+  ScopedJavaLocalRef<jobject> j_buffer =
       Java_EncodedImage_getBuffer(env, j_encoded_image);
   const uint8_t* buffer =
       static_cast<uint8_t*>(env->GetDirectBufferAddress(j_buffer.obj()));
