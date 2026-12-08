@@ -14,8 +14,10 @@
 #include <string>
 #include <vector>
 
+#include "absl/strings/string_view.h"
 #include "api/peer_connection_interface.h"
 #include "api/rtc_error.h"
+#include "api/test/rtc_error_matchers.h"
 #include "p2p/base/port.h"
 #include "p2p/base/port_allocator.h"
 #include "rtc_base/ip_address.h"
@@ -215,7 +217,120 @@ TEST_F(IceServerParsingTest, ParseTransport) {
   EXPECT_FALSE(ParseTurnUrl("turn:hostname?="));
   EXPECT_FALSE(ParseTurnUrl("turn:hostname?"));
   EXPECT_FALSE(ParseTurnUrl("?"));
+  EXPECT_FALSE(ParseTurnUrl("turn:hostname?transport=tcp?extra"));
+  EXPECT_FALSE(ParseTurnUrl("turn:hostname?transport=tcp=extra"));
+  EXPECT_FALSE(ParseTurnUrl("turn:hostname?foo=bar?baz=qux"));
 }
+
+struct ValidIpv6StunUrlTestCase {
+  absl::string_view test_name;
+  absl::string_view url;
+  absl::string_view expected_hostname;
+  int expected_port;
+};
+
+class IceServerParsingValidIpv6StunUrlTest
+    : public IceServerParsingTest,
+      public ::testing::WithParamInterface<ValidIpv6StunUrlTestCase> {};
+
+TEST_P(IceServerParsingValidIpv6StunUrlTest, ParsesBracketedIpv6Literal) {
+  const ValidIpv6StunUrlTestCase& test_case = GetParam();
+  EXPECT_TRUE(ParseUrl(std::string(test_case.url)));
+  ASSERT_EQ(stun_servers_.size(), 1U);
+  const SocketAddress& address = *stun_servers_.begin();
+  EXPECT_EQ(address.hostname(), test_case.expected_hostname);
+  EXPECT_EQ(address.port(), test_case.expected_port);
+  EXPECT_FALSE(address.IsUnresolvedIP());
+}
+
+constexpr ValidIpv6StunUrlTestCase kValidIpv6StunUrls[] = {
+    {"Unspecified", "stun:[::]", "::", 3478},
+    {"LoopbackWithPort", "stun:[::1]:3479", "::1", 3479},
+    {"TrailingDoubleColon", "stun:[2001:db8::]", "2001:db8::", 3478},
+    {"EightGroups", "stun:[1:2:3:4:5:6:7:8]:3480", "1:2:3:4:5:6:7:8", 3480},
+    {"UppercaseHex", "stun:[2001:DB8::1]:3481", "2001:DB8::1", 3481},
+    {"Ipv4Mapped", "stun:[::ffff:192.0.2.128]:3482", "::ffff:192.0.2.128",
+     3482},
+    {"Ipv4MappedAny", "stun:[::ffff:0.0.0.0]:3483", "::ffff:0.0.0.0", 3483},
+    {"EmbeddedIpv4WithDoubleColon", "stun:[::1:2:3:4:5:192.0.2.1]:3484",
+     "::1:2:3:4:5:192.0.2.1", 3484},
+    {"EmbeddedIpv4WithSixGroups", "stun:[1:2:3:4:5:6:192.0.2.1]:3485",
+     "1:2:3:4:5:6:192.0.2.1", 3485},
+};
+
+INSTANTIATE_TEST_SUITE_P(
+    IceServerParsingTest,
+    IceServerParsingValidIpv6StunUrlTest,
+    ::testing::ValuesIn(kValidIpv6StunUrls),
+    [](const ::testing::TestParamInfo<ValidIpv6StunUrlTestCase>& info) {
+      return std::string(info.param.test_name);
+    });
+
+TEST_F(IceServerParsingTest, ParseTurnsUrlWithBracketedIpv6Literal) {
+  EXPECT_TRUE(ParseTurnUrl("turns:[2001:db8::1]:5350"));
+  ASSERT_EQ(turn_servers_.size(), 1U);
+  EXPECT_EQ(turn_servers_[0].ports[0].address.hostname(), "2001:db8::1");
+  EXPECT_EQ(turn_servers_[0].ports[0].address.port(), 5350);
+  EXPECT_FALSE(turn_servers_[0].ports[0].address.IsUnresolvedIP());
+}
+
+TEST_F(IceServerParsingTest, ParseTurnUrlWithBracketedIpv6LiteralAndTransport) {
+  EXPECT_TRUE(ParseTurnUrl("turn:[::1]:3479?transport=tcp"));
+  ASSERT_EQ(turn_servers_.size(), 1U);
+  EXPECT_EQ(turn_servers_[0].ports[0].address.hostname(), "::1");
+  EXPECT_EQ(turn_servers_[0].ports[0].address.port(), 3479);
+  EXPECT_EQ(turn_servers_[0].ports[0].proto, PROTO_TCP);
+}
+
+constexpr absl::string_view kInvalidBracketedUrls[] = {
+    "turns:[::1]:6667/#]:5349",
+    "turn:[::1]:6667/#]:3478?transport=tcp",
+    "turns:[2001:db8::1]:25/#]:5349",
+    "stun:[::1]trailing",
+    "stun:[::1]trailing:1000",
+    "stun:[::1]/path",
+    "stun:[::1]#frag",
+    "stun:[::1]:",
+    "stun:[::1]:99a99",
+    "stun:[::1]:5349:6667",
+    "stun:[::1",
+    "stun:[]",
+    "stun:[]:3478",
+    "stun:[[::1]]",
+    "stun:[1.2.3.4]:3478",
+    "stun:[example.net]:3478",
+    "stun:[::+1]:3478",
+    "stun:[::-1]:3478",
+    "stun:[::0X1]:3478",
+    "stun:[:: 1]:3478",
+    "stun:[::ffff:192.0.2.256]:3478",
+    "stun:[::ffff:192.0..1]:3478",
+    "stun:[::ffff:192.0.2.a]:3478",
+    "stun:[1:2:3:4:5:6:7]:3478",
+    "stun:[1:2:3:4:5:192.0.2.1::]:3478",
+    "stun:[:::1]:3478",
+    "stun:[1::2::3]:3478",
+    absl::string_view("stun:[::1\0]:3478", 16),
+    absl::string_view("turns:[::1\0]:6667/#]:5349", 25),
+    "stun:[\xc3\xa9]:3478",
+};
+
+class IceServerParsingInvalidBracketedUrlTest
+    : public IceServerParsingTest,
+      public ::testing::WithParamInterface<absl::string_view> {};
+
+TEST_P(IceServerParsingInvalidBracketedUrlTest, RejectsUrl) {
+  PeerConnectionInterface::IceServer server;
+  server.urls.push_back(std::string(GetParam()));
+  server.username = "username";
+  server.password = "password";
+  EXPECT_THAT(ParseIceServersOrError({server}, &stun_servers_, &turn_servers_),
+              IsRtcErrorWithType(RTCErrorType::SYNTAX_ERROR));
+}
+
+INSTANTIATE_TEST_SUITE_P(IceServerParsingTest,
+                         IceServerParsingInvalidBracketedUrlTest,
+                         ::testing::ValuesIn(kInvalidBracketedUrls));
 
 // Reject pre-RFC 7065 syntax with ICE username contained in URL.
 TEST_F(IceServerParsingTest, ParseRejectsUsername) {

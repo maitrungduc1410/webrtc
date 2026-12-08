@@ -29,6 +29,7 @@
 #include "rtc_base/ip_address.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/net_helper.h"
+#include "rtc_base/net_helpers.h"
 #include "rtc_base/socket_address.h"
 #include "rtc_base/string_encode.h"
 #include "rtc_base/string_to_number.h"
@@ -38,6 +39,8 @@ namespace webrtc {
 namespace {
 // Number of tokens must be preset when TURN uri has transport param.
 const size_t kTurnTransportTokensNum = 2;
+// Number of '='-separated tokens in the "transport=<value>" query parameter.
+const size_t kTransportParamTokensNum = 2;
 // The default stun port.
 const int kDefaultStunPort = 3478;
 const int kDefaultStunTlsPort = 5349;
@@ -51,6 +54,14 @@ const char kRegNameCharacters[] =
     "-._~"          // unreserved
     "%"             // pct-encoded
     "!$&'()*+,;=";  // sub-delims
+
+// Characters allowed in an IPv6address within an IP-literal, per RFC 3986
+// section 3.2.2:
+//   h16  = 1*4HEXDIG
+//   ls32 = ( h16 ":" h16 ) / IPv4address
+// i.e. HEXDIG (case-insensitive), ":" and, for an embedded IPv4address, ".".
+// IPvFuture and RFC 6874 zone IDs are not supported in STUN/TURN URIs.
+constexpr absl::string_view kIpv6AddressCharacters = "0123456789abcdefABCDEF:.";
 
 // NOTE: Must be in the same order as the ServiceType enum.
 constexpr std::array<absl::string_view, 4> kValidIceServiceTypes{
@@ -102,7 +113,7 @@ std::optional<int> ParsePort(absl::string_view in_str) {
   // Make sure port only contains digits. StringToNumber doesn't check this.
   for (const char& c : in_str) {
     if (!std::isdigit(static_cast<unsigned char>(c))) {
-      return false;
+      return std::nullopt;
     }
   }
   return StringToNumber<int>(in_str);
@@ -125,13 +136,15 @@ std::tuple<bool, absl::string_view, int> ParseHostnameAndPortFromString(
   int port = default_port;
 
   if (in_str.at(0) == '[') {
-    // IP_literal syntax
-    auto closebracket = in_str.rfind(']');
+    // IP-literal syntax (RFC 3986 section 3.2.2)
+    const size_t closebracket = in_str.find(']');
     if (closebracket == absl::string_view::npos) {
       return {false, "", 0};
     }
-    auto colonpos = in_str.find(':', closebracket);
-    if (absl::string_view::npos != colonpos) {
+    if (closebracket + 1 < in_str.size()) {
+      if (in_str[closebracket + 1] != ':') {
+        return {false, "", 0};
+      }
       if (std::optional<int> opt_port =
               ParsePort(in_str.substr(closebracket + 2))) {
         port = *opt_port;
@@ -140,6 +153,16 @@ std::tuple<bool, absl::string_view, int> ParseHostnameAndPortFromString(
       }
     }
     host = in_str.substr(1, closebracket - 1);
+    // Reject characters that cannot appear in an IPv6address before parsing,
+    // e.g. an embedded NUL that would truncate the string in IPFromString().
+    if (host.find_first_not_of(kIpv6AddressCharacters) !=
+        absl::string_view::npos) {
+      return {false, "", 0};
+    }
+    IPAddress ip;
+    if (!IPFromString(host, &ip) || ip.family() != AF_INET6) {
+      return {false, "", 0};
+    }
   } else {
     // IPv4address or reg-name syntax
     auto colonpos = in_str.find(':');
@@ -193,6 +216,11 @@ RTCError ParseIceServerUrl(const PeerConnectionInterface::IceServer& server,
   absl::string_view uri_without_transport = tokens[0];
   // Let's look into transport= param, if it exists.
   bool transport_given_explicitly = false;
+  if (tokens.size() > kTurnTransportTokensNum) {
+    return RTC_LOG_ERROR(
+        RTCError(RTCErrorType::SYNTAX_ERROR)
+        << "ICE server parsing failed: Too many query parameters.");
+  }
   if (tokens.size() == kTurnTransportTokensNum) {  // ?transport= is present.
     std::vector<absl::string_view> transport_tokens = split(tokens[1], '=');
     if (transport_tokens[0] != kTransport) {
@@ -200,10 +228,15 @@ RTCError ParseIceServerUrl(const PeerConnectionInterface::IceServer& server,
           RTCError(RTCErrorType::SYNTAX_ERROR)
           << "ICE server parsing failed: Invalid transport parameter key.");
     }
-    if (transport_tokens.size() < 2) {
+    if (transport_tokens.size() < kTransportParamTokensNum) {
       return RTC_LOG_ERROR(
           RTCError(RTCErrorType::SYNTAX_ERROR)
           << "ICE server parsing failed: Transport parameter missing value.");
+    }
+    if (transport_tokens.size() > kTransportParamTokensNum) {
+      return RTC_LOG_ERROR(
+          RTCError(RTCErrorType::SYNTAX_ERROR)
+          << "ICE server parsing failed: Invalid transport parameter.");
     }
 
     std::optional<ProtocolType> proto = StringToProto(transport_tokens[1]);
