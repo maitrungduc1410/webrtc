@@ -6128,6 +6128,364 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
   }));
 }
 
+// Replaces the secondary SSRC (e.g. RTX or FlexFEC) in matching two-SSRC
+// `a=ssrc-group:<semantics>` entries with `new_ssrc`.
+bool ReplaceSecondarySsrc(SessionDescriptionInterface& sdp,
+                          absl::string_view semantics,
+                          uint32_t new_ssrc) {
+  bool replaced = false;
+  for (ContentInfo& content : sdp.description()->contents()) {
+    for (StreamParams& stream :
+         content.media_description()->mutable_streams()) {
+      for (SsrcGroup& group : stream.ssrc_groups) {
+        if (group.semantics == semantics && group.ssrcs.size() == 2) {
+          uint32_t old_secondary_ssrc = group.ssrcs[1];
+          group.ssrcs[1] = new_ssrc;
+          for (uint32_t& ssrc : stream.ssrcs) {
+            if (ssrc == old_secondary_ssrc) {
+              ssrc = new_ssrc;
+            }
+          }
+          replaced = true;
+        }
+      }
+    }
+  }
+  return replaced;
+}
+
+// End-to-end audio call where the caller signals SSRC 0: verifies media flow,
+// RtpSender parameters, DTMF insertion, receiver frame transformer, playout
+// delay, RTCP SR/RR propagation, and inbound/outbound/media-source RTCStats.
+TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
+       EndToEndAudioCallWithSsrcZero) {
+  ASSERT_TRUE(CreatePeerConnectionWrappers());
+  ConnectFakeSignaling();
+  caller()->AddAudioTrack();
+  caller()->SetGeneratedSdpMunger(
+      [](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        for (ContentInfo& content : sdp->description()->contents()) {
+          for (StreamParams& stream :
+               content.media_description()->mutable_streams()) {
+            ReplaceFirstSsrc(stream, 0u);
+          }
+        }
+      });
+
+  caller()->CreateAndSetAndSignalOffer();
+  ASSERT_TRUE(WaitUntil([&] { return SignalingStateStable(); }));
+  ASSERT_TRUE(WaitUntil([&] { return DtlsConnected(); }));
+
+  ASSERT_THAT(caller()->pc()->GetSenders(), SizeIs(1));
+  scoped_refptr<RtpSenderInterface> sender = caller()->pc()->GetSenders()[0];
+  RtpParameters send_params = sender->GetParameters();
+  ASSERT_THAT(send_params.encodings, SizeIs(1));
+  EXPECT_EQ(send_params.encodings[0].ssrc, std::make_optional(0u));
+
+  ASSERT_THAT(callee()->pc()->GetReceivers(), SizeIs(1));
+  scoped_refptr<RtpReceiverInterface> receiver =
+      callee()->pc()->GetReceivers()[0];
+  auto transformer = make_ref_counted<CountingPassThroughFrameTransformer>();
+  receiver->SetFrameTransformer(transformer);
+  receiver->SetJitterBufferMinimumDelay(0.1);
+
+  MediaExpectations media_expectations;
+  media_expectations.CalleeExpectsSomeAudio();
+  ASSERT_TRUE(ExpectNewFrames(media_expectations));
+
+  EXPECT_TRUE(
+      WaitUntil([&] { return transformer->TransformedFrameWithSsrc(0u); }));
+  TestDtmfFromSenderToReceiver(caller(), callee());
+
+  scoped_refptr<const RTCStatsReport> caller_report = caller()->NewGetStats();
+  ASSERT_NE(caller_report, nullptr);
+  auto outbound_rtps =
+      caller_report->GetStatsOfType<RTCOutboundRtpStreamStats>();
+  ASSERT_THAT(outbound_rtps, SizeIs(1));
+  EXPECT_EQ(outbound_rtps[0]->ssrc, 0u);
+  EXPECT_TRUE(outbound_rtps[0]->media_source_id.has_value());
+  auto audio_sources = caller_report->GetStatsOfType<RTCAudioSourceStats>();
+  ASSERT_THAT(audio_sources, SizeIs(1));
+  EXPECT_TRUE(audio_sources[0]->total_audio_energy.has_value());
+
+  // Verify inbound stats, jitter buffer minimum delay, and RTCP SR reception
+  // for SSRC 0 on the callee.
+  EXPECT_TRUE(WaitUntil(
+      [&] {
+        scoped_refptr<const RTCStatsReport> report = callee()->NewGetStats();
+        if (!report) {
+          return false;
+        }
+        auto inbound_rtps = report->GetStatsOfType<RTCInboundRtpStreamStats>();
+        auto remote_outbounds =
+            report->GetStatsOfType<RTCRemoteOutboundRtpStreamStats>();
+        return inbound_rtps.size() == 1u && inbound_rtps[0]->ssrc == 0u &&
+               inbound_rtps[0]->track_identifier.has_value() &&
+               inbound_rtps[0]->jitter_buffer_minimum_delay.value_or(0.0) >
+                   0.0 &&
+               remote_outbounds.size() == 1u && remote_outbounds[0]->ssrc == 0u;
+      },
+      {.timeout = kDefaultTimeout}));
+
+  // Verify RTCP receiver reports for SSRC 0 propagate back to the caller.
+  EXPECT_TRUE(WaitUntil(
+      [&] {
+        scoped_refptr<const RTCStatsReport> report = caller()->NewGetStats();
+        if (!report) {
+          return false;
+        }
+        auto remote_inbounds =
+            report->GetStatsOfType<RTCRemoteInboundRtpStreamStats>();
+        return remote_inbounds.size() == 1u && remote_inbounds[0]->ssrc == 0u;
+      },
+      {.timeout = kDefaultTimeout}));
+}
+
+// End-to-end video call where the caller signals SSRC 0: verifies media flow,
+// RtpSender parameters, keyframe generation, receiver frame transformer,
+// playout delay, RTCP SR/RR propagation, and inbound/outbound/media-source
+// RTCStats.
+TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
+       EndToEndVideoCallWithSsrcZero) {
+  ASSERT_TRUE(CreatePeerConnectionWrappers());
+  ConnectFakeSignaling();
+  caller()->AddVideoTrack();
+  caller()->SetGeneratedSdpMunger(
+      [](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        for (ContentInfo& content : sdp->description()->contents()) {
+          for (StreamParams& stream :
+               content.media_description()->mutable_streams()) {
+            ReplaceFirstSsrc(stream, 0u);
+          }
+        }
+      });
+
+  caller()->CreateAndSetAndSignalOffer();
+  ASSERT_TRUE(WaitUntil([&] { return SignalingStateStable(); }));
+
+  ASSERT_THAT(caller()->pc()->GetSenders(), SizeIs(1));
+  scoped_refptr<RtpSenderInterface> sender = caller()->pc()->GetSenders()[0];
+  RtpParameters send_params = sender->GetParameters();
+  ASSERT_THAT(send_params.encodings, SizeIs(1));
+  EXPECT_EQ(send_params.encodings[0].ssrc, std::make_optional(0u));
+  EXPECT_THAT(sender->GenerateKeyFrame({}), IsRtcOk());
+
+  ASSERT_THAT(callee()->pc()->GetReceivers(), SizeIs(1));
+  scoped_refptr<RtpReceiverInterface> receiver =
+      callee()->pc()->GetReceivers()[0];
+  auto transformer = make_ref_counted<CountingPassThroughFrameTransformer>();
+  receiver->SetFrameTransformer(transformer);
+  receiver->SetJitterBufferMinimumDelay(0.1);
+
+  MediaExpectations media_expectations;
+  media_expectations.CalleeExpectsSomeVideo();
+  ASSERT_TRUE(ExpectNewFrames(media_expectations));
+
+  EXPECT_TRUE(
+      WaitUntil([&] { return transformer->TransformedFrameWithSsrc(0u); }));
+
+  scoped_refptr<const RTCStatsReport> caller_report = caller()->NewGetStats();
+  ASSERT_NE(caller_report, nullptr);
+  auto outbound_rtps =
+      caller_report->GetStatsOfType<RTCOutboundRtpStreamStats>();
+  ASSERT_THAT(outbound_rtps, SizeIs(1));
+  EXPECT_EQ(outbound_rtps[0]->ssrc, 0u);
+  EXPECT_TRUE(outbound_rtps[0]->media_source_id.has_value());
+  auto video_sources = caller_report->GetStatsOfType<RTCVideoSourceStats>();
+  ASSERT_THAT(video_sources, SizeIs(1));
+  EXPECT_TRUE(video_sources[0]->frames.has_value());
+
+  // Verify inbound stats, jitter buffer minimum delay, and RTCP SR reception
+  // for SSRC 0 on the callee.
+  EXPECT_TRUE(WaitUntil(
+      [&] {
+        scoped_refptr<const RTCStatsReport> report = callee()->NewGetStats();
+        if (!report) {
+          return false;
+        }
+        auto inbound_rtps = report->GetStatsOfType<RTCInboundRtpStreamStats>();
+        auto remote_outbounds =
+            report->GetStatsOfType<RTCRemoteOutboundRtpStreamStats>();
+        return inbound_rtps.size() == 1u && inbound_rtps[0]->ssrc == 0u &&
+               inbound_rtps[0]->track_identifier.has_value() &&
+               inbound_rtps[0]->jitter_buffer_minimum_delay.value_or(0.0) >
+                   0.0 &&
+               remote_outbounds.size() == 1u && remote_outbounds[0]->ssrc == 0u;
+      },
+      {.timeout = kDefaultTimeout}));
+
+  // Verify RTCP receiver reports for SSRC 0 propagate back to the caller.
+  EXPECT_TRUE(WaitUntil(
+      [&] {
+        scoped_refptr<const RTCStatsReport> report = caller()->NewGetStats();
+        if (!report) {
+          return false;
+        }
+        auto remote_inbounds =
+            report->GetStatsOfType<RTCRemoteInboundRtpStreamStats>();
+        return remote_inbounds.size() == 1u && remote_inbounds[0]->ssrc == 0u;
+      },
+      {.timeout = kDefaultTimeout}));
+}
+
+// End-to-end video call where the RTX SSRC in a=ssrc-group:FID is 0.
+TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
+       EndToEndVideoCallWithRtxSsrcZero) {
+  ASSERT_TRUE(CreatePeerConnectionWrappers());
+  ConnectFakeSignaling();
+  caller()->AddVideoTrack();
+  bool munged_rtx = false;
+  caller()->SetGeneratedSdpMunger(
+      [&munged_rtx](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        munged_rtx = ReplaceSecondarySsrc(*sdp, kFidSsrcGroupSemantics, 0u);
+      });
+
+  caller()->CreateAndSetAndSignalOffer();
+  ASSERT_TRUE(WaitUntil([&] { return SignalingStateStable(); }));
+  ASSERT_TRUE(munged_rtx);
+
+  MediaExpectations media_expectations;
+  media_expectations.CalleeExpectsSomeVideo();
+  ASSERT_TRUE(ExpectNewFrames(media_expectations));
+
+  // Verify RTX SSRC 0 is reported in outbound and inbound stats, and that
+  // retransmissions actually flow over RTX SSRC 0 under packet loss.
+  virtual_socket_server()->set_drop_probability(0.2);
+  EXPECT_TRUE(WaitUntil(
+      [&] {
+        scoped_refptr<const RTCStatsReport> caller_report =
+            caller()->NewGetStats();
+        scoped_refptr<const RTCStatsReport> callee_report =
+            callee()->NewGetStats();
+        if (!caller_report || !callee_report) {
+          return false;
+        }
+        auto outbound_rtps =
+            caller_report->GetStatsOfType<RTCOutboundRtpStreamStats>();
+        auto inbound_rtps =
+            callee_report->GetStatsOfType<RTCInboundRtpStreamStats>();
+        return outbound_rtps.size() == 1u && outbound_rtps[0]->rtx_ssrc == 0u &&
+               outbound_rtps[0]->retransmitted_packets_sent.value_or(0) > 0 &&
+               inbound_rtps.size() == 1u && inbound_rtps[0]->rtx_ssrc == 0u &&
+               inbound_rtps[0]->retransmitted_packets_received.value_or(0) > 0;
+      },
+      {.timeout = kDefaultTimeout}));
+  virtual_socket_server()->set_drop_probability(0.0);
+}
+
+// End-to-end video call where the FlexFEC SSRC in a=ssrc-group:FEC-FR is 0.
+TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
+       EndToEndVideoCallWithFlexfecSsrcZero) {
+  SetFieldTrials(
+      "WebRTC-FlexFEC-03-Advertised/Enabled/WebRTC-FlexFEC-03/Enabled/");
+  ASSERT_TRUE(CreatePeerConnectionWrappers());
+  ConnectFakeSignaling();
+  // Ensure RTT exceeds kLowRttNackMs so hybrid NACK+FEC enables FlexFEC under
+  // packet loss.
+  virtual_socket_server()->set_delay_mean(50);
+  virtual_socket_server()->UpdateDelayDistribution();
+  caller()->AddVideoTrack();
+  bool munged_flexfec = false;
+  caller()->SetGeneratedSdpMunger(
+      [&munged_flexfec](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        munged_flexfec =
+            ReplaceSecondarySsrc(*sdp, kFecFrSsrcGroupSemantics, 0u);
+      });
+
+  caller()->CreateAndSetAndSignalOffer();
+  ASSERT_TRUE(WaitUntil([&] { return SignalingStateStable(); }));
+  ASSERT_TRUE(munged_flexfec);
+
+  MediaExpectations media_expectations;
+  media_expectations.CalleeExpectsSomeVideo();
+  ASSERT_TRUE(ExpectNewFrames(media_expectations));
+
+  // Verify FlexFEC SSRC 0 is reported in inbound stats and FEC packets are
+  // received over SSRC 0 under packet loss.
+  virtual_socket_server()->set_drop_probability(0.2);
+  EXPECT_TRUE(WaitUntil(
+      [&] {
+        scoped_refptr<const RTCStatsReport> callee_report =
+            callee()->NewGetStats();
+        if (!callee_report) {
+          return false;
+        }
+        auto inbound_rtps =
+            callee_report->GetStatsOfType<RTCInboundRtpStreamStats>();
+        return inbound_rtps.size() == 1u && inbound_rtps[0]->fec_ssrc == 0u &&
+               inbound_rtps[0]->fec_packets_received.value_or(0) > 0;
+      },
+      {.timeout = kDefaultTimeout}));
+  virtual_socket_server()->set_drop_probability(0.0);
+  virtual_socket_server()->set_delay_mean(0);
+  virtual_socket_server()->UpdateDelayDistribution();
+}
+
+// Verifies that unsignaled RTP packets arriving with SSRC 0 create a default
+// stream and transition cleanly when renegotiation later signals a=ssrc:0.
+TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
+       UnsignaledSsrcZeroTransitionsToSignaledSsrcZero) {
+  ASSERT_TRUE(CreatePeerConnectionWrappers());
+  ConnectFakeSignaling();
+  caller()->AddVideoTrack();
+  caller()->SetGeneratedSdpMunger(
+      [](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        for (ContentInfo& content : sdp->description()->contents()) {
+          for (StreamParams& stream :
+               content.media_description()->mutable_streams()) {
+            ReplaceFirstSsrc(stream, 0u);
+          }
+        }
+      });
+  // First negotiation hides the SSRC (keeping MSIDs so an unsignaled
+  // StreamParams is created) so packets with SSRC 0 arrive as an unsignaled
+  // stream.
+  callee()->SetReceivedSdpMunger(RemoveSsrcsAndKeepMsids);
+
+  caller()->CreateAndSetAndSignalOffer();
+  ASSERT_TRUE(WaitUntil([&] { return SignalingStateStable(); }));
+
+  MediaExpectations media_expectations;
+  media_expectations.CalleeExpectsSomeVideo();
+  ASSERT_TRUE(ExpectNewFrames(media_expectations));
+
+  ASSERT_THAT(callee()->pc()->GetReceivers(), SizeIs(1));
+  scoped_refptr<RtpReceiverInterface> receiver =
+      callee()->pc()->GetReceivers()[0];
+  EXPECT_TRUE(WaitUntil([&] {
+    return absl::c_any_of(receiver->GetSources(), [](const RtpSource& source) {
+      return source.source_type() == RtpSourceType::SSRC &&
+             source.source_id() == 0u;
+    });
+  }));
+
+  scoped_refptr<const RTCStatsReport> unsignaled_report =
+      callee()->NewGetStats(receiver, run_loop());
+  ASSERT_NE(unsignaled_report, nullptr);
+  auto unsignaled_inbound =
+      unsignaled_report->GetStatsOfType<RTCInboundRtpStreamStats>();
+  ASSERT_THAT(unsignaled_inbound, SizeIs(1));
+  EXPECT_EQ(unsignaled_inbound[0]->ssrc, 0u);
+
+  // Now allow a=ssrc:0 through to the callee and renegotiate.
+  callee()->SetReceivedSdpMunger(nullptr);
+  caller()->CreateAndSetAndSignalOffer();
+  ASSERT_TRUE(WaitUntil([&] { return SignalingStateStable(); }));
+
+  RtpParameters recv_params = receiver->GetParameters();
+  ASSERT_THAT(recv_params.encodings, SizeIs(1));
+  EXPECT_EQ(recv_params.encodings[0].ssrc, std::make_optional(0u));
+
+  ASSERT_TRUE(ExpectNewFrames(media_expectations));
+  scoped_refptr<const RTCStatsReport> signaled_report =
+      callee()->NewGetStats(receiver, run_loop());
+  ASSERT_NE(signaled_report, nullptr);
+  auto signaled_inbound =
+      signaled_report->GetStatsOfType<RTCInboundRtpStreamStats>();
+  ASSERT_THAT(signaled_inbound, SizeIs(1));
+  EXPECT_EQ(signaled_inbound[0]->ssrc, 0u);
+}
+
 }  // namespace
 
 }  // namespace webrtc
