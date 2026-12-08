@@ -18,7 +18,7 @@ group("sframe") {
     ":sframe_encryption_config",
     ":sframe_encryptor",
     ":sframe_media_decryptor_interface",
-    ":sframe_media_encryptor_interface",
+    ":sframe_media_encryptor_internal",
     ":synchronized_sframe_encryptor",
   ]
 }
@@ -39,19 +39,19 @@ rtc_library("sframe_context_factory") {
 rtc_source_set("sframe_encryption_config") {
   sources = [ "sframe_encryption_config.h" ]
   deps = [
-    ":sframe_media_encryptor_interface",
     "../../api:scoped_refptr",
+    "../../api:sframe_media_encryptor_interface",
     "../../api:sframe_types",
     "//third_party/abseil-cpp/absl/base:nullability",
   ]
 }
 
-rtc_library("sframe_media_encryptor_interface") {
-  visibility = [ "*" ]
-  sources = [ "sframe_media_encryptor_interface.h" ]
+rtc_library("sframe_media_encryptor_internal") {
+  visibility = [ ":*" ]
+  sources = [ "sframe_media_encryptor_internal.h" ]
   deps = [
-    "../../api:ref_count",
     "../../api:rtc_error",
+    "../../api:sframe_media_encryptor_interface",
   ]
 }
 
@@ -92,7 +92,7 @@ rtc_library("sframe_encryptor") {
   ]
   deps = [
     ":sframe_context_factory",
-    ":sframe_media_encryptor_interface",
+    ":sframe_media_encryptor_internal",
     "../../api:make_ref_counted",
     "../../api:rtc_error",
     "../../api:scoped_refptr",
@@ -112,7 +112,7 @@ rtc_library("synchronized_sframe_encryptor") {
   ]
   deps = [
     ":sframe_encryptor",
-    ":sframe_media_encryptor_interface",
+    ":sframe_media_encryptor_internal",
     "../../api:make_ref_counted",
     "../../api:rtc_error",
     "../../api:scoped_refptr",
@@ -185,7 +185,7 @@ rtc_library("sframe_encryptor_handle") {
     "sframe_encryptor_handle.h",
   ]
   deps = [
-    ":sframe_media_encryptor_interface",
+    ":sframe_media_encryptor_internal",
     "../../api:make_ref_counted",
     "../../api:rtc_error",
     "../../api:scoped_refptr",
@@ -217,7 +217,7 @@ if (rtc_include_tests) {
     testonly = true
     sources = [ "mock_sframe_media_encryptor.h" ]
     deps = [
-      ":sframe_media_encryptor_interface",
+      ":sframe_media_encryptor_internal",
       "../../api:rtc_error",
       "../../test:test_support",
     ]

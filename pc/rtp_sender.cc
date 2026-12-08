@@ -1418,9 +1418,10 @@ RtpSenderBase::CreateSframeEncryptorOrError(
     return error;
   }
 
-  SframeEncryptionConfig sframe_encryption_config{
-      .mode = options.mode,
-      .encryptor = SynchronizedSframeEncryptor::Create(options.cipher_suite)};
+  scoped_refptr<SynchronizedSframeEncryptor> encryptor =
+      SynchronizedSframeEncryptor::Create(options.cipher_suite);
+  SframeEncryptionConfig sframe_encryption_config{.mode = options.mode,
+                                                  .encryptor = encryptor};
 
   network_thread_->PostTask(
       SafeTask(network_safety_, [this, sframe_encryption_config]() mutable {
@@ -1433,8 +1434,7 @@ RtpSenderBase::CreateSframeEncryptorOrError(
       }));
 
   return scoped_refptr<SframeEncryptorInterface>(SframeEncryptorHandle::Create(
-      signaling_thread_, network_thread_,
-      std::move(sframe_encryption_config.encryptor)));
+      signaling_thread_, network_thread_, std::move(encryptor)));
 }
 
 LocalAudioSinkAdapter::LocalAudioSinkAdapter() : sink_(nullptr) {}

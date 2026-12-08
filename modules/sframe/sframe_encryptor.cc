@@ -83,7 +83,7 @@ RTCErrorOr<size_t> SframeEncryptor::Encrypt(
   return result.value().size();
 }
 
-size_t SframeEncryptor::GetMaxCiphertextByteSize(size_t frame_size) {
+size_t SframeEncryptor::GetMaxCiphertextByteSize(size_t frame_size) const {
   return frame_size + sframe::Context::max_overhead;
 }
 

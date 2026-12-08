@@ -16,12 +16,12 @@
 #include <span>
 
 #include "api/rtc_error.h"
-#include "modules/sframe/sframe_media_encryptor_interface.h"
+#include "modules/sframe/sframe_media_encryptor_internal.h"
 #include "test/gmock.h"
 
 namespace webrtc {
 
-class MockSframeMediaEncryptor : public SframeMediaEncryptorInterface {
+class MockSframeMediaEncryptor : public SframeMediaEncryptorInternal {
  public:
   MOCK_METHOD(RTCError,
               SetEncryptionKey,
@@ -36,7 +36,7 @@ class MockSframeMediaEncryptor : public SframeMediaEncryptorInterface {
   MOCK_METHOD(size_t,
               GetMaxCiphertextByteSize,
               (size_t frame_size),
-              (override));
+              (const, override));
 };
 
 }  // namespace webrtc

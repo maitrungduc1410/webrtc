@@ -21,7 +21,7 @@
 #include "api/rtc_error.h"
 #include "api/scoped_refptr.h"
 #include "api/sframe/sframe_types.h"
-#include "modules/sframe/sframe_media_encryptor_interface.h"
+#include "modules/sframe/sframe_media_encryptor_internal.h"
 #include "rtc_base/race_checker.h"
 #include "rtc_base/thread_annotations.h"
 
@@ -31,7 +31,7 @@ class Context;
 
 namespace webrtc {
 
-class SframeEncryptor : public SframeMediaEncryptorInterface {
+class SframeEncryptor : public SframeMediaEncryptorInternal {
  public:
   // Creates a new SframeEncryptor. This factory method never fails.
   static absl_nonnull scoped_refptr<SframeEncryptor> Create(
@@ -39,14 +39,14 @@ class SframeEncryptor : public SframeMediaEncryptorInterface {
 
   ~SframeEncryptor() override;
 
-  // SframeMediaEncryptorInterface implementation.
+  // SframeMediaEncryptorInternal implementation.
   RTCError SetEncryptionKey(uint64_t key_id,
                             std::span<const uint8_t> key_material) override;
   RTCErrorOr<size_t> Encrypt(std::span<const uint8_t> frame,
                              std::span<const uint8_t> additional_data,
                              std::span<uint8_t> encrypted_frame) override;
 
-  size_t GetMaxCiphertextByteSize(size_t frame_size) override;
+  size_t GetMaxCiphertextByteSize(size_t frame_size) const override;
 
  protected:
   explicit SframeEncryptor(SframeCipherSuite cipher_suite);

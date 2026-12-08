@@ -19,12 +19,12 @@
 #include "api/rtc_error.h"
 #include "api/scoped_refptr.h"
 #include "api/sframe/sframe_types.h"
-#include "modules/sframe/sframe_media_encryptor_interface.h"
+#include "modules/sframe/sframe_media_encryptor_internal.h"
 #include "rtc_base/synchronization/mutex.h"
 
 namespace webrtc {
 
-class SynchronizedSframeEncryptor : public SframeMediaEncryptorInterface {
+class SynchronizedSframeEncryptor : public SframeMediaEncryptorInternal {
  public:
   static absl_nonnull scoped_refptr<SynchronizedSframeEncryptor> Create(
       SframeCipherSuite cipher_suite);
@@ -36,7 +36,7 @@ class SynchronizedSframeEncryptor : public SframeMediaEncryptorInterface {
   RTCErrorOr<size_t> Encrypt(std::span<const uint8_t> frame,
                              std::span<const uint8_t> additional_data,
                              std::span<uint8_t> encrypted_frame) override;
-  size_t GetMaxCiphertextByteSize(size_t frame_size) override;
+  size_t GetMaxCiphertextByteSize(size_t frame_size) const override;
 
  protected:
   explicit SynchronizedSframeEncryptor(SframeCipherSuite cipher_suite);
@@ -44,7 +44,7 @@ class SynchronizedSframeEncryptor : public SframeMediaEncryptorInterface {
  private:
   // Serializes access to the state of `encryptor_`, which is not thread-safe.
   Mutex mutex_;
-  const scoped_refptr<SframeMediaEncryptorInterface> encryptor_;
+  const scoped_refptr<SframeMediaEncryptorInternal> encryptor_;
 };
 
 }  // namespace webrtc

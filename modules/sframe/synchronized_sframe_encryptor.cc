@@ -50,7 +50,7 @@ RTCErrorOr<size_t> SynchronizedSframeEncryptor::Encrypt(
 }
 
 size_t SynchronizedSframeEncryptor::GetMaxCiphertextByteSize(
-    size_t frame_size) {
+    size_t frame_size) const {
   // Doesn't touch any mutable state, so no need to lock.
   return encryptor_->GetMaxCiphertextByteSize(frame_size);
 }

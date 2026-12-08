@@ -21,7 +21,7 @@
 #include "api/sframe/sframe_types.h"
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/task_queue/task_queue_base.h"
-#include "modules/sframe/sframe_media_encryptor_interface.h"
+#include "modules/sframe/sframe_media_encryptor_internal.h"
 
 namespace webrtc {
 
@@ -35,7 +35,7 @@ class SframeEncryptorHandle : public SframeEncryptorInterface {
   static absl_nonnull scoped_refptr<SframeEncryptorHandle> Create(
       TaskQueueBase* absl_nonnull callback_queue,
       TaskQueueBase* absl_nonnull encryptor_queue,
-      absl_nonnull scoped_refptr<SframeMediaEncryptorInterface> encryptor);
+      absl_nonnull scoped_refptr<SframeMediaEncryptorInternal> encryptor);
 
   // Must be destroyed on `callback_queue`. Key updates that are still pending
   // are applied, but their callbacks are dropped.
@@ -54,7 +54,7 @@ class SframeEncryptorHandle : public SframeEncryptorInterface {
   SframeEncryptorHandle(
       TaskQueueBase* absl_nonnull callback_queue,
       TaskQueueBase* absl_nonnull encryptor_queue,
-      absl_nonnull scoped_refptr<SframeMediaEncryptorInterface> encryptor);
+      absl_nonnull scoped_refptr<SframeMediaEncryptorInternal> encryptor);
 
  private:
   TaskQueueBase& callback_queue_;
@@ -63,7 +63,7 @@ class SframeEncryptorHandle : public SframeEncryptorInterface {
   // Alive until the handle is destroyed; no callback runs after that.
   const absl_nonnull scoped_refptr<PendingTaskSafetyFlag> callback_safety_;
 
-  const absl_nonnull scoped_refptr<SframeMediaEncryptorInterface> encryptor_;
+  const absl_nonnull scoped_refptr<SframeMediaEncryptorInternal> encryptor_;
 };
 
 }  // namespace webrtc

@@ -22,7 +22,7 @@
 #include "api/sframe/sframe_types.h"
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/task_queue/task_queue_base.h"
-#include "modules/sframe/sframe_media_encryptor_interface.h"
+#include "modules/sframe/sframe_media_encryptor_internal.h"
 #include "rtc_base/buffer.h"
 #include "rtc_base/checks.h"
 
@@ -31,7 +31,7 @@ namespace webrtc {
 scoped_refptr<SframeEncryptorHandle> SframeEncryptorHandle::Create(
     TaskQueueBase* absl_nonnull callback_queue,
     TaskQueueBase* absl_nonnull encryptor_queue,
-    absl_nonnull scoped_refptr<SframeMediaEncryptorInterface> encryptor) {
+    absl_nonnull scoped_refptr<SframeMediaEncryptorInternal> encryptor) {
   return make_ref_counted<SframeEncryptorHandle>(
       callback_queue, encryptor_queue, std::move(encryptor));
 }
@@ -39,7 +39,7 @@ scoped_refptr<SframeEncryptorHandle> SframeEncryptorHandle::Create(
 SframeEncryptorHandle::SframeEncryptorHandle(
     TaskQueueBase* absl_nonnull callback_queue,
     TaskQueueBase* absl_nonnull encryptor_queue,
-    absl_nonnull scoped_refptr<SframeMediaEncryptorInterface> encryptor)
+    absl_nonnull scoped_refptr<SframeMediaEncryptorInternal> encryptor)
     : callback_queue_(*callback_queue),
       encryptor_queue_(*encryptor_queue),
       callback_safety_(
@@ -65,7 +65,7 @@ void SframeEncryptorHandle::SetEncryptionKey(
   // requested. The task holds its own reference to the encryptor, so the handle
   // may go away in the meantime.
   ZeroOnFreeBuffer<uint8_t> key(key_material.data(), key_material.size());
-  scoped_refptr<SframeMediaEncryptorInterface> encryptor = encryptor_;
+  scoped_refptr<SframeMediaEncryptorInternal> encryptor = encryptor_;
   TaskQueueBase* callback_queue = &callback_queue_;
   scoped_refptr<PendingTaskSafetyFlag> callback_safety = callback_safety_;
 
