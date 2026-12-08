@@ -74,7 +74,6 @@ AudioIngress::AudioIngress(const Environment& env,
                            scoped_refptr<AudioDecoderFactory> decoder_factory)
     : env_(env),
       playing_(false),
-      remote_ssrc_(0),
       first_rtp_timestamp_(-1),
       rtp_receive_statistics_(receive_statistics),
       rtp_rtcp_(rtp_rtcp),
@@ -178,6 +177,7 @@ void AudioIngress::ReceivedRTPPacket(std::span<const uint8_t> rtp_packet) {
   rtp_packet_received.Parse(rtp_packet.data(), rtp_packet.size());
 
   // Set payload type's sampling rate before we feed it into ReceiveStatistics.
+  bool remote_ssrc_changed = false;
   {
     MutexLock lock(&lock_);
     const auto& it =
@@ -192,12 +192,16 @@ void AudioIngress::ReceivedRTPPacket(std::span<const uint8_t> rtp_packet) {
       return;
     }
     rtp_packet_received.set_payload_type_frequency(it->second);
+
+    // Track current remote SSRC.
+    if (remote_ssrc_ != rtp_packet_received.Ssrc()) {
+      remote_ssrc_ = rtp_packet_received.Ssrc();
+      remote_ssrc_changed = true;
+    }
   }
 
-  // Track current remote SSRC.
-  if (rtp_packet_received.Ssrc() != remote_ssrc_) {
+  if (remote_ssrc_changed) {
     rtp_rtcp_->SetRemoteSSRC(rtp_packet_received.Ssrc());
-    remote_ssrc_.store(rtp_packet_received.Ssrc());
   }
 
   rtp_receive_statistics_->OnRtpPacket(rtp_packet_received);
@@ -242,9 +246,16 @@ void AudioIngress::ReceivedRTCPPacket(std::span<const uint8_t> rtcp_packet) {
 
     // If we don't have remote ssrc at this point, it's likely that remote
     // endpoint is receive-only or it could have restarted the media.
-    if (sender_ssrc != remote_ssrc_) {
+    bool remote_ssrc_changed = false;
+    {
+      MutexLock lock(&lock_);
+      if (remote_ssrc_ != sender_ssrc) {
+        remote_ssrc_ = sender_ssrc;
+        remote_ssrc_changed = true;
+      }
+    }
+    if (remote_ssrc_changed) {
       rtp_rtcp_->SetRemoteSSRC(sender_ssrc);
-      remote_ssrc_.store(sender_ssrc);
     }
   }
 
@@ -289,14 +300,23 @@ ChannelStatistics AudioIngress::GetChannelStatistics() {
     }
   }
 
+  std::optional<uint32_t> remote_ssrc;
+  {
+    MutexLock lock(&lock_);
+    remote_ssrc = remote_ssrc_;
+  }
+  if (!remote_ssrc.has_value()) {
+    return channel_stats;
+  }
+
   StreamStatistician* statistician =
-      rtp_receive_statistics_->GetStatistician(remote_ssrc_);
+      rtp_receive_statistics_->GetStatistician(*remote_ssrc);
   if (statistician) {
     RtpReceiveStats stats = statistician->GetStats();
     channel_stats.packets_lost = stats.packets_lost;
     channel_stats.packets_received = stats.packet_counter.packets;
     channel_stats.bytes_received = stats.packet_counter.payload_bytes;
-    channel_stats.remote_ssrc = remote_ssrc_;
+    channel_stats.remote_ssrc = *remote_ssrc;
     if (clockrate_hz > 0) {
       channel_stats.jitter = static_cast<double>(stats.jitter) / clockrate_hz;
     }
@@ -307,7 +327,7 @@ ChannelStatistics AudioIngress::GetChannelStatistics() {
       rtp_rtcp_->GetLatestReportBlockData();
   for (const ReportBlockData& rtcp_report : report_data) {
     if (rtp_rtcp_->SSRC() != rtcp_report.source_ssrc() ||
-        remote_ssrc_ != rtcp_report.sender_ssrc()) {
+        *remote_ssrc != rtcp_report.sender_ssrc()) {
       continue;
     }
     RemoteRtcpStatistics remote_stat;
@@ -325,7 +345,7 @@ ChannelStatistics AudioIngress::GetChannelStatistics() {
 
     // Receive only channel won't send any RTP packets.
     if (!channel_stats.remote_ssrc.has_value()) {
-      channel_stats.remote_ssrc = remote_ssrc_;
+      channel_stats.remote_ssrc = *remote_ssrc;
     }
     break;
   }

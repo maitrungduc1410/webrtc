@@ -93,7 +93,12 @@ class AudioIngress : public AudioMixer::Source {
   AudioMixer::Source::AudioFrameInfo GetAudioFrameWithInfo(
       int sampling_rate,
       AudioFrame* audio_frame) override;
-  int Ssrc() const override { return dchecked_cast<int>(remote_ssrc_.load()); }
+  int Ssrc() const override {
+    MutexLock lock(&lock_);
+    // Missing `remote_ssrc_` is converted to 0 for legacy reasons
+    // (`AudioMixer::Source::Ssrc()` returns `int`).
+    return dchecked_cast<int>(remote_ssrc_.value_or(0));
+  }
   int PreferredSampleRate() const override {
     MutexLock lock(&neteq_mutex_);
     std::optional<NetEq::DecoderFormat> decoder =
@@ -114,9 +119,6 @@ class AudioIngress : public AudioMixer::Source {
   // producing no data to output device.
   std::atomic<bool> playing_;
 
-  // Currently active remote ssrc from remote media endpoint.
-  std::atomic<uint32_t> remote_ssrc_;
-
   // The first rtp timestamp of the output audio frame that is used to
   // calculate elapsed time for subsequent audio frames.
   std::atomic<int64_t> first_rtp_timestamp_;
@@ -133,7 +135,10 @@ class AudioIngress : public AudioMixer::Source {
   // Synchronization is handled internally by voe::AudioLevel.
   voe::AudioLevel output_audio_level_;
 
-  Mutex lock_;
+  mutable Mutex lock_;
+
+  // Currently active remote ssrc from remote media endpoint.
+  std::optional<uint32_t> remote_ssrc_ RTC_GUARDED_BY(lock_);
 
   RemoteNtpTimeEstimator ntp_estimator_ RTC_GUARDED_BY(lock_);
 

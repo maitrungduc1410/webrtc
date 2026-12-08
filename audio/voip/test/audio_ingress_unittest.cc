@@ -10,6 +10,7 @@
 
 #include "audio/voip/audio_ingress.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -28,9 +29,12 @@
 #include "api/scoped_refptr.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
+#include "api/voip/voip_statistics.h"
 #include "audio/voip/audio_egress.h"
 #include "modules/audio_mixer/sine_wave_generator.h"
 #include "modules/rtp_rtcp/include/receive_statistics.h"
+#include "modules/rtp_rtcp/source/rtcp_packet/sender_report.h"
+#include "modules/rtp_rtcp/source/rtp_packet.h"
 #include "modules/rtp_rtcp/source/rtp_rtcp_impl2.h"
 #include "modules/rtp_rtcp/source/rtp_rtcp_interface.h"
 #include "rtc_base/event.h"
@@ -242,6 +246,49 @@ TEST_F(AudioIngressTest, GetMutedAudioFrameAfterRtpReceivedAndStopPlay) {
   // Now we should still see valid speech output level as StopPlay won't affect
   // the measurement.
   EXPECT_EQ(ingress_->GetOutputAudioLevel(), kAudioLevel);
+}
+
+TEST_F(AudioIngressTest, HandlesRemoteSsrcZeroRtpAndRtcp) {
+  EXPECT_FALSE(ingress_->GetChannelStatistics().remote_ssrc.has_value());
+
+  // Receiving an RTP packet with SSRC 0 must configure remote SSRC 0 on
+  // `rtp_rtcp_` and populate channel statistics for SSRC 0.
+  RtpPacket rtp_packet;
+  rtp_packet.SetPayloadType(0);
+  rtp_packet.SetSequenceNumber(1);
+  rtp_packet.SetTimestamp(160);
+  rtp_packet.SetSsrc(0);
+  std::array<uint8_t, 160> payload{};
+  rtp_packet.SetPayload(payload);
+  ingress_->ReceivedRTPPacket(rtp_packet.Buffer());
+
+  ChannelStatistics stats = ingress_->GetChannelStatistics();
+  EXPECT_EQ(stats.remote_ssrc, 0u);
+  EXPECT_EQ(stats.packets_received, 1u);
+
+  // Subsequent Sender Report from SSRC 0 must be accepted by `rtp_rtcp_`.
+  rtcp::SenderReport sr;
+  sr.SetSenderSsrc(0);
+  sr.SetPacketCount(1);
+  sr.SetOctetCount(160);
+  ingress_->ReceivedRTCPPacket(sr.Build());
+  ASSERT_TRUE(rtp_rtcp_->GetSenderReportStats().has_value());
+  EXPECT_EQ(rtp_rtcp_->GetSenderReportStats()->packets_sent, 1u);
+}
+
+TEST_F(AudioIngressTest, HandlesRemoteSsrcZeroRtcpBeforeRtp) {
+  EXPECT_FALSE(ingress_->GetChannelStatistics().remote_ssrc.has_value());
+  EXPECT_FALSE(rtp_rtcp_->GetSenderReportStats().has_value());
+
+  // Receiving a Sender Report with sender SSRC 0 before any RTP packet must
+  // configure remote SSRC 0 on `rtp_rtcp_` so the SR is accepted.
+  rtcp::SenderReport sr;
+  sr.SetSenderSsrc(0);
+  sr.SetPacketCount(3);
+  sr.SetOctetCount(480);
+  ingress_->ReceivedRTCPPacket(sr.Build());
+  ASSERT_TRUE(rtp_rtcp_->GetSenderReportStats().has_value());
+  EXPECT_EQ(rtp_rtcp_->GetSenderReportStats()->packets_sent, 3u);
 }
 
 TEST(AudioIngressConfigTest, UsesFieldTrialConfig) {
