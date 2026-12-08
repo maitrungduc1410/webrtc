@@ -22,6 +22,18 @@ agentic_review {
     rules: "knowledge_base/rules/general/no-legacy-sigslot.md"
     rules: "knowledge_base/rules/general/prefer-constexpr-absl-string-view-for-string-constants.md"
     rules: "knowledge_base/rules/general/ref-counted-base-for-concrete-classes.md"
+    rules: "knowledge_base/rules/general/annotate-mutable-members-with-rtc-guarded-by.md"
+    rules: "knowledge_base/rules/general/annotate-sequence-checker-with-rtc-no-unique-address.md"
+    rules: "knowledge_base/rules/general/assert-invariants-with-rtc-check-over-fallback.md"
+    rules: "knowledge_base/rules/general/avoid-fixed-or-deprecated-field-trial-parameters.md"
+    rules: "knowledge_base/rules/general/avoid-nesting-rtc-log-error-in-arguments.md"
+    rules: "knowledge_base/rules/general/cache-clock-current-time-locally.md"
+    rules: "knowledge_base/rules/general/clean-up-dead-code-when-removing-field-trials.md"
+    rules: "knowledge_base/rules/general/export-companion-interfaces-with-rtc-export.md"
+    rules: "knowledge_base/rules/general/gate-risky-behavior-behind-field-trial.md"
+    rules: "knowledge_base/rules/general/guard-debug-only-code-with-rtc-dcheck-is-on.md"
+    rules: "knowledge_base/rules/general/guard-expensive-logging-with-rtc-log-check-level.md"
+    rules: "knowledge_base/rules/general/use-wraparound-helpers-for-rtp-timestamps-and-sequence-numbers.md"
   }
   capability_groups {
     path_expression: "(?:.*/)?[^/]*\\.(?:c|cc|cpp|h|hpp|mm)"

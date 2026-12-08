@@ -58,4 +58,9 @@ agentic_review {
     path_expression: "sdk/objc/(?:.*/)?[^/]*\\.(?:cc|cpp|h|hpp|m|mm)"
     rules: "knowledge_base/rules/sdk/separate-objc-import-and-include-directives.md"
   }
+  capability_groups {
+    path_expression: "examples/objc/(?:.*/)?[^/]*\\.(?:m|mm)"
+    path_expression: "sdk/objc/(?:.*/)?[^/]*\\.(?:m|mm)"
+    rules: "knowledge_base/rules/sdk/objc-preallocate-nsmutablearray-capacity.md"
+  }
 }
