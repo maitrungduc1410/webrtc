@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include "api/sequence_checker.h"
 #include "modules/rtp_rtcp/include/rtp_rtcp_defines.h"
@@ -116,6 +117,43 @@ TEST_F(ReceiverTest, ReceivesRtxPacket) {
                   // This _should have been_ != `kRtxPayloadType`, but due to
                   // our noop mapping it is not.
                   Property(&RtpPacketReceived::PayloadType, kRtxPayloadType))));
+  InsertPacket({.rtp_packet = rtp_packet, .has_rtx_osn = true});
+}
+
+TEST_F(ReceiverTest, ReceivesVideoPacketWithSsrcZeroAndNoRtx) {
+  SendTask([this]() {
+    RTC_DCHECK_RUN_ON(queue_ptr_);
+    receiver_ = std::make_unique<Receiver>(env_, /*ssrc=*/0,
+                                           /*rtx_ssrc=*/std::nullopt,
+                                           &received_rtp_packet_cb_);
+  });
+
+  RtpPacketReceived rtp_packet(/*rtp_header_extension_map=*/nullptr);
+  rtp_packet.SetSsrc(0);
+
+  EXPECT_CALL(received_rtp_packet_cb_,
+              OnReceivedRtpPacket(Property(&RtpPacketReceived::Ssrc, Eq(0u))));
+  InsertPacket({.rtp_packet = rtp_packet});
+}
+
+TEST_F(ReceiverTest, ReceivesRtxPacketWithRtxSsrcZero) {
+  SendTask([this]() {
+    RTC_DCHECK_RUN_ON(queue_ptr_);
+    receiver_ = std::make_unique<Receiver>(env_, kSsrc, /*rtx_ssrc=*/0,
+                                           &received_rtp_packet_cb_);
+  });
+
+  RtpPacketReceived rtp_packet(/*rtp_header_extension_map=*/nullptr);
+  rtp_packet.SetPayloadType(kRtxPayloadType);
+  rtp_packet.SetSsrc(0);
+  uint8_t* payload = rtp_packet.AllocatePayload(kRtxHeaderSize);
+  payload[0] = 0xab;
+  payload[1] = 0xcd;
+
+  EXPECT_CALL(received_rtp_packet_cb_,
+              OnReceivedRtpPacket(AllOf(
+                  Property(&RtpPacketReceived::Ssrc, Eq(kSsrc)),
+                  Property(&RtpPacketReceived::SequenceNumber, Eq(0xabcd)))));
   InsertPacket({.rtp_packet = rtp_packet, .has_rtx_osn = true});
 }
 

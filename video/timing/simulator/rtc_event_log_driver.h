@@ -80,10 +80,10 @@ class RtcEventLogDriver {
 
   // Factory that creates a stream given the environment and the stream SSRCs.
   using StreamInterfaceFactory =
-      absl::AnyInvocable<std::unique_ptr<StreamInterface>(const Environment&,
-                                                          /*ssrc=*/uint32_t,
-                                                          /*rtx_ssrc=*/uint32_t)
-                             const>;
+      absl::AnyInvocable<std::unique_ptr<StreamInterface>(
+          const Environment&,
+          /*ssrc=*/uint32_t,
+          /*rtx_ssrc=*/std::optional<uint32_t>) const>;
 
   // Slack added after final event, in order to catch any straggling frames.
   static constexpr TimeDelta kShutdownAdvanceTimeSlack = TimeDelta::Millis(100);

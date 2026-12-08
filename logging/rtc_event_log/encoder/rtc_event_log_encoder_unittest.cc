@@ -18,6 +18,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -51,6 +52,7 @@
 #include "logging/rtc_event_log/events/rtc_event_video_send_stream_config.h"
 #include "logging/rtc_event_log/rtc_event_log_parser.h"
 #include "logging/rtc_event_log/rtc_event_log_unittest_helper.h"
+#include "logging/rtc_event_log/rtc_stream_config.h"
 #include "modules/audio_coding/audio_network_adaptor/include/audio_network_adaptor_config.h"
 #include "modules/rtp_rtcp/include/rtp_header_extension_map.h"
 #include "modules/rtp_rtcp/include/rtp_rtcp_defines.h"
@@ -1340,6 +1342,93 @@ TEST_P(RtcEventLogEncoderTest, RtcEventVideoSendStreamConfig) {
 
   ASSERT_EQ(video_send_configs.size(), 1u);
   verifier_.VerifyLoggedVideoSendConfig(*event, video_send_configs[0]);
+}
+
+TEST_P(RtcEventLogEncoderTest, RtcEventVideoStreamConfigOptionalAndZeroRtx) {
+  // First verify that configs with unset rtx_ssrc (std::nullopt) do not
+  // pollute incoming_rtx_ssrcs() / outgoing_rtx_ssrcs() with 0.
+  {
+    std::unique_ptr<RtcEventLogEncoder> encoder = CreateEncoder();
+
+    auto recv_no_rtx_ssrc_zero = std::make_unique<rtclog::StreamConfig>();
+    recv_no_rtx_ssrc_zero->remote_ssrc = 0;
+    recv_no_rtx_ssrc_zero->local_ssrc = 1;
+    recv_no_rtx_ssrc_zero->rtx_ssrc = std::nullopt;
+    history_.push_back(std::make_unique<RtcEventVideoReceiveStreamConfig>(
+        std::move(recv_no_rtx_ssrc_zero)));
+
+    auto recv_no_rtx_nonzero = std::make_unique<rtclog::StreamConfig>();
+    recv_no_rtx_nonzero->remote_ssrc = 10;
+    recv_no_rtx_nonzero->local_ssrc = 11;
+    recv_no_rtx_nonzero->rtx_ssrc = std::nullopt;
+    history_.push_back(std::make_unique<RtcEventVideoReceiveStreamConfig>(
+        std::move(recv_no_rtx_nonzero)));
+
+    auto send_no_rtx_ssrc_zero = std::make_unique<rtclog::StreamConfig>();
+    send_no_rtx_ssrc_zero->local_ssrc = 0;
+    send_no_rtx_ssrc_zero->rtx_ssrc = std::nullopt;
+    history_.push_back(std::make_unique<RtcEventVideoSendStreamConfig>(
+        std::move(send_no_rtx_ssrc_zero)));
+
+    auto send_no_rtx_nonzero = std::make_unique<rtclog::StreamConfig>();
+    send_no_rtx_nonzero->local_ssrc = 20;
+    send_no_rtx_nonzero->rtx_ssrc = std::nullopt;
+    history_.push_back(std::make_unique<RtcEventVideoSendStreamConfig>(
+        std::move(send_no_rtx_nonzero)));
+
+    encoded_ += encoder->EncodeBatch(history_.begin(), history_.end());
+    ParsedRtcEventLog parsed_no_rtx;
+    ASSERT_TRUE(parsed_no_rtx.ParseString(encoded_).ok());
+
+    ASSERT_EQ(parsed_no_rtx.video_recv_configs().size(), 2u);
+    EXPECT_EQ(parsed_no_rtx.video_recv_configs()[0].config.remote_ssrc, 0u);
+    EXPECT_EQ(parsed_no_rtx.video_recv_configs()[0].config.rtx_ssrc,
+              std::nullopt);
+    EXPECT_EQ(parsed_no_rtx.video_recv_configs()[1].config.remote_ssrc, 10u);
+    EXPECT_EQ(parsed_no_rtx.video_recv_configs()[1].config.rtx_ssrc,
+              std::nullopt);
+    EXPECT_FALSE(parsed_no_rtx.incoming_rtx_ssrcs().contains(0u));
+
+    ASSERT_EQ(parsed_no_rtx.video_send_configs().size(), 2u);
+    EXPECT_EQ(parsed_no_rtx.video_send_configs()[0].config.local_ssrc, 0u);
+    EXPECT_EQ(parsed_no_rtx.video_send_configs()[0].config.rtx_ssrc,
+              std::nullopt);
+    EXPECT_EQ(parsed_no_rtx.video_send_configs()[1].config.local_ssrc, 20u);
+    EXPECT_EQ(parsed_no_rtx.video_send_configs()[1].config.rtx_ssrc,
+              std::nullopt);
+    EXPECT_FALSE(parsed_no_rtx.outgoing_rtx_ssrcs().contains(0u));
+  }
+
+  // Next verify that explicit rtx_ssrc = 0 round-trips and is registered in
+  // incoming_rtx_ssrcs() / outgoing_rtx_ssrcs().
+  history_.clear();
+  std::unique_ptr<RtcEventLogEncoder> encoder = CreateEncoder();
+
+  auto recv_zero_rtx = std::make_unique<rtclog::StreamConfig>();
+  recv_zero_rtx->remote_ssrc = 2;
+  recv_zero_rtx->local_ssrc = 3;
+  recv_zero_rtx->rtx_ssrc = 0;
+  history_.push_back(std::make_unique<RtcEventVideoReceiveStreamConfig>(
+      std::move(recv_zero_rtx)));
+
+  auto send_zero_rtx = std::make_unique<rtclog::StreamConfig>();
+  send_zero_rtx->local_ssrc = 4;
+  send_zero_rtx->rtx_ssrc = 0;
+  history_.push_back(std::make_unique<RtcEventVideoSendStreamConfig>(
+      std::move(send_zero_rtx)));
+
+  encoded_ += encoder->EncodeBatch(history_.begin(), history_.end());
+  ASSERT_TRUE(parsed_log_.ParseString(encoded_).ok());
+
+  ASSERT_EQ(parsed_log_.video_recv_configs().size(), 1u);
+  EXPECT_EQ(parsed_log_.video_recv_configs()[0].config.remote_ssrc, 2u);
+  EXPECT_EQ(parsed_log_.video_recv_configs()[0].config.rtx_ssrc, 0u);
+  EXPECT_TRUE(parsed_log_.incoming_rtx_ssrcs().contains(0u));
+
+  ASSERT_EQ(parsed_log_.video_send_configs().size(), 1u);
+  EXPECT_EQ(parsed_log_.video_send_configs()[0].config.local_ssrc, 4u);
+  EXPECT_EQ(parsed_log_.video_send_configs()[0].config.rtx_ssrc, 0u);
+  EXPECT_TRUE(parsed_log_.outgoing_rtx_ssrcs().contains(0u));
 }
 
 INSTANTIATE_TEST_SUITE_P(

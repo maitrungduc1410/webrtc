@@ -45,9 +45,7 @@ class DecodableFrameCollector : public AssemblerEvents,
                                 public DecodabilityTrackerEvents {
  public:
   DecodableFrameCollector(const Environment& env, uint32_t ssrc)
-      : env_(env), ssrc_(ssrc) {
-    RTC_DCHECK_NE(ssrc_, 0);
-  }
+      : env_(env), ssrc_(ssrc) {}
   ~DecodableFrameCollector() override { RTC_DCHECK_RUN_ON(&sequence_checker_); }
 
   DecodableFrameCollector(const DecodableFrameCollector&) = delete;
@@ -127,11 +125,11 @@ class DecodableFrameCollector : public AssemblerEvents,
 // is called (at the end of simulation).
 class DecodabilitySimulatorStream : public RtcEventLogDriver::StreamInterface {
  public:
-  DecodabilitySimulatorStream(const Environment& env,
-                              uint32_t ssrc,
-                              uint32_t rtx_ssrc,
-                              DecodabilitySimulator::Results* absl_nonnull
-                                  results)
+  DecodabilitySimulatorStream(
+      const Environment& env,
+      uint32_t ssrc,
+      std::optional<uint32_t> rtx_ssrc,
+      DecodabilitySimulator::Results* absl_nonnull results)
       : collector_(env, ssrc),
         tracker_(env, DecodabilityTracker::Config{.ssrc = ssrc}, &collector_),
         assembler_(env, ssrc, &collector_, &tracker_),
@@ -160,7 +158,6 @@ class DecodabilitySimulatorStream : public RtcEventLogDriver::StreamInterface {
     RTC_DCHECK_RUN_ON(&sequence_checker_);
     DecodabilitySimulator::Stream stream = collector_.GetStream();
     if (!stream.IsEmpty()) {
-      RTC_DCHECK_NE(stream.ssrc, 0u);
       results_.streams.push_back(std::move(stream));
     }
   }
@@ -188,7 +185,7 @@ DecodabilitySimulator::Results DecodabilitySimulator::Simulate(
 
   // Simulation.
   auto stream_factory = [&results](const Environment& env, uint32_t ssrc,
-                                   uint32_t rtx_ssrc) {
+                                   std::optional<uint32_t> rtx_ssrc) {
     return std::make_unique<DecodabilitySimulatorStream>(env, ssrc, rtx_ssrc,
                                                          &results);
   };

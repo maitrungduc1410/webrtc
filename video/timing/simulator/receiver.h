@@ -12,6 +12,7 @@
 #define VIDEO_TIMING_SIMULATOR_RECEIVER_H_
 
 #include <cstdint>
+#include <optional>
 
 #include "absl/base/nullability.h"
 #include "api/environment/environment.h"
@@ -38,7 +39,7 @@ class Receiver {
  public:
   Receiver(const Environment& env,
            uint32_t ssrc,
-           uint32_t rtx_ssrc,
+           std::optional<uint32_t> rtx_ssrc,
            ReceivedRtpPacketCallback* absl_nonnull received_rtp_packet_cb);
   ~Receiver();
 
@@ -72,7 +73,7 @@ class Receiver {
 
   // Config.
   const uint32_t ssrc_;
-  const uint32_t rtx_ssrc_;
+  const std::optional<uint32_t> rtx_ssrc_;
 
   // Worker objects.
   Adapter adapter_ RTC_GUARDED_BY(sequence_checker_);

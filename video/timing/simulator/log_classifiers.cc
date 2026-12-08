@@ -39,7 +39,10 @@ std::optional<RtxOsnLoggingStatus> GetRtxOsnLoggingStatus(
     if (!parsed_log.incoming_rtx_ssrcs().contains(stream.ssrc)) {
       continue;
     }
-    // Skip "unset rtx_ssrc" streams.
+    // Preserve backward compatibility with historical v2 logs where unset
+    // `rtx_ssrc` was unconditionally serialized as 0 on the wire.
+    // TODO(bugs.webrtc.org/42233839): Remove once pre-existing v2 logs are no
+    // longer relevant.
     if (stream.ssrc == 0) {
       continue;
     }

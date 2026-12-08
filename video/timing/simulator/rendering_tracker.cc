@@ -81,7 +81,6 @@ RenderingTracker::RenderingTracker(const Environment& env,
       decoded_frame_id_cb_(nullptr) {
   RTC_DCHECK_RUN_ON(&sequence_checker_);
   // Validation.
-  RTC_DCHECK_NE(config.ssrc, 0u);
   RTC_DCHECK(config.render_delay.IsFinite());
   // Setup.
   ResetVideoStreamBufferControllerObserverStats();

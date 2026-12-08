@@ -41,8 +41,6 @@ DecodabilityTracker::DecodabilityTracker(const Environment& env,
       observer_(*observer),
       decoded_frame_id_cb_(nullptr) {
   RTC_DCHECK_RUN_ON(&sequence_checker_);
-  // Validation.
-  RTC_DCHECK_NE(config.ssrc, 0u);
 }
 
 DecodabilityTracker::~DecodabilityTracker() {

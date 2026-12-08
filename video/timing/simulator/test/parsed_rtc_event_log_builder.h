@@ -44,7 +44,7 @@ class ParsedRtcEventLogBuilder {
 
   // Log specific events to the log.
   // Should not be called after a call to `Build`.
-  void LogVideoRecvConfig(uint32_t ssrc, uint32_t rtx_ssrc);
+  void LogVideoRecvConfig(uint32_t ssrc, std::optional<uint32_t> rtx_ssrc);
   void LogRtpPacketIncoming(
       uint32_t ssrc,
       std::optional<uint16_t> rtx_original_sequence_number = std::nullopt);

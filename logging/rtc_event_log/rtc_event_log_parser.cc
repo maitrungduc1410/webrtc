@@ -131,8 +131,8 @@ void AddRecvStreamInfos(std::map<uint32_t, MediaStreamInfo>* streams,
                         LoggedMediaType media_type) {
   for (auto& conf : configs) {
     streams->insert({conf.config.remote_ssrc, {media_type, false}});
-    if (conf.config.rtx_ssrc != 0)
-      streams->insert({conf.config.rtx_ssrc, {media_type, true}});
+    if (conf.config.rtx_ssrc.has_value())
+      streams->insert({*conf.config.rtx_ssrc, {media_type, true}});
   }
 }
 template <typename Iterable>
@@ -141,8 +141,8 @@ void AddSendStreamInfos(std::map<uint32_t, MediaStreamInfo>* streams,
                         LoggedMediaType media_type) {
   for (auto& conf : configs) {
     streams->insert({conf.config.local_ssrc, {media_type, false}});
-    if (conf.config.rtx_ssrc != 0)
-      streams->insert({conf.config.rtx_ssrc, {media_type, true}});
+    if (conf.config.rtx_ssrc.has_value())
+      streams->insert({*conf.config.rtx_ssrc, {media_type, true}});
   }
 }
 struct OverheadChangeEvent {
@@ -1294,13 +1294,17 @@ ParsedRtcEventLog::ParseStatus ParsedRtcEventLog::ParseStream(
   // Cache the configured SSRCs.
   for (const auto& video_recv_config : video_recv_configs()) {
     incoming_video_ssrcs_.insert(video_recv_config.config.remote_ssrc);
-    incoming_video_ssrcs_.insert(video_recv_config.config.rtx_ssrc);
-    incoming_rtx_ssrcs_.insert(video_recv_config.config.rtx_ssrc);
+    if (video_recv_config.config.rtx_ssrc.has_value()) {
+      incoming_video_ssrcs_.insert(*video_recv_config.config.rtx_ssrc);
+      incoming_rtx_ssrcs_.insert(*video_recv_config.config.rtx_ssrc);
+    }
   }
   for (const auto& video_send_config : video_send_configs()) {
     outgoing_video_ssrcs_.insert(video_send_config.config.local_ssrc);
-    outgoing_video_ssrcs_.insert(video_send_config.config.rtx_ssrc);
-    outgoing_rtx_ssrcs_.insert(video_send_config.config.rtx_ssrc);
+    if (video_send_config.config.rtx_ssrc.has_value()) {
+      outgoing_video_ssrcs_.insert(*video_send_config.config.rtx_ssrc);
+      outgoing_rtx_ssrcs_.insert(*video_send_config.config.rtx_ssrc);
+    }
   }
   for (const auto& audio_recv_config : audio_recv_configs()) {
     incoming_audio_ssrcs_.insert(audio_recv_config.config.remote_ssrc);
@@ -1711,8 +1715,10 @@ ParsedRtcEventLog::ParseStatus ParsedRtcEventLog::StoreParsedLegacyEvent(
                                        config.value());
       incoming_rtp_extensions_maps_[config.value().remote_ssrc] =
           RtpHeaderExtensionMap(config.value().rtp_extensions);
-      incoming_rtp_extensions_maps_[config.value().rtx_ssrc] =
-          RtpHeaderExtensionMap(config.value().rtp_extensions);
+      if (config.value().rtx_ssrc.has_value()) {
+        incoming_rtp_extensions_maps_[*config.value().rtx_ssrc] =
+            RtpHeaderExtensionMap(config.value().rtp_extensions);
+      }
       break;
     }
     case rtclog::Event::VIDEO_SENDER_CONFIG_EVENT: {
@@ -1726,8 +1732,10 @@ ParsedRtcEventLog::ParseStatus ParsedRtcEventLog::StoreParsedLegacyEvent(
                                        config.value());
       outgoing_rtp_extensions_maps_[config.value().local_ssrc] =
           RtpHeaderExtensionMap(config.value().rtp_extensions);
-      outgoing_rtp_extensions_maps_[config.value().rtx_ssrc] =
-          RtpHeaderExtensionMap(config.value().rtp_extensions);
+      if (config.value().rtx_ssrc.has_value()) {
+        outgoing_rtp_extensions_maps_[*config.value().rtx_ssrc] =
+            RtpHeaderExtensionMap(config.value().rtp_extensions);
+      }
       break;
     }
     case rtclog::Event::AUDIO_RECEIVER_CONFIG_EVENT: {
@@ -1973,7 +1981,7 @@ ParsedRtcEventLog::GetVideoReceiveConfig(const rtclog::Event& event) const {
   config.remote_ssrc = receiver_config.remote_ssrc();
   RTC_PARSE_CHECK_OR_RETURN(receiver_config.has_local_ssrc());
   config.local_ssrc = receiver_config.local_ssrc();
-  config.rtx_ssrc = 0;
+  config.rtx_ssrc = std::nullopt;
   // Get RTCP settings.
   RTC_PARSE_CHECK_OR_RETURN(receiver_config.has_rtcp_mode());
   config.rtcp_mode = GetRuntimeRtcpMode(receiver_config.rtcp_mode());
@@ -2005,13 +2013,13 @@ ParsedRtcEventLog::GetVideoReceiveConfig(const rtclog::Event& event) const {
     auto rtx_it = rtx_map.find(receiver_config.decoders(i).payload_type());
     if (rtx_it != rtx_map.end()) {
       rtx_payload_type = rtx_it->second.rtx_payload_type();
-      if (config.rtx_ssrc != 0 &&
-          config.rtx_ssrc != rtx_it->second.rtx_ssrc()) {
+      if (config.rtx_ssrc.has_value() &&
+          *config.rtx_ssrc != rtx_it->second.rtx_ssrc()) {
         RTC_LOG(LS_WARNING)
             << "RtcEventLog protobuf contained different SSRCs for "
                "different received RTX payload types. Will only use "
                "rtx_ssrc = "
-            << config.rtx_ssrc << ".";
+            << *config.rtx_ssrc << ".";
       } else {
         config.rtx_ssrc = rtx_it->second.rtx_ssrc();
       }

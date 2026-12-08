@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "absl/strings/string_view.h"
@@ -99,7 +100,8 @@ class MockRtcEventLogDriverStreamFactory {
 class RtcEventLogDriverTest : public ::testing::Test {
  protected:
   auto BuildStreamFactory() {
-    return [this](Environment env, uint32_t ssrc, uint32_t rtx_ssrc) {
+    return [this](Environment env, uint32_t ssrc,
+                  std::optional<uint32_t> rtx_ssrc) {
       return stream_factory_.Create(env, ssrc);
     };
   }
@@ -395,6 +397,35 @@ TEST_F(RtcEventLogDriverTest, ReceiverCalculatesRttFromIncomingXr) {
 
   EXPECT_CALL(*stream_factory_.stream1_ptr_,
               UpdateMaxRtt(TimeDelta::Millis(100)));
+  EXPECT_CALL(*stream_factory_.stream1_ptr_, Close());
+  RtcEventLogDriver driver(RtcEventLogDriver::Config(), parsed_log.get(),
+                           kEmptyFieldTrialsString, BuildStreamFactory());
+  driver.Simulate();
+}
+
+TEST_F(RtcEventLogDriverTest,
+       LoggedRtpPacketIncomingInsertsRtxSsrcZeroIntoStream) {
+  parsed_log_builder_.LogVideoRecvConfig(kSsrc1, /*rtx_ssrc=*/0);
+  parsed_log_builder_.LogRtpPacketIncoming(/*ssrc=*/0, kRtxOsn);
+  std::unique_ptr<ParsedRtcEventLog> parsed_log = parsed_log_builder_.Build();
+
+  EXPECT_CALL(
+      *stream_factory_.stream1_ptr_,
+      InsertSimulatedPacket(
+          Field(&RtpPacketSimulator::SimulatedPacket::has_rtx_osn, Eq(true))));
+  EXPECT_CALL(*stream_factory_.stream1_ptr_, Close());
+  RtcEventLogDriver driver(RtcEventLogDriver::Config(), parsed_log.get(),
+                           kEmptyFieldTrialsString, BuildStreamFactory());
+  driver.Simulate();
+}
+
+TEST_F(RtcEventLogDriverTest,
+       LoggedRtpPacketWithSsrcZeroNotRoutedWhenRtxSsrcUnset) {
+  parsed_log_builder_.LogVideoRecvConfig(kSsrc1, /*rtx_ssrc=*/std::nullopt);
+  parsed_log_builder_.LogRtpPacketIncoming(/*ssrc=*/0);
+  std::unique_ptr<ParsedRtcEventLog> parsed_log = parsed_log_builder_.Build();
+
+  EXPECT_CALL(*stream_factory_.stream1_ptr_, InsertSimulatedPacket).Times(0);
   EXPECT_CALL(*stream_factory_.stream1_ptr_, Close());
   RtcEventLogDriver driver(RtcEventLogDriver::Config(), parsed_log.get(),
                            kEmptyFieldTrialsString, BuildStreamFactory());

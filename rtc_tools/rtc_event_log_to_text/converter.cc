@@ -112,7 +112,9 @@ bool Convert(std::string inputfile,
     fprintf(output, "VIDEO_RECV_STREAM_CONFIG %" PRId64, event.log_time_ms());
     fprintf(output, " remote_ssrc=%u", event.config.remote_ssrc);
     fprintf(output, " local_ssrc=%u", event.config.local_ssrc);
-    fprintf(output, " rtx_ssrc=%u", event.config.rtx_ssrc);
+    if (event.config.rtx_ssrc.has_value()) {
+      fprintf(output, " rtx_ssrc=%u", *event.config.rtx_ssrc);
+    }
     PrintHeaderExtensionConfig(output, event.config.rtp_extensions);
     fprintf(output, "\n");
   };
@@ -120,7 +122,9 @@ bool Convert(std::string inputfile,
   auto video_send_stream_handler = [&](const LoggedVideoSendConfig& event) {
     fprintf(output, "VIDEO_SEND_STREAM_CONFIG %" PRId64, event.log_time_ms());
     fprintf(output, " ssrc=%u", event.config.local_ssrc);
-    fprintf(output, " rtx_ssrc=%u", event.config.rtx_ssrc);
+    if (event.config.rtx_ssrc.has_value()) {
+      fprintf(output, " rtx_ssrc=%u", *event.config.rtx_ssrc);
+    }
     PrintHeaderExtensionConfig(output, event.config.rtp_extensions);
     fprintf(output, "\n");
   };

@@ -13,6 +13,7 @@
 
 #include <stdint.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,7 +34,7 @@ struct StreamConfig {
 
   uint32_t local_ssrc = 0;
   uint32_t remote_ssrc = 0;
-  uint32_t rtx_ssrc = 0;
+  std::optional<uint32_t> rtx_ssrc;
   std::string rsid;
 
   bool remb = false;

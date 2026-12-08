@@ -1774,7 +1774,9 @@ void RtcEventLogEncoderNewFormat::EncodeVideoRecvStreamConfig(
     proto_batch->set_timestamp_ms(base_event->timestamp_ms());
     proto_batch->set_remote_ssrc(base_event->config().remote_ssrc);
     proto_batch->set_local_ssrc(base_event->config().local_ssrc);
-    proto_batch->set_rtx_ssrc(base_event->config().rtx_ssrc);
+    if (base_event->config().rtx_ssrc.has_value()) {
+      proto_batch->set_rtx_ssrc(*base_event->config().rtx_ssrc);
+    }
 
     rtclog2::RtpHeaderExtensionConfig* proto_config =
         proto_batch->mutable_header_extensions();
@@ -1793,7 +1795,9 @@ void RtcEventLogEncoderNewFormat::EncodeVideoSendStreamConfig(
         event_stream->add_video_send_stream_configs();
     proto_batch->set_timestamp_ms(base_event->timestamp_ms());
     proto_batch->set_ssrc(base_event->config().local_ssrc);
-    proto_batch->set_rtx_ssrc(base_event->config().rtx_ssrc);
+    if (base_event->config().rtx_ssrc.has_value()) {
+      proto_batch->set_rtx_ssrc(*base_event->config().rtx_ssrc);
+    }
 
     rtclog2::RtpHeaderExtensionConfig* proto_config =
         proto_batch->mutable_header_extensions();

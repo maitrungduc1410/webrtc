@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
 
 #include "absl/base/nullability.h"
@@ -191,24 +192,29 @@ void RtcEventLogDriver::HandleEvent(Timestamp log_timestamp,
 void RtcEventLogDriver::OnLoggedVideoRecvConfig(
     const webrtc::LoggedVideoRecvConfig& config) {
   uint32_t ssrc = config.config.remote_ssrc;
-  uint32_t rtx_ssrc = config.config.rtx_ssrc;
+  std::optional<uint32_t> rtx_ssrc = config.config.rtx_ssrc;
   HandleEvent(config.log_time(), [this, ssrc, rtx_ssrc]() {
     RTC_DCHECK_RUN_ON(simulator_queue_.get());
 
     all_known_ssrcs_.insert(ssrc);
-    all_known_ssrcs_.insert(rtx_ssrc);
+    if (rtx_ssrc.has_value()) {
+      all_known_ssrcs_.insert(*rtx_ssrc);
+    }
+
+    std::string rtx_ssrc_str =
+        rtx_ssrc.has_value() ? std::to_string(*rtx_ssrc) : "none";
 
     // Skip setting up stream if not included in the filter.
     if (!config_.ssrc_filter.empty() && !config_.ssrc_filter.contains(ssrc)) {
       RTC_LOG(LS_INFO) << "OnLoggedVideoRecvConfig being skipped for "
-                       << "ssrc=" << ssrc << ", rtx_ssrc=" << rtx_ssrc
+                       << "ssrc=" << ssrc << ", rtx_ssrc=" << rtx_ssrc_str
                        << " (simulated_ts=" << env_.clock().CurrentTime()
                        << ")";
       return;
     }
 
     RTC_LOG(LS_INFO) << "OnLoggedVideoRecvConfig for "
-                     << "ssrc=" << ssrc << ", rtx_ssrc=" << rtx_ssrc
+                     << "ssrc=" << ssrc << ", rtx_ssrc=" << rtx_ssrc_str
                      << " (simulated_ts=" << env_.clock().CurrentTime() << ")";
     if (auto it = streams_.find(ssrc); it != streams_.end()) {
       RTC_LOG(LS_WARNING) << "Stream for ssrc=" << ssrc
@@ -229,8 +235,8 @@ void RtcEventLogDriver::OnLoggedVideoRecvConfig(
     streams_[ssrc] = std::move(stream);
     // Also map it by the two SSRCs, for packet demuxing purposes.
     receiving_streams_[ssrc] = streams_[ssrc].get();
-    if (rtx_ssrc != 0) {
-      receiving_streams_[rtx_ssrc] = streams_[ssrc].get();
+    if (rtx_ssrc.has_value()) {
+      receiving_streams_[*rtx_ssrc] = streams_[ssrc].get();
     }
   });
 }

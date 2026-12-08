@@ -12,6 +12,8 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <string>
 
 #include "absl/base/nullability.h"
 #include "api/environment/environment.h"
@@ -43,17 +45,19 @@ std::map<int, int> BuildNoopPtToAptMap() {
 
 }  // namespace
 
-Receiver::Receiver(const Environment& env,
-                   uint32_t ssrc,
-                   uint32_t rtx_ssrc,
-                   ReceivedRtpPacketCallback* absl_nonnull
-                       received_rtp_packet_cb)
+Receiver::Receiver(
+    const Environment& env,
+    uint32_t ssrc,
+    std::optional<uint32_t> rtx_ssrc,
+    ReceivedRtpPacketCallback* absl_nonnull received_rtp_packet_cb)
     : env_(env),
       ssrc_(ssrc),
       rtx_ssrc_(rtx_ssrc),
       adapter_(received_rtp_packet_cb),
       rtx_receive_stream_(env_, &adapter_, BuildNoopPtToAptMap(), ssrc) {
-  RTC_DCHECK_NE(ssrc_, rtx_ssrc_);
+  if (rtx_ssrc_.has_value()) {
+    RTC_DCHECK_NE(ssrc_, *rtx_ssrc_);
+  }
 }
 
 Receiver::~Receiver() {
@@ -65,11 +69,14 @@ void Receiver::InsertSimulatedPacket(
   RTC_DCHECK_RUN_ON(&sequence_checker_);
   uint32_t packet_ssrc = simulated_packet.rtp_packet.Ssrc();
   bool is_video = (packet_ssrc == ssrc_);
-  bool is_rtx = (packet_ssrc == rtx_ssrc_);
+  bool is_rtx = (rtx_ssrc_.has_value() && packet_ssrc == *rtx_ssrc_);
   if (!is_video && !is_rtx) {
     RTC_LOG(LS_WARNING) << "Received packet with ssrc=" << packet_ssrc
                         << " that was neither video [ssrc=" << ssrc_
-                        << "] nor RTX [rtx_ssrc=" << rtx_ssrc_ << "]. "
+                        << "] nor RTX [rtx_ssrc="
+                        << (rtx_ssrc_.has_value() ? std::to_string(*rtx_ssrc_)
+                                                  : "none")
+                        << "]. "
                         << "Discarding it. (simulated_ts="
                         << env_.clock().CurrentTime() << ")";
     return;
@@ -93,7 +100,8 @@ void Receiver::InsertVideoPacket(const RtpPacketReceived& rtp_packet) {
 
 void Receiver::InsertRtxPacket(const RtpPacketReceived& rtp_packet) {
   RTC_DCHECK_RUN_ON(&sequence_checker_);
-  RTC_DCHECK_EQ(rtp_packet.Ssrc(), rtx_ssrc_);
+  RTC_DCHECK(rtx_ssrc_.has_value());
+  RTC_DCHECK_EQ(rtp_packet.Ssrc(), *rtx_ssrc_);
   rtx_receive_stream_.OnRtpPacket(rtp_packet);
 }
 

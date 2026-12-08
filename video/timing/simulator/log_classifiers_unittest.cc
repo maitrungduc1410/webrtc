@@ -87,10 +87,19 @@ TEST(GetRtxOsnLoggingStatusTest, TwoPacketsWithRtxOsnIskAllRtxOsnLogged) {
             RtxOsnLoggingStatus::kAllRtxOsnLogged);
 }
 
-TEST(GetRtxOsnLoggingStatusTest, RtxSsrc0IsExcluded) {
+TEST(GetRtxOsnLoggingStatusTest, UnsetRtxSsrcIsExcluded) {
+  ParsedRtcEventLogBuilder builder;
+  builder.LogVideoRecvConfig(kSsrc, /*rtx_ssrc=*/std::nullopt);
+  builder.LogRtpPacketIncoming(/*ssrc=*/0, std::nullopt);
+  std::unique_ptr<ParsedRtcEventLog> parsed_log = builder.Build();
+
+  EXPECT_EQ(GetRtxOsnLoggingStatus(*parsed_log), std::nullopt);
+}
+
+TEST(GetRtxOsnLoggingStatusTest, LegacyZeroRtxSsrcIsExcluded) {
   ParsedRtcEventLogBuilder builder;
   builder.LogVideoRecvConfig(kSsrc, /*rtx_ssrc=*/0);
-  builder.LogRtpPacketIncoming(/*ssrc=*/0, std::nullopt);
+  builder.LogRtpPacketIncoming(/*ssrc=*/0, kRtxOsn1);
   std::unique_ptr<ParsedRtcEventLog> parsed_log = builder.Build();
 
   EXPECT_EQ(GetRtxOsnLoggingStatus(*parsed_log), std::nullopt);

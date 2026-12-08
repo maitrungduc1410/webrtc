@@ -50,9 +50,7 @@ class RenderedFrameCollector : public AssemblerEvents,
                                public RenderingTrackerEvents {
  public:
   RenderedFrameCollector(const Environment& env, uint32_t ssrc)
-      : env_(env), ssrc_(ssrc) {
-    RTC_DCHECK_NE(ssrc_, 0);
-  }
+      : env_(env), ssrc_(ssrc) {}
   ~RenderedFrameCollector() override { RTC_DCHECK_RUN_ON(&sequence_checker_); }
 
   RenderedFrameCollector(const RenderedFrameCollector&) = delete;
@@ -193,7 +191,7 @@ class RenderingSimulatorStream : public RtcEventLogDriver::StreamInterface {
   RenderingSimulatorStream(const RenderingSimulator::Config& config,
                            const Environment& env,
                            uint32_t ssrc,
-                           uint32_t rtx_ssrc,
+                           std::optional<uint32_t> rtx_ssrc,
                            RenderingSimulator::Results* absl_nonnull results)
       : collector_(env, ssrc),
         tracker_(env,
@@ -229,7 +227,6 @@ class RenderingSimulatorStream : public RtcEventLogDriver::StreamInterface {
     RTC_DCHECK_RUN_ON(&sequence_checker_);
     RenderingSimulator::Stream stream = collector_.GetStream();
     if (!stream.IsEmpty()) {
-      RTC_DCHECK_NE(stream.ssrc, 0u);
       results_.streams.push_back(std::move(stream));
     }
   }
@@ -258,7 +255,7 @@ RenderingSimulator::Results RenderingSimulator::Simulate(
 
   // Simulation.
   auto stream_factory = [this, &results](const Environment& env, uint32_t ssrc,
-                                         uint32_t rtx_ssrc) {
+                                         std::optional<uint32_t> rtx_ssrc) {
     return std::make_unique<RenderingSimulatorStream>(config_, env, ssrc,
                                                       rtx_ssrc, &results);
   };

@@ -94,8 +94,9 @@ void ParsedRtcEventLogBuilder::AdvanceTime(TimeDelta duration) {
   log_clock_.AdvanceTime(duration);
 }
 
-void ParsedRtcEventLogBuilder::LogVideoRecvConfig(uint32_t ssrc,
-                                                  uint32_t rtx_ssrc) {
+void ParsedRtcEventLogBuilder::LogVideoRecvConfig(
+    uint32_t ssrc,
+    std::optional<uint32_t> rtx_ssrc) {
   auto config = std::make_unique<rtclog::StreamConfig>();
   config->remote_ssrc = ssrc;
   config->rtx_ssrc = rtx_ssrc;
