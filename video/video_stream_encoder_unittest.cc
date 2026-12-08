@@ -446,6 +446,7 @@ class VideoStreamEncoderUnderTest : public VideoStreamEncoder {
             stats_proxy,
             std::move(settings),
             std::move(cadence_adapter),
+            *time_controller->GetMainThread(),
             std::move(encoder_queue),
             allocation_callback_type,
             nullptr,  // encoder_selector
@@ -758,7 +759,8 @@ class SimpleVideoStreamEncoderFactory {
         env_,
         /*number_of_cores=*/1,
         /*stats_proxy=*/stats_proxy_.get(), std::move(encoder_settings_),
-        std::move(zero_hertz_adapter), std::move(encoder_queue),
+        std::move(zero_hertz_adapter), *time_controller_.GetMainThread(),
+        std::move(encoder_queue),
         VideoStreamEncoder::BitrateAllocationCallbackType::
             kVideoLayersAllocation);
     result->SetSink(&sink_, /*rotation_applied=*/false);
@@ -919,6 +921,14 @@ class VideoStreamEncoderTest : public ::testing::Test {
     FieldTrials copy(field_trials_);
     copy.Set(key, value);
     return copy;
+  }
+
+  static void PrepareStopImpl(VideoStreamEncoderImpl& impl) {
+    impl.PrepareStop();
+  }
+
+  static void ShutdownImplOnEncoderQueue(VideoStreamEncoderImpl& impl) {
+    impl.ShutdownOnEncoderQueue();
   }
 
   void ConfigureEncoder(
@@ -10710,6 +10720,46 @@ TEST_F(VideoStreamEncoderTest, IgnoresSetSourceSetSinkAndSecondStopAfterStop) {
   video_stream_encoder_->Stop();
 }
 
+TEST_F(VideoStreamEncoderTest,
+       DestroysImplOnEncoderQueueAfterPrepareStopAndShutdown) {
+  // Stop the fixture's default encoder first so it releases `fake_encoder_`,
+  // `video_source_`, and `sink_`.
+  video_stream_encoder_->Stop();
+
+  auto encoder_queue = env_.task_queue_factory().CreateTaskQueue(
+      "AsyncDestroyEncoderQueue", TaskQueueFactory::Priority::kNormal);
+  TaskQueueBase* encoder_queue_ptr = encoder_queue.get();
+  std::unique_ptr<FrameCadenceAdapterInterface> cadence_adapter =
+      FrameCadenceAdapterInterface::Create(
+          time_controller_.GetClock(), encoder_queue_ptr,
+          /*metronome=*/nullptr, /*worker_queue=*/nullptr, field_trials_);
+  auto impl = std::make_unique<VideoStreamEncoderImpl>(
+      env_, /*number_of_cores=*/1, stats_proxy_.get(),
+      video_send_config_.encoder_settings, std::move(cadence_adapter),
+      *time_controller_.GetMainThread(), *encoder_queue_ptr,
+      VideoStreamEncoder::BitrateAllocationCallbackType::kNone);
+  impl->SetSink(&sink_, /*rotation_applied=*/false);
+  impl->SetSource(&video_source_, DegradationPreference::MAINTAIN_FRAMERATE);
+  impl->SetStartBitrate(kTargetBitrate.bps());
+  impl->ConfigureEncoder(video_encoder_config_.Copy(), kMaxPayloadLength);
+  AdvanceTime(TimeDelta::Zero());
+
+  // PrepareStop() runs on worker_queue_, then ShutdownOnEncoderQueue() and
+  // ~VideoStreamEncoderImpl() run on encoder_queue_ without failing any
+  // SequenceChecker assertions.
+  PrepareStopImpl(*impl);
+  bool destroyed_on_encoder_queue = false;
+  encoder_queue_ptr->PostTask([impl = std::move(impl), encoder_queue_ptr,
+                               &destroyed_on_encoder_queue]() mutable {
+    EXPECT_TRUE(encoder_queue_ptr->IsCurrent());
+    ShutdownImplOnEncoderQueue(*impl);
+    impl.reset();
+    destroyed_on_encoder_queue = true;
+  });
+  AdvanceTime(TimeDelta::Zero());
+  EXPECT_TRUE(destroyed_on_encoder_queue);
+}
+
 #endif  // !defined(WEBRTC_IOS)
 
 // Test parameters: (VideoCodecType codec, bool allow_i420_conversion)
@@ -11203,7 +11253,7 @@ TEST(VideoStreamEncoderSimpleTest, CreateDestroy) {
   // simply be deleted.
   std::unique_ptr<VideoStreamEncoder> encoder = VideoStreamEncoder::Create(
       env, 1, &stats_proxy, std::move(encoder_settings), std::move(adapter),
-      std::move(encoder_queue),
+      *time_controller.GetMainThread(), std::move(encoder_queue),
       VideoStreamEncoder::BitrateAllocationCallbackType::
           kVideoLayersAllocation);
 
@@ -11723,6 +11773,7 @@ class VideoStreamEncoderFrameCadenceRestrictionTest : public ::testing::Test {
   }
 
   void UpdateVideoSourceRestrictions(VideoSourceRestrictions restrictions) {
+    RTC_DCHECK_RUN_ON(&video_stream_encoder_->worker_queue_);
     encoder_queue_->PostTask(
         [this, restrictions, impl = video_stream_encoder_->impl_.get()] {
           RTC_DCHECK_RUN_ON(encoder_queue_);

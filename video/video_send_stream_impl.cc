@@ -326,13 +326,15 @@ std::unique_ptr<VideoStreamEncoderInterface> CreateVideoStreamEncoder(
           !env.field_trials().IsDisabled("WebRTC-MediaTaskQueuePriorities")
               ? TaskQueueFactory::Priority::kVideo
               : TaskQueueFactory::Priority::kNormal);
+  TaskQueueBase* worker_queue = TaskQueueBase::Current();
+  RTC_CHECK(worker_queue != nullptr);
   TaskQueueBase* encoder_queue_ptr = encoder_queue.get();
   return VideoStreamEncoder::Create(
       env, num_cpu_cores, stats_proxy, std::move(encoder_settings),
-      FrameCadenceAdapterInterface::Create(
-          &env.clock(), encoder_queue_ptr, metronome,
-          /*worker_queue=*/TaskQueueBase::Current(), env.field_trials()),
-      std::move(encoder_queue), bitrate_allocation_callback_type,
+      FrameCadenceAdapterInterface::Create(&env.clock(), encoder_queue_ptr,
+                                           metronome, worker_queue,
+                                           env.field_trials()),
+      *worker_queue, std::move(encoder_queue), bitrate_allocation_callback_type,
       std::move(encoder_selector), std::move(encoder_switch_request_callback));
 }
 

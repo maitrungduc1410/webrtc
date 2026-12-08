@@ -117,7 +117,8 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
       VideoStreamEncoderObserver* encoder_stats_observer,
       VideoStreamEncoderSettings settings,
       std::unique_ptr<FrameCadenceAdapterInterface> frame_cadence_adapter,
-      std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue,
+      TaskQueueBase& worker_queue,
+      TaskQueueBase& encoder_queue,
       BitrateAllocationCallbackType allocation_cb_type,
       scoped_refptr<VideoEncoderFactory::EncoderSelectorInterface>
           encoder_selector = nullptr,
@@ -171,6 +172,7 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
  protected:
   friend class VideoStreamEncoderFrameCadenceRestrictionTest;
   friend class VideoStreamEncoder;
+  friend class VideoStreamEncoderTest;
 
   void OnVideoSourceRestrictionsUpdated(
       VideoSourceRestrictions restrictions,
@@ -334,6 +336,8 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
   void ReleaseEncoder() RTC_RUN_ON(encoder_queue_);
   // After calling this function `resource_adaptation_processor_` will be null.
   void ShutdownResourceAdaptationQueue();
+  void PrepareStop();
+  void ShutdownOnEncoderQueue();
 
   void RequestEncoderSwitch() RTC_RUN_ON(encoder_queue_);
   void AsyncInvokeEncoderSwitchRequestCallback(
@@ -363,18 +367,18 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
                            VideoStreamEncoderObserver::DropReason reason)
       RTC_RUN_ON(encoder_queue_);
 
-  // Returns true after Stop() has run on `worker_queue_` (equivalently, when
-  // `worker_task_safety_` has been invalidated and
+  // Returns true after PrepareStop() has run on `worker_queue_` (equivalently,
+  // when `worker_task_safety_` has been invalidated and
   // `video_source_sink_controller_` has been reset).
   bool IsStopped() const RTC_RUN_ON(worker_queue_);
 
   const Environment env_;
   TaskQueueBase* const worker_queue_;
   // Used to cancel any potentially pending tasks to the worker thread.
-  // Referenced by tasks running on `encoder_queue_` and `async_stats_observer_`
-  // so it must be destroyed after stopping `encoder_queue_` and destroying
-  // adaptation components. Must be created and destroyed on `worker_queue_`.
-  ScopedTaskSafety worker_task_safety_;
+  // Invalidated synchronously on `worker_queue_` in PrepareStop() (its
+  // destructor is thread-agnostic so ~VideoStreamEncoderImpl() may run on
+  // `encoder_queue_`).
+  const scoped_refptr<PendingTaskSafetyFlag> worker_task_safety_;
 
   const int number_of_cores_;
 
@@ -528,8 +532,8 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
   // ResourceAdaptationProcessor, i.e. reconfigures the source of video frames
   // to provide us with different resolution or frame rate.
   // Engaged iff `!IsStopped()`. Reset synchronously on `worker_queue_` in
-  // Stop() alongside invalidating `worker_task_safety_` so its SequenceChecker
-  // destructor always runs on `worker_queue_`.
+  // PrepareStop() alongside invalidating `worker_task_safety_` so its
+  // SequenceChecker destructor always runs on `worker_queue_`.
   std::optional<VideoSourceSinkController> video_source_sink_controller_
       RTC_GUARDED_BY(worker_queue_);
 
@@ -563,7 +567,7 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
   std::optional<VideoSourceRestrictions> latest_restrictions_
       RTC_GUARDED_BY(encoder_queue_);
 
-  std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue_;
+  TaskQueueBase& encoder_queue_;
 
   // Used to cancel any potentially pending tasks to `encoder_queue_` after
   // shutdown on `encoder_queue_`.
@@ -601,6 +605,7 @@ class VideoStreamEncoder : public VideoStreamEncoderInterface {
       VideoStreamEncoderObserver* encoder_stats_observer,
       VideoStreamEncoderSettings settings,
       std::unique_ptr<FrameCadenceAdapterInterface> frame_cadence_adapter,
+      TaskQueueBase& worker_queue,
       std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue,
       BitrateAllocationCallbackType allocation_cb_type,
       scoped_refptr<VideoEncoderFactory::EncoderSelectorInterface>
@@ -616,6 +621,7 @@ class VideoStreamEncoder : public VideoStreamEncoderInterface {
       VideoStreamEncoderObserver* encoder_stats_observer,
       VideoStreamEncoderSettings settings,
       std::unique_ptr<FrameCadenceAdapterInterface> frame_cadence_adapter,
+      TaskQueueBase& worker_queue,
       std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue,
       BitrateAllocationCallbackType allocation_cb_type,
       scoped_refptr<VideoEncoderFactory::EncoderSelectorInterface>
@@ -660,7 +666,10 @@ class VideoStreamEncoder : public VideoStreamEncoderInterface {
  private:
   friend class VideoStreamEncoderFrameCadenceRestrictionTest;
 
-  std::unique_ptr<VideoStreamEncoderImpl> impl_;
+  TaskQueueBase& worker_queue_;
+  bool stopped_ RTC_GUARDED_BY(worker_queue_) = false;
+  std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue_;
+  std::unique_ptr<VideoStreamEncoderImpl> impl_ RTC_GUARDED_BY(worker_queue_);
 };
 
 }  // namespace webrtc
