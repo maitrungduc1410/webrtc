@@ -91,10 +91,9 @@ std::unique_ptr<T> TakeOwnershipOfUniquePtr(jlong native_pointer) {
   return std::unique_ptr<T>(reinterpret_cast<T*>(native_pointer));
 }
 
-typedef void (*JavaMethodPointer)(JNIEnv*, const jni_zero::JavaRef<jobject>&);
-
 // Post a message on the given thread that will call the Java method on the
 // given Java object.
+template <typename JavaMethodPointer>
 void PostJavaCallback(JNIEnv* env,
                       Thread* queue,
                       const jni_zero::JavaRef<jobject>& j_object,
