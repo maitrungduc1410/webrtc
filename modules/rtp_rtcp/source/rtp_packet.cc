@@ -85,6 +85,10 @@ void RtpPacket::IdentifyExtensions(ExtensionManager extensions) {
 }
 
 bool RtpPacket::Parse(const uint8_t* buffer, size_t buffer_size) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return false;
+  }
   if (!ParseBuffer(buffer, buffer_size)) {
     Clear();
     return false;
@@ -99,6 +103,10 @@ bool RtpPacket::Parse(std::span<const uint8_t> packet) {
 }
 
 bool RtpPacket::Parse(CopyOnWriteBuffer buffer) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return false;
+  }
   if (!ParseBuffer(buffer.cdata(), buffer.size())) {
     Clear();
     return false;
@@ -121,6 +129,10 @@ std::vector<uint32_t> RtpPacket::Csrcs() const {
 }
 
 void RtpPacket::CopyHeaderFrom(const RtpPacket& packet) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return;
+  }
   marker_ = packet.marker_;
   payload_type_ = packet.payload_type_;
   sequence_number_ = packet.sequence_number_;
@@ -137,6 +149,10 @@ void RtpPacket::CopyHeaderFrom(const RtpPacket& packet) {
 }
 
 void RtpPacket::SetMarker(bool marker_bit) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return;
+  }
   marker_ = marker_bit;
   if (marker_) {
     WriteAt(1, data()[1] | 0x80);
@@ -146,27 +162,47 @@ void RtpPacket::SetMarker(bool marker_bit) {
 }
 
 void RtpPacket::SetPayloadType(uint8_t payload_type) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return;
+  }
   RTC_DCHECK_LE(payload_type, 0x7Fu);
   payload_type_ = payload_type;
   WriteAt(1, (data()[1] & 0x80) | payload_type);
 }
 
 void RtpPacket::SetSequenceNumber(uint16_t seq_no) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return;
+  }
   sequence_number_ = seq_no;
   ByteWriter<uint16_t>::WriteBigEndian(WriteAt(2), seq_no);
 }
 
 void RtpPacket::SetTimestamp(uint32_t timestamp) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return;
+  }
   timestamp_ = timestamp;
   ByteWriter<uint32_t>::WriteBigEndian(WriteAt(4), timestamp);
 }
 
 void RtpPacket::SetSsrc(uint32_t ssrc) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return;
+  }
   ssrc_ = ssrc;
   ByteWriter<uint32_t>::WriteBigEndian(WriteAt(8), ssrc);
 }
 
 void RtpPacket::ZeroMutableExtensions() {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return;
+  }
   for (const ExtensionInfo& extension : extension_entries_) {
     switch (extensions_.GetType(RtpHeaderExtensionId(extension.id))) {
       case RTPExtensionType::kRtpExtensionNone: {
@@ -218,6 +254,10 @@ void RtpPacket::ZeroMutableExtensions() {
 }
 
 void RtpPacket::SetCsrcs(std::span<const uint32_t> csrcs) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return;
+  }
   RTC_DCHECK_EQ(extensions_size_, 0);
   RTC_DCHECK_EQ(payload_size_, 0);
   RTC_DCHECK_EQ(padding_size_, 0);
@@ -241,6 +281,10 @@ void RtpPacket::SetCsrcs(std::span<const uint32_t> csrcs) {
 
 std::span<uint8_t> RtpPacket::AllocateRawExtension(RtpHeaderExtensionId id,
                                                    size_t length) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return {};
+  }
   RTC_DCHECK(id.Valid());
   RTC_DCHECK_GE(length, 1);
   RTC_DCHECK_LE(length, RtpExtension::kMaxValueSize);
@@ -410,6 +454,10 @@ uint8_t* RtpPacket::AllocatePayload(size_t size_bytes) {
 }
 
 void RtpPacket::SetPayload(std::span<const uint8_t> payload) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return;
+  }
   if (payload.empty()) {
     SetPayloadSize(0);
     return;
@@ -418,6 +466,7 @@ void RtpPacket::SetPayload(std::span<const uint8_t> payload) {
 }
 
 uint8_t* RtpPacket::SetPayloadSize(size_t size_bytes) {
+  RTC_CHECK(!is_sealed_);
   RTC_DCHECK_EQ(padding_size_, 0);
   payload_size_ = size_bytes;
   buffer_.SetSize(payload_offset_ + payload_size_);
@@ -425,6 +474,10 @@ uint8_t* RtpPacket::SetPayloadSize(size_t size_bytes) {
 }
 
 bool RtpPacket::SetPadding(size_t padding_bytes) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return false;
+  }
   if (payload_offset_ + payload_size_ + padding_bytes > capacity()) {
     RTC_LOG(LS_WARNING) << "Cannot set padding size " << padding_bytes
                         << ", only "
@@ -447,6 +500,10 @@ bool RtpPacket::SetPadding(size_t padding_bytes) {
 }
 
 void RtpPacket::Clear() {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return;
+  }
   marker_ = false;
   payload_type_ = 0;
   sequence_number_ = 0;
@@ -619,6 +676,10 @@ std::span<const uint8_t> RtpPacket::FindExtension(ExtensionType type) const {
 
 std::span<uint8_t> RtpPacket::AllocateExtension(ExtensionType type,
                                                 size_t length) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return {};
+  }
   // TODO(webrtc:7990): Add support for empty extensions (length==0).
   if (length == 0 || length > RtpExtension::kMaxValueSize ||
       (!extensions_.ExtmapAllowMixed() &&
@@ -648,6 +709,10 @@ bool RtpPacket::HasExtension(ExtensionType type) const {
 }
 
 bool RtpPacket::RemoveExtension(ExtensionType type) {
+  if (is_sealed_) {
+    RTC_DCHECK_NOTREACHED();
+    return false;
+  }
   RtpHeaderExtensionId id_to_remove = extensions_.GetId(type);
   if (id_to_remove == ExtensionManager::kInvalidId) {
     // Extension not registered.

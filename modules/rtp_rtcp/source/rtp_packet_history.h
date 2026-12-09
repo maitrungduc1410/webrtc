@@ -77,13 +77,32 @@ class RtpPacketHistory {
   // a packet in the history before we are reasonably sure it has been received.
   void SetRtt(TimeDelta rtt);
 
+  // Records a packet that has been sent on the network and seals it (unless
+  // disabled by the WebRTC-KeepPlainRetransmissionExtensions kill switch) so
+  // subsequent non-RTX retransmissions reuse the exact same wire bytes.
+  // - If `packet` is a retransmission (`retransmitted_sequence_number()` is
+  //   set), updates its send time and transmission count and clears pending
+  //   status. If the stored packet is still unsealed (e.g. a flushed packet
+  //   stored via PutRtpPacket) and `packet` was sent on the same SSRC,
+  //   replaces the stored packet with `packet`.
+  // - Otherwise, if `packet` is a retransmittable media packet, stores it in
+  //   history.
+  void OnPacketSent(std::unique_ptr<RtpPacketToSend> packet,
+                    Timestamp send_time);
+
+  // Stores a retransmittable `packet` directly in history without sealing it.
+  // Unlike OnPacketSent(), this does not seal `packet` or update retransmission
+  // tracking for an existing entry; use this for packets that have not been
+  // sent on the network (e.g. flushed packets with `allow_sending() == false`)
+  // or when wire-byte sealing is not desired.
   void PutRtpPacket(std::unique_ptr<RtpPacketToSend> packet,
                     Timestamp send_time);
 
   // Gets stored RTP packet corresponding to the input |sequence number|.
   // Returns nullptr if packet is not found or was (re)sent too recently.
   // If a packet copy is returned, it will be marked as pending transmission but
-  // does not update send time, that must be done by MarkPacketAsSent().
+  // does not update send time, that must be done by OnPacketSent() or
+  // MarkPacketAsSent().
   std::unique_ptr<RtpPacketToSend> GetPacketAndMarkAsPending(
       uint16_t sequence_number);
 
@@ -97,8 +116,12 @@ class RtpPacketHistory {
       FunctionView<std::unique_ptr<RtpPacketToSend>(const RtpPacketToSend&)>
           encapsulate);
 
-  // Updates the send time for the given packet and increments the transmission
-  // counter. Marks the packet as no longer being in the pacer queue.
+  // Updates the send time for the given packet, increments the retransmission
+  // counter, and marks the packet as no longer being in the pacer queue.
+  // Unlike OnPacketSent(), this does not seal or replace an unsealed stored
+  // packet. Prefer OnPacketSent() when the transmitted RtpPacketToSend is
+  // available; use MarkPacketAsSent() when only the sequence number is known
+  // (e.g. aborted retransmissions) or when wire-byte sealing is not desired.
   void MarkPacketAsSent(uint16_t sequence_number);
 
   // Returns true if history contains packet with `sequence_number` and it can
@@ -185,6 +208,7 @@ class RtpPacketHistory {
 
   Clock* const clock_;
   const PaddingMode padding_mode_;
+  const bool keep_plain_retransmission_extensions_;
   // TODO(bugs.webrtc.org/564720400): Either remove or make permanent once
   // experiment is concluded.
   const RetransmitFlushedPacketsSettings retransmit_flushed_packets_settings_;

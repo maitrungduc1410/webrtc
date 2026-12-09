@@ -194,27 +194,36 @@ void PacketRouter::SendPacket(std::unique_ptr<RtpPacketToSend> packet,
     return;
   }
 
-  // Transport sequence numbers are used if send side bandwidth estimation is
-  // used. Send side BWE relies on RTCP feedback either using format described
-  // in RFC 8888 or
-  // https://datatracker.ietf.org/doc/html/draft-holmer-rmcat-transport-wide-cc-extensions-01.
-  // If RFC 8888 feedback is used, a transport
-  // sequence number is created for all RTP packets, but not sent in the RTP
-  // packet. Otherwise, the transport sequence number is only created
-  // if the TransportSequenceNumber header extension is negotiated for the
-  // specific media type. Historically, webrtc only used TransportSequenceNumber
-  // on video packets.
-  // TODO(bugs.webrtc.org/564720400): Either remove or make permanent skipping
-  // transport sequence number assignment and BWE notification if allow_sending
-  // is false.
-  if (packet->allow_sending() &&
-      (set_transport_seq_ || packet->HasExtension<TransportSequenceNumber>())) {
-    packet->set_transport_sequence_number(transport_seq_++);
-  }
   if (send_rtp_packets_as_ect1_) {
     packet->set_send_as_ect1();
   }
-  rtp_module->AssignSequenceNumber(*packet);
+
+  if (!packet->is_sealed()) {
+    // Transport sequence numbers are used if send side bandwidth estimation is
+    // used. Send side BWE relies on RTCP feedback either using format described
+    // in RFC 8888 or
+    // https://datatracker.ietf.org/doc/html/draft-holmer-rmcat-transport-wide-cc-extensions-01.
+    // If RFC 8888 feedback is used, a transport sequence number is created for
+    // all RTP packets, but not sent in the RTP packet. Otherwise, the transport
+    // sequence number is only created if the TransportSequenceNumber header
+    // extension is negotiated for the specific media type. Historically, webrtc
+    // only used TransportSequenceNumber on video packets.
+    // Non-RTX retransmissions are already sealed (`is_sealed()` is true) and
+    // keep their original RTP and transport sequence numbers so header
+    // extension bytes stay unchanged and RFC 8888 does not create an orphaned
+    // history entry when the original packet is still unacknowledged. RTX
+    // retransmissions are newly constructed (unsealed) packets and still get
+    // new sequence numbers.
+    // TODO(bugs.webrtc.org/564720400): Either remove or make permanent skipping
+    // transport sequence number assignment and BWE notification if
+    // allow_sending is false.
+    if (packet->allow_sending() &&
+        (set_transport_seq_ ||
+         packet->HasExtension<TransportSequenceNumber>())) {
+      packet->set_transport_sequence_number(transport_seq_++);
+    }
+    rtp_module->AssignSequenceNumber(*packet);
+  }
   if (notify_bwe_callback_ && packet->allow_sending()) {
     notify_bwe_callback_(*packet, cluster_info);
   }

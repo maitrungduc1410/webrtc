@@ -38,6 +38,7 @@
 #include "modules/rtp_rtcp/source/rtp_packet_to_send.h"
 #include "modules/rtp_rtcp/source/rtp_rtcp_interface.h"
 #include "rtc_base/checks.h"
+#include "rtc_base/copy_on_write_buffer.h"
 #include "test/create_test_environment.h"
 #include "test/gmock.h"
 #include "test/gtest.h"
@@ -702,6 +703,201 @@ TEST_F(RtpSenderEgressTest, UpdatesSendStatusOfRetransmittedPackets) {
   // Simulate packet leaving pacer, the packet should be marked as non-pending.
   sender->SendPacket(std::move(retransmission), PacedPacketInfo());
   EXPECT_TRUE(packet_history_.GetPacketState(media_packet_sequence_number));
+}
+
+TEST_F(RtpSenderEgressTest, SendsUnchangedResendWithOriginalBytes) {
+  header_extensions_.RegisterByUri(kTransportSequenceNumberExtensionId,
+                                   TransportSequenceNumber::Uri());
+  header_extensions_.RegisterByUri(kAbsoluteSendTimeExtensionId,
+                                   AbsoluteSendTime::Uri());
+  header_extensions_.RegisterByUri(kTransmissionOffsetExtensionId,
+                                   TransmissionOffset::Uri());
+  header_extensions_.RegisterByUri(kVideoTimingExtensionId,
+                                   VideoTimingExtension::Uri());
+  std::unique_ptr<RtpSenderEgress> sender = CreateRtpSenderEgress();
+  packet_history_.SetStorePacketsStatus(
+      RtpPacketHistory::StorageMode::kStoreAndCull, 10);
+
+  std::unique_ptr<RtpPacketToSend> media_packet = BuildRtpPacket();
+  media_packet->SetExtension<VideoTimingExtension>(VideoSendTiming{});
+  media_packet->set_allow_retransmission(true);
+  media_packet->set_transport_sequence_number(1);
+  const uint16_t media_sequence_number = media_packet->SequenceNumber();
+  time_controller_.AdvanceTime(TimeDelta::Millis(10));
+  sender->SendPacket(std::move(media_packet), PacedPacketInfo());
+  ASSERT_TRUE(transport_.last_packet().has_value());
+  const CopyOnWriteBuffer original = transport_.last_packet()->packet.Buffer();
+
+  std::unique_ptr<RtpPacketToSend> resend =
+      packet_history_.GetPacketAndMarkAsPending(media_sequence_number);
+  ASSERT_THAT(resend, NotNull());
+  EXPECT_TRUE(resend->is_sealed());
+  resend->set_packet_type(RtpPacketMediaType::kRetransmission);
+  resend->set_retransmitted_sequence_number(media_sequence_number);
+  resend->set_original_ssrc(kSsrc);
+  time_controller_.AdvanceTime(TimeDelta::Millis(50));
+  sender->SendPacket(std::move(resend), PacedPacketInfo());
+
+  EXPECT_EQ(transport_.last_packet()->packet.Buffer(), original);
+}
+
+TEST_F(RtpSenderEgressTest,
+       DoesNotSealOrKeepOriginalBytesWhenFieldTrialDisabled) {
+  header_extensions_.RegisterByUri(kTransportSequenceNumberExtensionId,
+                                   TransportSequenceNumber::Uri());
+  header_extensions_.RegisterByUri(kAbsoluteSendTimeExtensionId,
+                                   AbsoluteSendTime::Uri());
+  header_extensions_.RegisterByUri(kTransmissionOffsetExtensionId,
+                                   TransmissionOffset::Uri());
+  header_extensions_.RegisterByUri(kVideoTimingExtensionId,
+                                   VideoTimingExtension::Uri());
+  Environment env = CreateTestEnvironment(
+      {.field_trials = "WebRTC-KeepPlainRetransmissionExtensions/Disabled/",
+       .time = &time_controller_});
+  RtpPacketHistory packet_history(env, RtpPacketHistory::PaddingMode::kDefault);
+  RtpSenderEgress sender(env, DefaultConfig(), &packet_history);
+  packet_history.SetStorePacketsStatus(
+      RtpPacketHistory::StorageMode::kStoreAndCull, 10);
+
+  std::unique_ptr<RtpPacketToSend> media_packet = BuildRtpPacket();
+  media_packet->SetExtension<VideoTimingExtension>(VideoSendTiming{});
+  media_packet->set_allow_retransmission(true);
+  media_packet->set_transport_sequence_number(1);
+  const uint16_t media_sequence_number = media_packet->SequenceNumber();
+  time_controller_.AdvanceTime(TimeDelta::Millis(10));
+  sender.SendPacket(std::move(media_packet), PacedPacketInfo());
+  ASSERT_TRUE(transport_.last_packet().has_value());
+  const CopyOnWriteBuffer original = transport_.last_packet()->packet.Buffer();
+
+  std::unique_ptr<RtpPacketToSend> resend =
+      packet_history.GetPacketAndMarkAsPending(media_sequence_number);
+  ASSERT_THAT(resend, NotNull());
+  EXPECT_FALSE(resend->is_sealed());
+  resend->set_packet_type(RtpPacketMediaType::kRetransmission);
+  resend->set_retransmitted_sequence_number(media_sequence_number);
+  resend->set_original_ssrc(kSsrc);
+  resend->set_transport_sequence_number(2);
+  time_controller_.AdvanceTime(TimeDelta::Millis(50));
+  sender.SendPacket(std::move(resend), PacedPacketInfo());
+
+  EXPECT_NE(transport_.last_packet()->packet.Buffer(), original);
+  EXPECT_EQ(
+      transport_.last_packet()->packet.GetExtension<TransportSequenceNumber>(),
+      2u);
+  EXPECT_EQ(transport_.last_packet()->packet.GetExtension<AbsoluteSendTime>(),
+            AbsoluteSendTime::To24Bits(env_.clock().CurrentTime()));
+}
+
+TEST_F(RtpSenderEgressTest,
+       FlushedPacketStampsExtensionsOnceAndKeepsBytesOnSecondResend) {
+  header_extensions_.RegisterByUri(kTransportSequenceNumberExtensionId,
+                                   TransportSequenceNumber::Uri());
+  header_extensions_.RegisterByUri(kAbsoluteSendTimeExtensionId,
+                                   AbsoluteSendTime::Uri());
+  header_extensions_.RegisterByUri(kTransmissionOffsetExtensionId,
+                                   TransmissionOffset::Uri());
+  header_extensions_.RegisterByUri(kVideoTimingExtensionId,
+                                   VideoTimingExtension::Uri());
+  std::unique_ptr<RtpSenderEgress> sender = CreateRtpSenderEgress();
+  const TimeDelta kRtt = TimeDelta::Millis(100);
+  packet_history_.SetRtt(kRtt);
+  packet_history_.SetStorePacketsStatus(
+      RtpPacketHistory::StorageMode::kStoreAndCull, 10);
+
+  std::unique_ptr<RtpPacketToSend> media_packet = BuildRtpPacket();
+  media_packet->SetExtension<VideoTimingExtension>(VideoSendTiming{});
+  media_packet->set_allow_retransmission(true);
+  media_packet->set_allow_sending(false);
+  const uint16_t media_sequence_number = media_packet->SequenceNumber();
+  sender->SendPacket(std::move(media_packet), PacedPacketInfo());
+  ASSERT_FALSE(transport_.last_packet().has_value());
+
+  // First resend of the flushed packet is its first real transmission, so
+  // send-time extensions must be stamped.
+  time_controller_.AdvanceTime(2 * kRtt);
+  std::unique_ptr<RtpPacketToSend> first_resend =
+      packet_history_.GetPacketAndMarkAsPending(media_sequence_number);
+  ASSERT_THAT(first_resend, NotNull());
+  EXPECT_FALSE(first_resend->is_sealed());
+  first_resend->set_packet_type(RtpPacketMediaType::kRetransmission);
+  first_resend->set_retransmitted_sequence_number(media_sequence_number);
+  first_resend->set_original_ssrc(kSsrc);
+  first_resend->set_transport_sequence_number(7);
+  sender->SendPacket(std::move(first_resend), PacedPacketInfo());
+  ASSERT_TRUE(transport_.last_packet().has_value());
+  EXPECT_EQ(
+      transport_.last_packet()->packet.GetExtension<TransportSequenceNumber>(),
+      7u);
+  EXPECT_EQ(transport_.last_packet()->packet.GetExtension<AbsoluteSendTime>(),
+            AbsoluteSendTime::To24Bits(env_.clock().CurrentTime()));
+  const CopyOnWriteBuffer first_sent =
+      transport_.last_packet()->packet.Buffer();
+
+  // Second resend must reuse the exact bytes from the first transmission.
+  time_controller_.AdvanceTime(kRtt);
+  std::unique_ptr<RtpPacketToSend> second_resend =
+      packet_history_.GetPacketAndMarkAsPending(media_sequence_number);
+  ASSERT_THAT(second_resend, NotNull());
+  EXPECT_TRUE(second_resend->is_sealed());
+  EXPECT_EQ(second_resend->transport_sequence_number(), 7);
+  second_resend->set_packet_type(RtpPacketMediaType::kRetransmission);
+  second_resend->set_retransmitted_sequence_number(media_sequence_number);
+  second_resend->set_original_ssrc(kSsrc);
+  time_controller_.AdvanceTime(TimeDelta::Millis(50));
+  sender->SendPacket(std::move(second_resend), PacedPacketInfo());
+
+  EXPECT_EQ(transport_.last_packet()->packet.Buffer(), first_sent);
+}
+
+TEST_F(RtpSenderEgressTest, NonPacedPacketSenderKeepsOriginalBytesOnResend) {
+  header_extensions_.RegisterByUri(kTransportSequenceNumberExtensionId,
+                                   TransportSequenceNumber::Uri());
+  header_extensions_.RegisterByUri(kAbsoluteSendTimeExtensionId,
+                                   AbsoluteSendTime::Uri());
+  std::unique_ptr<RtpSenderEgress> sender = CreateRtpSenderEgress();
+  packet_history_.SetStorePacketsStatus(
+      RtpPacketHistory::StorageMode::kStoreAndCull, 10);
+
+  PacketSequencer sequencer(kSsrc, kRtxSsrc,
+                            /*require_marker_before_media_padding=*/false,
+                            &env_.clock());
+  sequencer.set_media_sequence_number(kStartSequenceNumber);
+  RtpSenderEgress::NonPacedPacketSender non_paced_sender(
+      *time_controller_.GetMainThread(), sender.get(), &sequencer);
+
+  std::unique_ptr<RtpPacketToSend> media_packet = BuildRtpPacket();
+  media_packet->set_allow_retransmission(true);
+  std::vector<std::unique_ptr<RtpPacketToSend>> packets;
+  packets.push_back(std::move(media_packet));
+  non_paced_sender.EnqueuePackets(std::move(packets));
+
+  ASSERT_TRUE(transport_.last_packet().has_value());
+  EXPECT_EQ(
+      transport_.last_packet()->packet.GetExtension<TransportSequenceNumber>(),
+      1u);
+  const CopyOnWriteBuffer original = transport_.last_packet()->packet.Buffer();
+
+  std::unique_ptr<RtpPacketToSend> resend =
+      packet_history_.GetPacketAndMarkAsPending(kStartSequenceNumber);
+  ASSERT_THAT(resend, NotNull());
+  EXPECT_TRUE(resend->is_sealed());
+  resend->set_packet_type(RtpPacketMediaType::kRetransmission);
+  resend->set_retransmitted_sequence_number(kStartSequenceNumber);
+  resend->set_original_ssrc(kSsrc);
+
+  time_controller_.AdvanceTime(TimeDelta::Millis(50));
+  packets.clear();
+  packets.push_back(std::move(resend));
+  non_paced_sender.EnqueuePackets(std::move(packets));
+  EXPECT_EQ(transport_.last_packet()->packet.Buffer(), original);
+
+  // Next new packet should receive transport sequence number 2.
+  packets.clear();
+  packets.push_back(BuildRtpPacket());
+  non_paced_sender.EnqueuePackets(std::move(packets));
+  EXPECT_EQ(
+      transport_.last_packet()->packet.GetExtension<TransportSequenceNumber>(),
+      2u);
 }
 
 TEST_F(RtpSenderEgressTest, StreamDataCountersCallbacks) {

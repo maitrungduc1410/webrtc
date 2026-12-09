@@ -20,10 +20,12 @@
 #include <utility>
 
 #include "api/environment/environment.h"
+#include "api/field_trials_view.h"
 #include "api/function_view.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
 #include "modules/include/module_common_types_public.h"
+#include "modules/rtp_rtcp/include/rtp_rtcp_defines.h"
 #include "modules/rtp_rtcp/source/rtp_packet_to_send.h"
 #include "rtc_base/checks.h"
 #include "rtc_base/logging.h"
@@ -36,6 +38,11 @@ namespace {
 
 constexpr size_t kOldPayloadPaddingSizeHysteresis = 100;
 constexpr uint16_t kMaxOldPayloadPaddingSequenceNumber = 1 << 13;
+
+bool IsMediaPacket(std::optional<RtpPacketMediaType> packet_type) {
+  return packet_type == RtpPacketMediaType::kVideo ||
+         packet_type == RtpPacketMediaType::kAudio;
+}
 
 }  // namespace
 
@@ -62,6 +69,8 @@ RtpPacketHistory::RtpPacketHistory(const Environment& env,
                                    PaddingMode padding_mode)
     : clock_(&env.clock()),
       padding_mode_(padding_mode),
+      keep_plain_retransmission_extensions_(!env.field_trials().IsDisabled(
+          "WebRTC-KeepPlainRetransmissionExtensions")),
       retransmit_flushed_packets_settings_(env.field_trials()),
       number_to_store_(0),
       mode_(StorageMode::kDisabled),
@@ -96,6 +105,46 @@ void RtpPacketHistory::SetRtt(TimeDelta rtt) {
   // become "old" and subject to removal.
   if (mode_ != StorageMode::kDisabled) {
     CullOldPackets();
+  }
+}
+
+void RtpPacketHistory::OnPacketSent(std::unique_ptr<RtpPacketToSend> packet,
+                                    Timestamp send_time) {
+  RTC_DCHECK(packet);
+  RTC_DCHECK(packet->allow_sending());
+  if (keep_plain_retransmission_extensions_) {
+    packet->Seal();
+  }
+  if (packet->retransmitted_sequence_number()) {
+    RTC_DCHECK(packet->packet_type() == RtpPacketMediaType::kRetransmission);
+    MutexLock lock(&lock_);
+    if (mode_ == StorageMode::kDisabled) {
+      return;
+    }
+    StoredPacket* stored =
+        GetStoredPacket(*packet->retransmitted_sequence_number());
+    if (stored == nullptr) {
+      return;
+    }
+    // A flushed packet (stored with `allow_sending() == false` via
+    // PutRtpPacket) enters history unsealed without send-time header extensions
+    // written. On its first real transmission on the media SSRC (non-RTX),
+    // replace the stored packet with the now-sealed `packet` so subsequent
+    // retransmissions reuse the exact same wire bytes.
+    if (packet->is_sealed() && !stored->packet_->is_sealed() &&
+        packet->Ssrc() == stored->packet_->Ssrc()) {
+      RTC_DCHECK_EQ(packet->SequenceNumber(),
+                    *packet->retransmitted_sequence_number());
+      stored->packet_ = std::move(packet);
+    }
+    stored->set_send_time(send_time);
+    stored->pending_transmission_ = false;
+    stored->IncrementTimesRetransmitted();
+    return;
+  }
+
+  if (IsMediaPacket(packet->packet_type()) && packet->allow_retransmission()) {
+    PutRtpPacket(std::move(packet), send_time);
   }
 }
 

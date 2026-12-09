@@ -24,6 +24,7 @@
 #include "modules/rtp_rtcp/include/rtp_rtcp_defines.h"
 #include "modules/rtp_rtcp/source/rtp_header_extensions.h"
 #include "modules/rtp_rtcp/source/rtp_packet.h"
+#include "rtc_base/checks.h"
 
 namespace webrtc {
 // Class to hold rtp packet with metadata for sender side.
@@ -150,12 +151,17 @@ class RtpPacketToSend : public RtpPacket {
   std::optional<TimeDelta> time_in_send_queue() const {
     return time_in_send_queue_;
   }
-  // A sequence number guaranteed to be monotically increasing by one for all
-  // packets where transport feedback is expected.
+  // Transport-wide sequence number used when transport feedback is expected.
+  // Monotonically increasing by one for each newly sent packet; non-RTX
+  // retransmissions (sealed packets) retain their original sequence number.
   std::optional<int64_t> transport_sequence_number() const {
     return transport_sequence_number_;
   }
   void set_transport_sequence_number(int64_t transport_sequence_number) {
+    if (is_sealed()) {
+      RTC_DCHECK_NOTREACHED();
+      return;
+    }
     transport_sequence_number_ = transport_sequence_number;
   }
   // Transport is capable of handling explicit congestion notification and the

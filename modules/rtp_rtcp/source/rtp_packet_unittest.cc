@@ -32,6 +32,7 @@
 #include "modules/rtp_rtcp/source/rtp_header_extensions.h"
 #include "modules/rtp_rtcp/source/rtp_packet_received.h"
 #include "modules/rtp_rtcp/source/rtp_packet_to_send.h"
+#include "rtc_base/checks.h"
 #include "rtc_base/copy_on_write_buffer.h"
 #include "test/gmock.h"
 #include "test/gtest.h"
@@ -1392,6 +1393,127 @@ TEST(RtpPacketToSendTest, SetsAllowSending) {
   packet.set_allow_sending(false);
   EXPECT_FALSE(packet.allow_sending());
 }
+
+TEST(RtpPacketTest, SealIsOneWayAndInheritedByCopies) {
+  RtpPacketToSend::ExtensionManager extensions;
+  extensions.Register<TransmissionOffset>(kTransmissionOffsetExtensionId);
+  RtpPacket packet(&extensions);
+  packet.SetPayloadType(kPayloadType);
+  packet.SetSequenceNumber(kSeqNum);
+  packet.SetTimestamp(kTimestamp);
+  packet.SetSsrc(kSsrc);
+  ASSERT_TRUE(packet.SetExtension<TransmissionOffset>(kTimeOffset));
+  EXPECT_FALSE(packet.is_sealed());
+
+  packet.Seal();
+  EXPECT_TRUE(packet.is_sealed());
+
+  RtpPacket copied_packet(packet);
+  EXPECT_TRUE(copied_packet.is_sealed());
+  EXPECT_EQ(copied_packet.Buffer(), packet.Buffer());
+}
+
+TEST(RtpPacketTest, CopyHeaderFromSealedPacketIsUnsealed) {
+  RtpPacketToSend::ExtensionManager extensions;
+  extensions.Register<TransmissionOffset>(kTransmissionOffsetExtensionId);
+  RtpPacket packet(&extensions);
+  packet.SetPayloadType(kPayloadType);
+  packet.SetSequenceNumber(kSeqNum);
+  packet.SetTimestamp(kTimestamp);
+  packet.SetSsrc(kSsrc);
+  ASSERT_TRUE(packet.SetExtension<TransmissionOffset>(kTimeOffset));
+  packet.Seal();
+
+  RtpPacket header_copy;
+  header_copy.CopyHeaderFrom(packet);
+  EXPECT_FALSE(header_copy.is_sealed());
+  EXPECT_EQ(header_copy.SequenceNumber(), kSeqNum);
+  header_copy.SetSequenceNumber(kSeqNum + 1);
+  EXPECT_EQ(header_copy.SequenceNumber(), kSeqNum + 1);
+  EXPECT_EQ(packet.SequenceNumber(), kSeqNum);
+}
+
+TEST(RtpPacketToSendTest, SealedPacketAllowsNonWireMetadataUpdates) {
+  RtpPacketToSend packet(nullptr);
+  packet.SetSsrc(kSsrc);
+  packet.SetSequenceNumber(kSeqNum);
+  packet.set_transport_sequence_number(7);
+  packet.Seal();
+
+  RtpPacketToSend copied_packet(packet);
+  EXPECT_TRUE(copied_packet.is_sealed());
+  copied_packet.set_packet_type(RtpPacketMediaType::kRetransmission);
+  copied_packet.set_allow_sending(true);
+  copied_packet.set_allow_retransmission(false);
+  copied_packet.set_retransmitted_sequence_number(kSeqNum);
+  copied_packet.set_original_ssrc(kSsrc);
+  copied_packet.set_send_as_ect1();
+  copied_packet.set_time_in_send_queue(TimeDelta::Millis(5));
+
+  EXPECT_EQ(copied_packet.packet_type(), RtpPacketMediaType::kRetransmission);
+  EXPECT_TRUE(copied_packet.allow_sending());
+  EXPECT_FALSE(copied_packet.allow_retransmission());
+  EXPECT_EQ(copied_packet.retransmitted_sequence_number(), kSeqNum);
+  EXPECT_EQ(copied_packet.original_ssrc(), kSsrc);
+  EXPECT_TRUE(copied_packet.send_as_ect1());
+  EXPECT_EQ(copied_packet.time_in_send_queue(), TimeDelta::Millis(5));
+  EXPECT_EQ(copied_packet.transport_sequence_number(), 7);
+}
+
+#if RTC_DCHECK_IS_ON && GTEST_HAS_DEATH_TEST && !defined(WEBRTC_ANDROID)
+TEST(RtpPacketDeathTest, SealedPacketRejectsWireMutations) {
+  RtpPacketToSend::ExtensionManager extensions;
+  extensions.Register<TransmissionOffset>(kTransmissionOffsetExtensionId);
+  RtpPacketToSend packet(&extensions);
+  packet.SetPayloadType(kPayloadType);
+  packet.SetSequenceNumber(kSeqNum);
+  packet.SetTimestamp(kTimestamp);
+  packet.SetSsrc(kSsrc);
+  ASSERT_TRUE(packet.SetExtension<TransmissionOffset>(kTimeOffset));
+  packet.set_transport_sequence_number(7);
+  packet.SetPayload(std::vector<uint8_t>{1, 2, 3, 4});
+  packet.Seal();
+
+  EXPECT_DEATH(packet.SetExtension<TransmissionOffset>(kTimeOffset + 1), "");
+  EXPECT_DEATH(packet.SetSequenceNumber(kSeqNum + 1), "");
+  EXPECT_DEATH(packet.SetTimestamp(kTimestamp + 1), "");
+  EXPECT_DEATH(packet.SetMarker(true), "");
+  EXPECT_DEATH(packet.SetPayloadType(kPayloadType + 1), "");
+  EXPECT_DEATH(packet.SetSsrc(kSsrc + 1), "");
+  EXPECT_DEATH(packet.RemoveExtension(kRtpExtensionTransmissionTimeOffset), "");
+  EXPECT_DEATH(packet.SetPadding(4), "");
+  EXPECT_DEATH(packet.SetPayloadSize(0), "");
+  EXPECT_DEATH(packet.Clear(), "");
+  EXPECT_DEATH(packet.ZeroMutableExtensions(), "");
+  EXPECT_DEATH(packet.set_transport_sequence_number(99), "");
+}
+#endif
+
+#if !RTC_DCHECK_IS_ON
+TEST(RtpPacketTest, SealedPacketIgnoresWireMutationsWhenDcheckDisabled) {
+  RtpPacketToSend::ExtensionManager extensions;
+  extensions.Register<TransmissionOffset>(kTransmissionOffsetExtensionId);
+  RtpPacketToSend packet(&extensions);
+  packet.SetPayloadType(kPayloadType);
+  packet.SetSequenceNumber(kSeqNum);
+  packet.SetTimestamp(kTimestamp);
+  packet.SetSsrc(kSsrc);
+  ASSERT_TRUE(packet.SetExtension<TransmissionOffset>(kTimeOffset));
+  packet.set_transport_sequence_number(7);
+  const CopyOnWriteBuffer original = packet.Buffer();
+  packet.Seal();
+
+  EXPECT_FALSE(packet.SetExtension<TransmissionOffset>(kTimeOffset + 1));
+  EXPECT_FALSE(packet.RemoveExtension(kRtpExtensionTransmissionTimeOffset));
+  EXPECT_FALSE(packet.SetPadding(4));
+  packet.SetSequenceNumber(kSeqNum + 1);
+  packet.set_transport_sequence_number(99);
+
+  EXPECT_EQ(packet.SequenceNumber(), kSeqNum);
+  EXPECT_EQ(packet.transport_sequence_number(), 7);
+  EXPECT_EQ(packet.Buffer(), original);
+}
+#endif
 
 }  // namespace
 }  // namespace webrtc

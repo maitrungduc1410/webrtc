@@ -93,6 +93,9 @@ void RtpSenderEgress::NonPacedPacketSender::EnqueuePackets(
 void RtpSenderEgress::NonPacedPacketSender::PrepareForSend(
     RtpPacketToSend* packet) {
   RTC_DCHECK_RUN_ON(&worker_queue_);
+  if (packet->is_sealed()) {
+    return;
+  }
   // Assign sequence numbers, but not for flexfec which is already running on
   // an internally maintained sequence number series.
   if (packet->Ssrc() != sender_->FlexFecSsrc()) {
@@ -215,6 +218,17 @@ void RtpSenderEgress::SendPacket(std::unique_ptr<RtpPacketToSend> packet,
     }
   }
 
+  if (!packet->allow_sending()) {
+    // TODO(bugs.webrtc.org/564720400): Either remove or make permanent skipping
+    // network transmission if allow_sending is false.
+    if (IsMediaPacket(packet->packet_type()) &&
+        packet->allow_retransmission()) {
+      // Packet should not be sent, just put it in the packet history.
+      packet_history_->PutRtpPacket(std::move(packet), now);
+    }
+    return;
+  }
+
   // Bug webrtc:7859. While FEC is invoked from rtp_sender_video, and not after
   // the pacer, these modifications of the header below are happening after the
   // FEC protection packets are calculated. This will corrupt recovered packets
@@ -223,7 +237,7 @@ void RtpSenderEgress::SendPacket(std::unique_ptr<RtpPacketToSend> packet,
   // In case of VideoTimingExtension, since it's present not in every packet,
   // data after rtp header may be corrupted if these packets are protected by
   // the FEC.
-  if (packet->allow_sending()) {
+  if (!packet->is_sealed()) {
     if (packet->HasExtension<TransmissionOffset>() &&
         packet->capture_time() > Timestamp::Zero()) {
       TimeDelta diff = now - packet->capture_time();
@@ -247,33 +261,27 @@ void RtpSenderEgress::SendPacket(std::unique_ptr<RtpPacketToSend> packet,
         packet->set_pacer_exit_time(now);
       }
     }
+  }
 
-    auto compound_packet = Packet{
-        .rtp_packet = std::move(packet), .info = pacing_info, .now = now};
-    if (enable_send_packet_batching_ && !is_audio_) {
-      packets_to_send_.push_back(std::move(compound_packet));
-    } else {
-      CompleteSendPacket(compound_packet, false);
-    }
-  } else if (IsMediaPacket(packet->packet_type()) &&
-             packet->allow_retransmission()) {
-    // TODO(bugs.webrtc.org/564720400): Either remove or make permanent skipping
-    // network transmission if allow_sending is false.
-    //
-    // Packet should not be sent, just put it in the packet history.
-    packet_history_->PutRtpPacket(std::move(packet), now);
+  auto compound_packet =
+      Packet{.rtp_packet = std::move(packet), .info = pacing_info, .now = now};
+  if (enable_send_packet_batching_ && !is_audio_) {
+    packets_to_send_.push_back(std::move(compound_packet));
+  } else {
+    CompleteSendPacket(std::move(compound_packet), false);
   }
 }
 
 void RtpSenderEgress::OnBatchComplete() {
   RTC_DCHECK_RUN_ON(worker_queue_);
   for (auto& packet : packets_to_send_) {
-    CompleteSendPacket(packet, &packet == &packets_to_send_.back());
+    bool last_in_batch = &packet == &packets_to_send_.back();
+    CompleteSendPacket(std::move(packet), last_in_batch);
   }
   packets_to_send_.clear();
 }
 
-void RtpSenderEgress::CompleteSendPacket(const Packet& compound_packet,
+void RtpSenderEgress::CompleteSendPacket(Packet compound_packet,
                                          bool last_in_batch) {
   RTC_DCHECK_RUN_ON(worker_queue_);
   auto& [packet, pacing_info, now] = compound_packet;
@@ -311,15 +319,6 @@ void RtpSenderEgress::CompleteSendPacket(const Packet& compound_packet,
   options.last_packet_in_batch = last_in_batch;
   const bool send_success = SendPacketToNetwork(*packet, options, pacing_info);
 
-  // Put packet in retransmission history or update pending status even if
-  // actual sending fails.
-  if (options.is_media && packet->allow_retransmission()) {
-    packet_history_->PutRtpPacket(std::make_unique<RtpPacketToSend>(*packet),
-                                  now);
-  } else if (packet->retransmitted_sequence_number()) {
-    packet_history_->MarkPacketAsSent(*packet->retransmitted_sequence_number());
-  }
-
   if (send_success) {
     // `media_has_been_sent_` is used by RTPSender to figure out if it can send
     // padding in the absence of transport-cc or abs-send-time.
@@ -335,6 +334,10 @@ void RtpSenderEgress::CompleteSendPacket(const Packet& compound_packet,
     UpdateRtpStats(now, packet->Ssrc(), packet_type, std::move(counter),
                    packet->size());
   }
+
+  // Put packet in retransmission history or update pending status even if
+  // actual sending fails.
+  packet_history_->OnPacketSent(std::move(packet), now);
 }
 
 RtpSendRates RtpSenderEgress::GetSendRates(Timestamp now) const {

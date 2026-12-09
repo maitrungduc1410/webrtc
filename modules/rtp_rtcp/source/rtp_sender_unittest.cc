@@ -1092,6 +1092,51 @@ TEST_F(RtpSenderTest, MarksRetransmittedPackets) {
   EXPECT_THAT(rtp_sender_->ReSendPacket(kMediaSequenceNumber), Gt(0));
 }
 
+TEST_F(RtpSenderTest, PreservesSealedStateOnResendWithoutRtx) {
+  packet_history_->SetStorePacketsStatus(
+      RtpPacketHistory::StorageMode::kStoreAndCull, 10);
+  std::unique_ptr<RtpPacketToSend> packet =
+      BuildRtpPacket(kPayload, true, 0, env_.clock().CurrentTime());
+  const uint16_t sequence_number = packet->SequenceNumber();
+  packet->set_allow_retransmission(true);
+  packet->Seal();
+  packet_history_->PutRtpPacket(std::move(packet), env_.clock().CurrentTime());
+
+  EXPECT_CALL(mock_paced_sender_, EnqueuePackets(ElementsAre(Pointee(Property(
+                                      &RtpPacketToSend::is_sealed, true)))));
+  EXPECT_THAT(rtp_sender_->ReSendPacket(sequence_number), Gt(0));
+}
+
+TEST_F(RtpSenderTest, CreatesUnsealedPacketOnResendWithRtx) {
+  EnableRtx();
+  std::unique_ptr<RtpPacketToSend> packet =
+      BuildRtpPacket(kPayload, true, 0, env_.clock().CurrentTime());
+  const uint16_t sequence_number = packet->SequenceNumber();
+  packet->set_allow_retransmission(true);
+  packet->Seal();
+  packet_history_->PutRtpPacket(std::move(packet), env_.clock().CurrentTime());
+
+  EXPECT_CALL(mock_paced_sender_, EnqueuePackets(ElementsAre(Pointee(Property(
+                                      &RtpPacketToSend::is_sealed, false)))));
+  EXPECT_THAT(rtp_sender_->ReSendPacket(sequence_number), Gt(0));
+}
+
+TEST_F(RtpSenderTest, PreservesUnsealedStateOnResendOfFlushedPacket) {
+  packet_history_->SetStorePacketsStatus(
+      RtpPacketHistory::StorageMode::kStoreAndCull, 10);
+  std::unique_ptr<RtpPacketToSend> packet =
+      BuildRtpPacket(kPayload, true, 0, env_.clock().CurrentTime());
+  const uint16_t sequence_number = packet->SequenceNumber();
+  packet->set_allow_retransmission(true);
+  packet->set_allow_sending(false);
+  packet_history_->PutRtpPacket(std::move(packet), env_.clock().CurrentTime());
+  time_controller_.AdvanceTime(TimeDelta::Seconds(1));
+
+  EXPECT_CALL(mock_paced_sender_, EnqueuePackets(ElementsAre(Pointee(Property(
+                                      &RtpPacketToSend::is_sealed, false)))));
+  EXPECT_THAT(rtp_sender_->ReSendPacket(sequence_number), Gt(0));
+}
+
 TEST_F(RtpSenderTest, GeneratedPaddingHasBweExtensions) {
   // Min requested size in order to use RTX payload.
   const size_t kMinPaddingSize = 50;

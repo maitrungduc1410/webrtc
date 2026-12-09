@@ -818,4 +818,131 @@ TEST_P(RtpPacketHistoryTest,
   EXPECT_TRUE(custom_multiplier_packet->allow_sending());
 }
 
+TEST_P(RtpPacketHistoryTest, OnPacketSentStoresAndSealsMediaPacket) {
+  hist_.SetStorePacketsStatus(StorageMode::kStoreAndCull, 10);
+
+  std::unique_ptr<RtpPacketToSend> packet = CreateRtpPacket(kStartSeqNum);
+  packet->set_packet_type(RtpPacketMediaType::kVideo);
+  packet->set_transport_sequence_number(7);
+  ASSERT_FALSE(packet->is_sealed());
+  hist_.OnPacketSent(std::move(packet), fake_clock_.CurrentTime());
+
+  std::unique_ptr<RtpPacketToSend> stored =
+      hist_.GetPacketAndMarkAsPending(kStartSeqNum);
+  ASSERT_THAT(stored, NotNull());
+  EXPECT_TRUE(stored->is_sealed());
+  EXPECT_EQ(stored->transport_sequence_number(), 7);
+}
+
+TEST_P(RtpPacketHistoryTest, PutRtpPacketDoesNotSealPacket) {
+  hist_.SetStorePacketsStatus(StorageMode::kStoreAndCull, 10);
+
+  std::unique_ptr<RtpPacketToSend> packet = CreateRtpPacket(kStartSeqNum);
+  ASSERT_FALSE(packet->is_sealed());
+  hist_.PutRtpPacket(std::move(packet), fake_clock_.CurrentTime());
+
+  std::unique_ptr<RtpPacketToSend> stored =
+      hist_.GetPacketAndMarkAsPending(kStartSeqNum);
+  ASSERT_THAT(stored, NotNull());
+  EXPECT_FALSE(stored->is_sealed());
+}
+
+TEST_P(RtpPacketHistoryTest,
+       OnPacketSentDoesNotReplaceStoredPacketWithDifferentSsrc) {
+  constexpr TimeDelta kRtt = TimeDelta::Millis(100);
+  constexpr uint32_t kMediaSsrc = 1234;
+  constexpr uint32_t kRtxSsrc = 5678;
+  hist_.SetStorePacketsStatus(StorageMode::kStoreAndCull, 10);
+  hist_.SetRtt(kRtt);
+
+  std::unique_ptr<RtpPacketToSend> packet = CreateRtpPacket(kStartSeqNum);
+  packet->SetSsrc(kMediaSsrc);
+  packet->set_allow_sending(false);
+  hist_.PutRtpPacket(std::move(packet), fake_clock_.CurrentTime());
+
+  fake_clock_.AdvanceTime(2 * kRtt);
+  ASSERT_THAT(hist_.GetPacketAndMarkAsPending(kStartSeqNum), NotNull());
+
+  std::unique_ptr<RtpPacketToSend> rtx_packet =
+      CreateRtpPacket(To16u(kStartSeqNum + 10));
+  rtx_packet->SetSsrc(kRtxSsrc);
+  rtx_packet->set_packet_type(RtpPacketMediaType::kRetransmission);
+  rtx_packet->set_retransmitted_sequence_number(kStartSeqNum);
+  hist_.OnPacketSent(std::move(rtx_packet), fake_clock_.CurrentTime());
+
+  fake_clock_.AdvanceTime(kRtt);
+  std::unique_ptr<RtpPacketToSend> stored =
+      hist_.GetPacketAndMarkAsPending(kStartSeqNum);
+  ASSERT_THAT(stored, NotNull());
+  EXPECT_EQ(stored->Ssrc(), kMediaSsrc);
+  EXPECT_EQ(stored->SequenceNumber(), kStartSeqNum);
+}
+
+TEST_P(RtpPacketHistoryTest,
+       OnPacketSentReplacesAndSealsUnsealedPacketOnSameSsrcResend) {
+  constexpr TimeDelta kRtt = TimeDelta::Millis(100);
+  constexpr uint32_t kMediaSsrc = 1234;
+  hist_.SetStorePacketsStatus(StorageMode::kStoreAndCull, 10);
+  hist_.SetRtt(kRtt);
+
+  std::unique_ptr<RtpPacketToSend> packet = CreateRtpPacket(kStartSeqNum);
+  packet->SetSsrc(kMediaSsrc);
+  packet->set_allow_sending(false);
+  ASSERT_FALSE(packet->is_sealed());
+  hist_.PutRtpPacket(std::move(packet), fake_clock_.CurrentTime());
+
+  // First same-SSRC retransmission replaces and seals the stored packet.
+  fake_clock_.AdvanceTime(2 * kRtt);
+  std::unique_ptr<RtpPacketToSend> first_resend =
+      hist_.GetPacketAndMarkAsPending(kStartSeqNum);
+  ASSERT_THAT(first_resend, NotNull());
+  EXPECT_FALSE(first_resend->is_sealed());
+  first_resend->set_packet_type(RtpPacketMediaType::kRetransmission);
+  first_resend->set_retransmitted_sequence_number(kStartSeqNum);
+  first_resend->set_transport_sequence_number(11);
+  hist_.OnPacketSent(std::move(first_resend), fake_clock_.CurrentTime());
+
+  fake_clock_.AdvanceTime(kRtt);
+  std::unique_ptr<RtpPacketToSend> stored =
+      hist_.GetPacketAndMarkAsPending(kStartSeqNum);
+  ASSERT_THAT(stored, NotNull());
+  EXPECT_TRUE(stored->is_sealed());
+  EXPECT_EQ(stored->transport_sequence_number(), 11);
+}
+
+TEST_P(RtpPacketHistoryTest,
+       OnPacketSentDoesNotOverwriteSealedPacketOnSameSsrcResend) {
+  constexpr TimeDelta kRtt = TimeDelta::Millis(100);
+  constexpr uint32_t kMediaSsrc = 1234;
+  hist_.SetStorePacketsStatus(StorageMode::kStoreAndCull, 10);
+  hist_.SetRtt(kRtt);
+
+  std::unique_ptr<RtpPacketToSend> packet = CreateRtpPacket(kStartSeqNum);
+  packet->SetSsrc(kMediaSsrc);
+  packet->set_packet_type(RtpPacketMediaType::kVideo);
+  packet->set_transport_sequence_number(11);
+  hist_.OnPacketSent(std::move(packet), fake_clock_.CurrentTime());
+
+  std::unique_ptr<RtpPacketToSend> resend =
+      hist_.GetPacketAndMarkAsPending(kStartSeqNum);
+  ASSERT_THAT(resend, NotNull());
+  EXPECT_TRUE(resend->is_sealed());
+  EXPECT_EQ(resend->transport_sequence_number(), 11);
+
+  std::unique_ptr<RtpPacketToSend> different_resend =
+      CreateRtpPacket(kStartSeqNum);
+  different_resend->SetSsrc(kMediaSsrc);
+  different_resend->set_packet_type(RtpPacketMediaType::kRetransmission);
+  different_resend->set_retransmitted_sequence_number(kStartSeqNum);
+  different_resend->set_transport_sequence_number(99);
+  hist_.OnPacketSent(std::move(different_resend), fake_clock_.CurrentTime());
+
+  fake_clock_.AdvanceTime(kRtt);
+  std::unique_ptr<RtpPacketToSend> stored =
+      hist_.GetPacketAndMarkAsPending(kStartSeqNum);
+  ASSERT_THAT(stored, NotNull());
+  EXPECT_TRUE(stored->is_sealed());
+  EXPECT_EQ(stored->transport_sequence_number(), 11);
+}
+
 }  // namespace webrtc

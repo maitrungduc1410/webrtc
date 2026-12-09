@@ -380,6 +380,53 @@ TEST_F(PacketRouterTest, AllocatesTransportSequenceNumbers) {
   packet_router.RemoveSendRtpModule(&rtp_1);
 }
 
+TEST_F(PacketRouterTest, KeepsTransportSequenceNumberOfSealedPacket) {
+  const uint16_t kSsrc1 = 1234;
+  const int64_t kOriginalTransportSequenceNumber = 42;
+
+  PacketRouter packet_router;
+  MockFunction<void(const RtpPacketToSend& packet,
+                    const PacedPacketInfo& pacing_info)>
+      notify_bwe_callback;
+  NiceMock<MockRtpRtcpInterface> rtp_1;
+  packet_router.RegisterNotifyBweCallback(notify_bwe_callback.AsStdFunction());
+
+  EXPECT_CALL(rtp_1, SSRC()).WillRepeatedly(Return(kSsrc1));
+  EXPECT_CALL(rtp_1, CanSendPacket).WillRepeatedly(Return(true));
+
+  packet_router.AddSendRtpModule(&rtp_1, false);
+  packet_router.SetSendPacketsAsEct1(true);
+
+  auto resend = BuildRtpPacket(kSsrc1);
+  EXPECT_TRUE(resend->ReserveExtension<TransportSequenceNumber>());
+  resend->set_transport_sequence_number(kOriginalTransportSequenceNumber);
+  resend->Seal();
+  auto next = BuildRtpPacket(kSsrc1);
+  EXPECT_TRUE(next->ReserveExtension<TransportSequenceNumber>());
+
+  InSequence s;
+  EXPECT_CALL(notify_bwe_callback, Call)
+      .WillOnce([&](const RtpPacketToSend& packet,
+                    const PacedPacketInfo& /* pacing_info */) {
+        EXPECT_EQ(packet.transport_sequence_number(),
+                  kOriginalTransportSequenceNumber);
+        EXPECT_TRUE(packet.send_as_ect1());
+      });
+  EXPECT_CALL(rtp_1, AssignSequenceNumber(
+                         Property(&RtpPacketToSend::is_sealed, false)));
+  EXPECT_CALL(notify_bwe_callback, Call)
+      .WillOnce([](const RtpPacketToSend& packet,
+                   const PacedPacketInfo& /* pacing_info */) {
+        EXPECT_EQ(packet.transport_sequence_number(), 1);
+        EXPECT_TRUE(packet.send_as_ect1());
+      });
+  packet_router.SendPacket(std::move(resend), PacedPacketInfo());
+  packet_router.SendPacket(std::move(next), PacedPacketInfo());
+
+  packet_router.OnBatchComplete();
+  packet_router.RemoveSendRtpModule(&rtp_1);
+}
+
 TEST_F(PacketRouterTest,
        DoesNotAllocateTransportSequenceNumberWithoutExtension) {
   const uint16_t kSsrc1 = 1234;

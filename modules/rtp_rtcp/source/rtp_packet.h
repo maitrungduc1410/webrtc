@@ -22,6 +22,7 @@
 #include "api/rtp_header_extension_id.h"
 #include "modules/rtp_rtcp/include/rtp_header_extension_map.h"
 #include "modules/rtp_rtcp/include/rtp_rtcp_defines.h"
+#include "rtc_base/checks.h"
 #include "rtc_base/copy_on_write_buffer.h"
 
 namespace webrtc {
@@ -101,6 +102,13 @@ class RtpPacket {
   std::span<const uint8_t> buffer() const { return buffer_; }
   size_t FreeCapacity() const { return capacity() - size(); }
   size_t MaxPayloadSize() const { return capacity() - headers_size(); }
+
+  // Marks the RTP packet's wire representation (header, extensions, payload,
+  // and padding) as immutable. Once sealed, the packet cannot be unsealed in
+  // place and copies inherit the sealed state; copy/move assignment replaces
+  // the entire packet, including its sealed state.
+  void Seal() { is_sealed_ = true; }
+  bool is_sealed() const { return is_sealed_; }
 
   // Reset fields and buffer.
   void Clear();
@@ -214,14 +222,19 @@ class RtpPacket {
 
   uint16_t SetExtensionLengthMaybeAddZeroPadding(size_t extensions_offset);
 
-  uint8_t* WriteAt(size_t offset) { return buffer_.MutableData() + offset; }
+  uint8_t* WriteAt(size_t offset) {
+    RTC_DCHECK(!is_sealed_);
+    return buffer_.MutableData() + offset;
+  }
   void WriteAt(size_t offset, uint8_t byte) {
+    RTC_DCHECK(!is_sealed_);
     buffer_.MutableData()[offset] = byte;
   }
   const uint8_t* ReadAt(size_t offset) const { return buffer_.data() + offset; }
 
   // Header.
   bool marker_;
+  bool is_sealed_ = false;
   uint8_t payload_type_;
   uint8_t padding_size_;
   uint16_t sequence_number_;
