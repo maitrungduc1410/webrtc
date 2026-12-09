@@ -375,6 +375,58 @@ TEST_F(AudioEgressTest, TestAudioInputLevelAndEnergyDuration) {
   EXPECT_DOUBLE_EQ(egress_->GetInputTotalDuration(), kExpectedDuration);
 }
 
+TEST_F(AudioEgressTest, StopSendResetsInputAudioLevelAndPreservesEnergy) {
+  ON_CALL(transport_, SendRtp).WillByDefault(Return(true));
+
+  // Per audio_level's kUpdateFrequency, we need more than 10 audio frames to
+  // get a non-zero audio level from the input source.
+  constexpr int kExpected = 6;
+  for (size_t i = 0; i < kExpected * 2; ++i) {
+    egress_->SendAudioData(GetAudioFrame(i));
+    time_controller_.AdvanceTime(TimeDelta::Millis(10));
+  }
+
+  ASSERT_EQ(egress_->GetInputAudioLevel(), kAudioLevel);
+  const double total_energy = egress_->GetInputTotalEnergy();
+  const double total_duration = egress_->GetInputTotalDuration();
+  ASSERT_GT(total_energy, 0.0);
+  ASSERT_GT(total_duration, 0.0);
+
+  egress_->StopSend();
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+
+  EXPECT_EQ(egress_->GetInputAudioLevel(), 0);
+  EXPECT_DOUBLE_EQ(egress_->GetInputTotalEnergy(), total_energy);
+  EXPECT_DOUBLE_EQ(egress_->GetInputTotalDuration(), total_duration);
+
+  // Additional frames passed while stopped should not raise the audio level.
+  for (size_t i = kExpected * 2; i < kExpected * 4; ++i) {
+    egress_->SendAudioData(GetAudioFrame(i));
+    time_controller_.AdvanceTime(TimeDelta::Millis(10));
+  }
+
+  EXPECT_EQ(egress_->GetInputAudioLevel(), 0);
+  EXPECT_DOUBLE_EQ(egress_->GetInputTotalEnergy(), total_energy);
+  EXPECT_DOUBLE_EQ(egress_->GetInputTotalDuration(), total_duration);
+}
+
+TEST_F(AudioEgressTest, StopSendResetsEncoder) {
+  auto mock_encoder = std::make_unique<NiceMock<MockAudioEncoder>>();
+  ON_CALL(*mock_encoder, SampleRateHz()).WillByDefault(Return(8000));
+  ON_CALL(*mock_encoder, NumChannels()).WillByDefault(Return(1));
+  ON_CALL(*mock_encoder, RtpTimestampRateHz()).WillByDefault(Return(8000));
+  EXPECT_CALL(*mock_encoder, Reset()).Times(1);
+
+  constexpr int kPcmuPayload = 0;
+  egress_->SetEncoder(kPcmuPayload, kPcmuFormat, std::move(mock_encoder));
+  egress_->StopSend();
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+
+  // Redundant StopSend() should not reset the encoder again.
+  egress_->StopSend();
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+}
+
 TEST_F(AudioEgressTest, ForwardsUplinkPacketLossFractionToEncoder) {
   auto mock_encoder = std::make_unique<NiceMock<MockAudioEncoder>>();
   ON_CALL(*mock_encoder, SampleRateHz()).WillByDefault(Return(8000));
