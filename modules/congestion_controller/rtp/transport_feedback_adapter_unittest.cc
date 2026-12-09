@@ -1270,4 +1270,74 @@ TEST(TransportFeedbackAdapterTest, VideoRtxIsNotAmbiguous) {
   EXPECT_FALSE(result->packet_feedbacks[0].ambiguous_receive_time);
 }
 
+TEST_P(TransportFeedbackAdapterTest,
+       AmbiguousReceiveTimeForUnchangedResendWithSameTransportSequenceNumber) {
+  TransportFeedbackAdapter adapter;
+
+  std::vector<PacketTemplate> feedback_1 = {
+      {.ssrc = 1234,
+       .transport_sequence_number = 1,
+       .rtp_sequence_number = 100,
+       .send_timestamp = Timestamp::Millis(100),
+       .receive_timestamp = Timestamp::Millis(120)},
+      {.ssrc = 1234,
+       .transport_sequence_number = 2,
+       .rtp_sequence_number = 101,
+       .send_timestamp = Timestamp::Millis(110)},  // Lost.
+      {.ssrc = 1234,
+       .transport_sequence_number = 3,
+       .rtp_sequence_number = 102,
+       .send_timestamp = Timestamp::Millis(120),
+       .receive_timestamp = Timestamp::Millis(140)},
+  };
+  for (const PacketTemplate& packet : feedback_1) {
+    adapter.AddPacket(CreatePacketToSend(packet), packet.pacing_info,
+                      /*overhead_bytes=*/0u, packet.send_timestamp);
+    adapter.ProcessSentPacket(SentPacketInfo(packet.transport_sequence_number,
+                                             packet.send_timestamp.ms()));
+  }
+  ASSERT_TRUE(
+      CreateAndProcessFeedback(feedback_1, adapter, Timestamp::Millis(150))
+          .has_value());
+
+  PacketTemplate resend = feedback_1[1];
+  resend.send_timestamp = Timestamp::Millis(160);
+  resend.receive_timestamp = Timestamp::Millis(180);
+  RtpPacketToSend resend_packet = CreatePacketToSend(resend);
+  resend_packet.set_packet_type(RtpPacketMediaType::kRetransmission);
+  resend_packet.set_original_ssrc(resend.ssrc);
+  adapter.AddPacket(resend_packet, resend.pacing_info,
+                    /*overhead_bytes=*/0u, resend.send_timestamp);
+  adapter.ProcessSentPacket(SentPacketInfo(resend.transport_sequence_number,
+                                           resend.send_timestamp.ms()));
+
+  PacketTemplate next = {
+      .ssrc = 1234,
+      .transport_sequence_number = 4,
+      .rtp_sequence_number = 103,
+      .send_timestamp = Timestamp::Millis(170),
+      .receive_timestamp = Timestamp::Millis(190),
+  };
+  adapter.AddPacket(CreatePacketToSend(next), next.pacing_info,
+                    /*overhead_bytes=*/0u, next.send_timestamp);
+  adapter.ProcessSentPacket(
+      SentPacketInfo(next.transport_sequence_number, next.send_timestamp.ms()));
+
+  std::vector<PacketTemplate> feedback_2 = {resend, next};
+  std::optional<TransportPacketsFeedback> result =
+      CreateAndProcessFeedback(feedback_2, adapter, Timestamp::Millis(200));
+  ASSERT_TRUE(result.has_value());
+  ASSERT_THAT(result->packet_feedbacks, SizeIs(2));
+  EXPECT_TRUE(result->packet_feedbacks[0].IsReceived());
+  EXPECT_TRUE(result->packet_feedbacks[0].ambiguous_receive_time);
+  EXPECT_EQ(result->packet_feedbacks[0].sent_packet.send_time,
+            resend.send_timestamp);
+  if (UseRfc8888CongestionControlFeedback()) {
+    EXPECT_TRUE(
+        result->packet_feedbacks[0].reported_recovered_for_the_first_time);
+  }
+  EXPECT_TRUE(result->packet_feedbacks[1].IsReceived());
+  EXPECT_FALSE(result->packet_feedbacks[1].ambiguous_receive_time);
+}
+
 }  // namespace webrtc
