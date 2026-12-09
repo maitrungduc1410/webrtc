@@ -904,8 +904,10 @@ void Call::DestroyVideoSendStream(webrtc::VideoSendStream* send_stream) {
 
   VideoSendStreamImpl::RtpStateMap rtp_states;
   VideoSendStreamImpl::RtpPayloadStateMap rtp_payload_states;
-  send_stream_impl->StopPermanentlyAndGetRtpStates(&rtp_states,
-                                                   &rtp_payload_states);
+  // TODO(bugs.webrtc.org/587243728): Hand the retired queue to
+  // RetiredEncoderQueues once async drain plumbing lands in a follow-up CL.
+  RTC_CHECK(!send_stream_impl->StopPermanentlyAndGetRtpStates(
+      &rtp_states, &rtp_payload_states));
   for (const auto& kv : rtp_states) {
     suspended_video_send_ssrcs_[kv.first] = kv.second;
   }

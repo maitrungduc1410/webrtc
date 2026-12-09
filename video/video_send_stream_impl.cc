@@ -48,6 +48,7 @@
 #include "api/video_codecs/video_encoder.h"
 #include "api/video_codecs/video_encoder_factory.h"
 #include "call/bitrate_allocator.h"
+#include "call/retired_queue_tracker.h"
 #include "call/rtp_config.h"
 #include "call/rtp_transport_controller_send_interface.h"
 #include "call/video_send_stream.h"
@@ -78,8 +79,6 @@
 namespace webrtc {
 namespace internal {
 namespace {
-
-constexpr TimeDelta kEncoderTimeOut = TimeDelta::Seconds(2);
 
 constexpr double kVideoHysteresis = 1.2;
 constexpr double kScreenshareHysteresis = 1.35;
@@ -379,6 +378,7 @@ VideoSendStreamImpl::VideoSendStreamImpl(
     const std::map<uint32_t, RtpPayloadState>& suspended_payload_states,
     std::unique_ptr<FecController> fec_controller,
     EncoderSwitchRequestCallback encoder_switch_request_callback,
+    std::optional<RetiredQueueTracker::Retiring> retiring_encoders,
     std::unique_ptr<VideoStreamEncoderInterface> video_stream_encoder_for_test)
     : env_(env),
       transport_(transport),
@@ -399,6 +399,7 @@ VideoSendStreamImpl::VideoSendStreamImpl(
                     metronome,
                     config_.encoder_selector,
                     std::move(encoder_switch_request_callback))),
+      retiring_encoders_(retiring_encoders),
       encoder_feedback_(
           env_,
           SupportsPerLayerPictureLossIndication(
@@ -499,6 +500,10 @@ void VideoSendStreamImpl::SetSource(
     VideoSourceInterface<VideoFrame>* source,
     const DegradationPreference& degradation_preference) {
   RTC_DCHECK_RUN_ON(&thread_checker_);
+  if (retiring_encoders_) {
+    deferred_source_ = DeferredSource{source, degradation_preference};
+    return;
+  }
   video_stream_encoder_->SetSource(source, degradation_preference);
 }
 
@@ -542,13 +547,13 @@ void VideoSendStreamImpl::SetCsrcs(std::span<const uint32_t> csrcs) {
   RTC_DCHECK_RUN_ON(&thread_checker_);
   rtp_video_sender_->SetCsrcs(csrcs);
 }
-void VideoSendStreamImpl::StopPermanentlyAndGetRtpStates(
+std::unique_ptr<TaskQueueBase, TaskQueueDeleter>
+VideoSendStreamImpl::StopPermanentlyAndGetRtpStates(
     VideoSendStreamImpl::RtpStateMap* rtp_state_map,
     VideoSendStreamImpl::RtpPayloadStateMap* payload_state_map) {
   RTC_DCHECK_RUN_ON(&thread_checker_);
-  // TODO(bugs.webrtc.org/587243728): Return the retired queue to Call once
-  // async drain plumbing lands in a follow-up CL.
-  RTC_CHECK(!video_stream_encoder_->Stop());
+  std::unique_ptr<TaskQueueBase, TaskQueueDeleter> retired_encoder_queue =
+      video_stream_encoder_->Stop();
 
   running_ = false;
   // Always run these cleanup steps regardless of whether running_ was set
@@ -557,6 +562,49 @@ void VideoSendStreamImpl::StopPermanentlyAndGetRtpStates(
   Stop();
   *rtp_state_map = GetRtpStates();
   *payload_state_map = GetRtpPayloadStates();
+  return retired_encoder_queue;
+}
+
+void VideoSendStreamImpl::OnEncoderQueuesDrained(
+    RetiredQueueTracker::Drained drained_so_far) {
+  RTC_DCHECK_RUN_ON(&thread_checker_);
+  // Deferring until previously retired encoders have drained ensures recreating
+  // a stream never spawns overlapping hardware encoders (which may have a limit
+  // on concurrent instances) or races on a shared Config::encoder_selector.
+  // Note that this only applies within the same Call (i.e. PeerConnection),
+  // since retired queues are tracked per Call.
+  if (!retiring_encoders_) {
+    return;
+  }
+  if (!drained_so_far.Includes(*retiring_encoders_)) {
+    return;
+  }
+  retiring_encoders_ = std::nullopt;
+  if (IsRunning()) {
+    // Give the newly active encoder a full `kEncoderTimeOut` window starting
+    // from drain rather than whatever remainder is left on the timer.
+    check_encoder_activity_task_.Stop();
+    StartCheckEncoderActivityTask();
+  }
+  if (deferred_bitrate_update_) {
+    const DeferredBitrateUpdate update = *deferred_bitrate_update_;
+    deferred_bitrate_update_ = std::nullopt;
+    video_stream_encoder_->OnBitrateUpdated(
+        update.target_bitrate, update.link_allocation, update.fraction_lost,
+        update.round_trip_time_ms, update.cwnd_reduce_ratio);
+  }
+  if (deferred_source_) {
+    const DeferredSource deferred_source = *deferred_source_;
+    deferred_source_ = std::nullopt;
+    video_stream_encoder_->SetSource(deferred_source.source,
+                                     deferred_source.degradation_preference);
+    if (deferred_source.source != nullptr) {
+      // Frames delivered on the shared worker/network thread while the source
+      // was deferred hit a broadcaster with no sinks and are dropped; request a
+      // refresh frame so static/zero-hertz sources do not stay stale.
+      deferred_source.source->RequestRefreshFrame();
+    }
+  }
 }
 
 void VideoSendStreamImpl::GenerateKeyFrame(
@@ -618,31 +666,34 @@ void VideoSendStreamImpl::StartupVideoSendStream() {
   RTC_DCHECK(has_active_encodings_);
 
   bitrate_allocator_->AddObserver(this, GetAllocationConfig());
-  // Start monitoring encoder activity.
-  {
-    RTC_DCHECK(!check_encoder_activity_task_.Running());
-
-    activity_ = false;
-    timed_out_ = false;
-    check_encoder_activity_task_ = RepeatingTaskHandle::DelayedStart(
-        network_queue_, kEncoderTimeOut, [this] {
-          RTC_DCHECK_RUN_ON(&thread_checker_);
-          if (!activity_) {
-            if (!timed_out_) {
-              SignalEncoderTimedOut();
-            }
-            timed_out_ = true;
-            disable_padding_ = true;
-          } else if (timed_out_) {
-            SignalEncoderActive();
-            timed_out_ = false;
-          }
-          activity_ = false;
-          return kEncoderTimeOut;
-        });
-  }
-
+  StartCheckEncoderActivityTask();
   video_stream_encoder_->SendKeyFrame();
+}
+
+void VideoSendStreamImpl::StartCheckEncoderActivityTask() {
+  RTC_DCHECK(!check_encoder_activity_task_.Running());
+
+  activity_ = false;
+  timed_out_ = false;
+  check_encoder_activity_task_ = RepeatingTaskHandle::DelayedStart(
+      network_queue_, kEncoderTimeOut, [this] {
+        RTC_DCHECK_RUN_ON(&thread_checker_);
+        if (retiring_encoders_) {
+          return kEncoderTimeOut;
+        }
+        if (!activity_) {
+          if (!timed_out_) {
+            SignalEncoderTimedOut();
+          }
+          timed_out_ = true;
+          disable_padding_ = true;
+        } else if (timed_out_) {
+          SignalEncoderActive();
+          timed_out_ = false;
+        }
+        activity_ = false;
+        return kEncoderTimeOut;
+      });
 }
 
 void VideoSendStreamImpl::Stop() {
@@ -663,9 +714,29 @@ void VideoSendStreamImpl::StopVideoSendStream() {
   RTC_DCHECK_RUN_ON(&thread_checker_);
   bitrate_allocator_->RemoveObserver(this);
   check_encoder_activity_task_.Stop();
-  video_stream_encoder_->OnBitrateUpdated(DataRate::Zero(), DataRate::Zero(), 0,
-                                          0, 0);
+  ForwardOrDeferBitrateUpdate(DataRate::Zero(), DataRate::Zero(), 0, 0, 0);
   stats_proxy_.OnSetEncoderTargetRate(0);
+}
+
+void VideoSendStreamImpl::ForwardOrDeferBitrateUpdate(
+    DataRate target_bitrate,
+    DataRate link_allocation,
+    uint8_t fraction_lost,
+    int64_t round_trip_time_ms,
+    double cwnd_reduce_ratio) {
+  if (retiring_encoders_) {
+    deferred_bitrate_update_ = DeferredBitrateUpdate{
+        .target_bitrate = target_bitrate,
+        .link_allocation = link_allocation,
+        .fraction_lost = fraction_lost,
+        .round_trip_time_ms = round_trip_time_ms,
+        .cwnd_reduce_ratio = cwnd_reduce_ratio,
+    };
+    return;
+  }
+  video_stream_encoder_->OnBitrateUpdated(target_bitrate, link_allocation,
+                                          fraction_lost, round_trip_time_ms,
+                                          cwnd_reduce_ratio);
 }
 
 void VideoSendStreamImpl::SignalEncoderTimedOut() {
@@ -837,7 +908,7 @@ uint32_t VideoSendStreamImpl::OnBitrateUpdated(BitrateAllocationUpdate update) {
         std::min(*encoder_max_bitrate_, encoder_target_rate_);
   }
   link_allocation = std::max(encoder_target_rate_, link_allocation);
-  video_stream_encoder_->OnBitrateUpdated(
+  ForwardOrDeferBitrateUpdate(
       encoder_target_rate_, link_allocation,
       dchecked_cast<uint8_t>(update.packet_loss_ratio * 256),
       update.round_trip_time.ms(), update.cwnd_reduce_ratio);

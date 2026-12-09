@@ -41,6 +41,7 @@
 #include "api/video/video_stream_encoder_settings.h"
 #include "api/video_codecs/video_encoder.h"
 #include "call/bitrate_allocator.h"
+#include "call/retired_queue_tracker.h"
 #include "call/rtp_config.h"
 #include "call/rtp_transport_controller_send_interface.h"
 #include "call/rtp_video_sender_interface.h"
@@ -83,6 +84,8 @@ class VideoSendStreamImpl : public webrtc::VideoSendStream,
   using RtpStateMap = std::map<uint32_t, RtpState>;
   using RtpPayloadStateMap = std::map<uint32_t, RtpPayloadState>;
 
+  static constexpr TimeDelta kEncoderTimeOut = TimeDelta::Seconds(2);
+
   VideoSendStreamImpl(
       const Environment& env,
       int num_cpu_cores,
@@ -97,6 +100,8 @@ class VideoSendStreamImpl : public webrtc::VideoSendStream,
       const RtpPayloadStateMap& suspended_payload_states,
       std::unique_ptr<FecController> fec_controller,
       EncoderSwitchRequestCallback encoder_switch_request_callback = nullptr,
+      std::optional<RetiredQueueTracker::Retiring> retiring_encoders =
+          std::nullopt,
       std::unique_ptr<VideoStreamEncoderInterface>
           video_stream_encoder_for_test = nullptr);
   ~VideoSendStreamImpl() override;
@@ -122,8 +127,12 @@ class VideoSendStreamImpl : public webrtc::VideoSendStream,
 
   void SetCsrcs(std::span<const uint32_t> csrcs) override;
 
-  void StopPermanentlyAndGetRtpStates(RtpStateMap* rtp_state_map,
-                                      RtpPayloadStateMap* payload_state_map);
+  [[nodiscard]] std::unique_ptr<TaskQueueBase, TaskQueueDeleter>
+  StopPermanentlyAndGetRtpStates(RtpStateMap* rtp_state_map,
+                                 RtpPayloadStateMap* payload_state_map);
+  // Forwards the latest bitrate update and source deferred while waiting for
+  // `retiring_encoders_` once `drained_so_far` includes it.
+  void OnEncoderQueuesDrained(RetiredQueueTracker::Drained drained_so_far);
   void GenerateKeyFrame(const std::vector<std::string>& rids) override;
 
   // TODO(holmer): Move these to RtpTransportControllerSend.
@@ -154,6 +163,18 @@ class VideoSendStreamImpl : public webrtc::VideoSendStream,
     SendDelayStats& send_delay_stats_;
   };
 
+  struct DeferredSource {
+    VideoSourceInterface<VideoFrame>* source;
+    DegradationPreference degradation_preference;
+  };
+  struct DeferredBitrateUpdate {
+    DataRate target_bitrate;
+    DataRate link_allocation;
+    uint8_t fraction_lost;
+    int64_t round_trip_time_ms;
+    double cwnd_reduce_ratio;
+  };
+
   // Implements BitrateAllocatorObserver.
   uint32_t OnBitrateUpdated(BitrateAllocationUpdate update) override;
   std::optional<DataRate> GetUsedRate() const override;
@@ -182,9 +203,17 @@ class VideoSendStreamImpl : public webrtc::VideoSendStream,
 
   // Starts monitoring and sends a keyframe.
   void StartupVideoSendStream();
+  // Starts monitoring encoder activity for `kEncoderTimeOut`.
+  void StartCheckEncoderActivityTask() RTC_RUN_ON(thread_checker_);
   // Removes the bitrate observer, stops monitoring and notifies the video
   // encoder of the bitrate update.
   void StopVideoSendStream() RTC_RUN_ON(thread_checker_);
+  void ForwardOrDeferBitrateUpdate(DataRate target_bitrate,
+                                   DataRate link_allocation,
+                                   uint8_t fraction_lost,
+                                   int64_t round_trip_time_ms,
+                                   double cwnd_reduce_ratio)
+      RTC_RUN_ON(thread_checker_);
 
   void ConfigureProtection();
   void ConfigureSsrcs();
@@ -206,6 +235,21 @@ class VideoSendStreamImpl : public webrtc::VideoSendStream,
   const VideoSendStream::Config config_;
   const VideoEncoderConfig::ContentType content_type_;
   std::unique_ptr<VideoStreamEncoderInterface> video_stream_encoder_;
+
+  // While set, SetSource() and bitrate updates to `video_stream_encoder_` are
+  // deferred until every encoder retired before this stream was created is
+  // gone. Without a source no frames reach the encoder (so ConfigureEncoder()
+  // does not create an encoder or touch `encoder_selector_` before the first
+  // frame arrives), and deferring bitrate updates avoids racing on a
+  // VideoSendStream::Config::encoder_selector shared across streams (which
+  // survives RecreateWebRtcStream; otherwise each VideoStreamEncoder gets its
+  // own from the encoder factory).
+  std::optional<RetiredQueueTracker::Retiring> retiring_encoders_
+      RTC_GUARDED_BY(thread_checker_);
+  std::optional<DeferredBitrateUpdate> deferred_bitrate_update_
+      RTC_GUARDED_BY(thread_checker_);
+  std::optional<DeferredSource> deferred_source_
+      RTC_GUARDED_BY(thread_checker_);
   EncoderRtcpFeedback encoder_feedback_;
   RtpVideoSenderInterface* const rtp_video_sender_;
   const std::vector<uint32_t> rtp_timestamp_offsets_;
