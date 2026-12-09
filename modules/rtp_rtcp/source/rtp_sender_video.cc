@@ -193,9 +193,7 @@ CreateFrameTransformerDelegate(RTPVideoFrameSenderInterface* sender,
   return make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       sender, config.frame_transformer, config.rtp_sender->SSRC(),
       config.rtp_sender->Rid(), config.task_queue_factory,
-      !config.field_trials->IsDisabled("WebRTC-MediaTaskQueuePriorities")
-          ? TaskQueueFactory::Priority::kVideo
-          : TaskQueueFactory::Priority::kNormal);
+      TaskQueueFactory::Priority::kVideo);
 }
 
 }  // namespace

@@ -321,10 +321,7 @@ std::unique_ptr<VideoStreamEncoderInterface> CreateVideoStreamEncoder(
     EncoderSwitchRequestCallback encoder_switch_request_callback) {
   std::unique_ptr<TaskQueueBase, TaskQueueDeleter> encoder_queue =
       env.task_queue_factory().CreateTaskQueue(
-          "VideoEncoderQueue",
-          !env.field_trials().IsDisabled("WebRTC-MediaTaskQueuePriorities")
-              ? TaskQueueFactory::Priority::kVideo
-              : TaskQueueFactory::Priority::kNormal);
+          "VideoEncoderQueue", TaskQueueFactory::Priority::kVideo);
   TaskQueueBase* worker_queue = TaskQueueBase::Current();
   RTC_CHECK(worker_queue != nullptr);
   TaskQueueBase* encoder_queue_ptr = encoder_queue.get();
