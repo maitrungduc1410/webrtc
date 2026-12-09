@@ -288,6 +288,14 @@ class RTC_EXPORT IceTransportInternal : public PacketTransportInternal {
 
   virtual void SetRemoteIceParameters(const IceParameters& ice_params) = 0;
 
+  // Returns the latest remote ICE parameters set via SetRemoteIceParameters(),
+  // or std::nullopt if none have been set.
+  // TODO: issues.webrtc.org/591762024 - Unify with remote_ice_parameters() on
+  // subclasses so only one getter is kept.
+  virtual std::optional<IceParameters> GetRemoteIceParameters() const {
+    return std::nullopt;
+  }
+
   virtual void SetRemoteIceMode(IceMode mode) = 0;
 
   virtual void SetIceConfig(const IceConfig& config) = 0;
@@ -443,6 +451,14 @@ class RTC_EXPORT IceTransportInternal : public PacketTransportInternal {
   virtual void ResetDtlsStunPiggybackCallbacks() {}
   virtual void SetDtlsStunPiggybackCallbacks(
       DtlsStunPiggybackCallbacks&& callbacks) {}
+
+  // Called when a remote DTLS fingerprint change indicates the remote endpoint
+  // has switched (e.g. a forked provisional answer superseded by a final answer
+  // from another peer) and the superseded peer's remote ICE credentials should
+  // be invalidated. Both `remote_ice_params.ufrag` and `remote_ice_params.pwd`
+  // must be non-empty.
+  virtual void InvalidateRemoteIceParameters(
+      const IceParameters& /* remote_ice_params */) {}
 
  protected:
   void SendGatheringStateEvent() { gathering_state_callback_list_.Send(this); }

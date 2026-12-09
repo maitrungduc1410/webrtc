@@ -245,13 +245,25 @@ class RTC_EXPORT P2PTransportChannel : public IceTransportInternal,
   void ResetDtlsStunPiggybackCallbacks() override;
   void SetDtlsStunPiggybackCallbacks(
       DtlsStunPiggybackCallbacks&& callbacks) override;
+  void InvalidateRemoteIceParameters(
+      const IceParameters& remote_ice_params) override;
 
   // Returns the latest remote ICE parameters or nullptr if there are no remote
   // ICE parameters yet.
+  // TODO: issues.webrtc.org/591762024 - Migrate callers to
+  // GetRemoteIceParameters() and remove this getter.
   const IceParameters* remote_ice_parameters() const {
     RTC_DCHECK_RUN_ON(&network_thread_);
     return remote_ice_parameters_.empty() ? nullptr
                                           : &remote_ice_parameters_.back();
+  }
+
+  std::optional<IceParameters> GetRemoteIceParameters() const override {
+    RTC_DCHECK_RUN_ON(&network_thread_);
+    if (remote_ice_parameters_.empty()) {
+      return std::nullopt;
+    }
+    return remote_ice_parameters_.back();
   }
 
   // Returns the number of outstanding Local Network Access permission queries.
@@ -406,6 +418,17 @@ class RTC_EXPORT P2PTransportChannel : public IceTransportInternal,
                : static_cast<uint32_t>(remote_ice_parameters_.size() - 1);
   }
 
+  // Returns true if the given remote ICE credentials were invalidated by
+  // InvalidateRemoteIceParameters(). An empty `pwd` matches on `ufrag` alone.
+  bool IsInvalidatedRemoteIce(absl::string_view ufrag,
+                              absl::string_view pwd) const;
+
+  // Destroys each connection in `connections` (which must not alias
+  // `connections_`). Calls OnSelectedConnectionDestroyed() if the selected
+  // connection was destroyed (and returns true), otherwise calls
+  // UpdateTransportState() (and returns false).
+  bool DestroyListOfConnections(std::span<Connection* const> connections);
+
   // Indicates if the given local port has been pruned.
   bool IsPortPruned(const PortInterface* port) const;
 
@@ -484,11 +507,22 @@ class RTC_EXPORT P2PTransportChannel : public IceTransportInternal,
       RTC_GUARDED_BY(&network_thread_);
   bool had_connection_ RTC_GUARDED_BY(&network_thread_) =
       false;  // if connections_ has ever been nonempty
+  // Set when InvalidateRemoteIceParameters() destroys all remaining active
+  // connections so ComputeState() / ComputeIceTransportState() do not report
+  // FAILED while waiting for the new peer's candidates. Cleared when a new
+  // connection is added or the channel becomes writable.
+  bool waiting_for_connections_after_invalidation_
+      RTC_GUARDED_BY(&network_thread_) = false;
   typedef std::map<Socket::Option, int> OptionMap;
   OptionMap options_ RTC_GUARDED_BY(&network_thread_);
   IceParameters ice_parameters_ RTC_GUARDED_BY(&network_thread_);
   std::vector<IceParameters> remote_ice_parameters_
       RTC_GUARDED_BY(&network_thread_);
+  // Remote ICE credentials (ufrag -> pwd) invalidated by
+  // InvalidateRemoteIceParameters() when a remote DTLS fingerprint change
+  // indicates the remote endpoint switched.
+  std::map<std::string, std::string, std::less<>>
+      invalidated_remote_ice_parameters_ RTC_GUARDED_BY(&network_thread_);
   IceMode remote_ice_mode_ RTC_GUARDED_BY(&network_thread_);
   IceRole ice_role_ RTC_GUARDED_BY(&network_thread_);
   IceGatheringState gathering_state_ RTC_GUARDED_BY(&network_thread_);
@@ -569,6 +603,5 @@ class RTC_EXPORT P2PTransportChannel : public IceTransportInternal,
 };
 
 }  //  namespace webrtc
-
 
 #endif  // P2P_BASE_P2P_TRANSPORT_CHANNEL_H_

@@ -308,6 +308,7 @@ void P2PTransportChannel::AddConnection(Connection* connection) {
       this, [this](Connection* connection) { OnNominated(connection); });
 
   had_connection_ = true;
+  waiting_for_connections_after_invalidation_ = false;
 
   connection->set_ice_event_log(&ice_event_log_);
   connection->SetIceFieldTrials(&ice_field_trials_);
@@ -546,7 +547,9 @@ IceTransportStateInternal P2PTransportChannel::ComputeState() const {
     }
   }
   if (active_connections.empty()) {
-    return IceTransportStateInternal::STATE_FAILED;
+    return waiting_for_connections_after_invalidation_
+               ? IceTransportStateInternal::STATE_CONNECTING
+               : IceTransportStateInternal::STATE_FAILED;
   }
 
   std::set<const Network*> networks;
@@ -582,6 +585,10 @@ IceTransportState P2PTransportChannel::ComputeIceTransportState() const {
   }
 
   if (had_connection_ && !has_connection) {
+    if (waiting_for_connections_after_invalidation_) {
+      return has_been_writable_ ? IceTransportState::kDisconnected
+                                : IceTransportState::kChecking;
+    }
     return IceTransportState::kFailed;
   }
 
@@ -618,6 +625,14 @@ void P2PTransportChannel::SetRemoteIceParameters(
   RTC_LOG(LS_INFO) << "Received remote ICE parameters: ufrag="
                    << ice_params.ufrag << ", renomination "
                    << (ice_params.renomination ? "enabled" : "disabled");
+  // If previously invalidated credentials are set again (e.g. pranswer A ->
+  // pranswer B -> final answer A), un-invalidate them so incoming checks and
+  // candidates for the active peer can proceed.
+  if (auto it = invalidated_remote_ice_parameters_.find(ice_params.ufrag);
+      it != invalidated_remote_ice_parameters_.end() &&
+      it->second == ice_params.pwd) {
+    invalidated_remote_ice_parameters_.erase(it);
+  }
   const IceParameters* current_ice = remote_ice_parameters();
   if (!current_ice || *current_ice != ice_params) {
     // Keep the ICE credentials so that newer connections
@@ -641,6 +656,90 @@ void P2PTransportChannel::SetRemoteIceParameters(
   // Updating the remote ICE candidate generation could change the sort order.
   ice_controller_->OnSortAndSwitchRequest(
       IceSwitchReason::REMOTE_CANDIDATE_GENERATION_CHANGE);
+}
+
+bool P2PTransportChannel::IsInvalidatedRemoteIce(absl::string_view ufrag,
+                                                 absl::string_view pwd) const {
+  RTC_DCHECK_RUN_ON(&network_thread_);
+  auto it = invalidated_remote_ice_parameters_.find(ufrag);
+  if (it == invalidated_remote_ice_parameters_.end()) {
+    return false;
+  }
+  return pwd.empty() || it->second == pwd;
+}
+
+bool P2PTransportChannel::DestroyListOfConnections(
+    std::span<Connection* const> connections) {
+  RTC_DCHECK_RUN_ON(&network_thread_);
+  if (connections.empty()) {
+    return false;
+  }
+
+  bool selected_connection_destroyed = false;
+  for (Connection* connection : connections) {
+    if (selected_connection_ == connection) {
+      selected_connection_ = nullptr;
+      selected_connection_destroyed = true;
+    }
+    connection->UnsubscribeDestroyed(this);
+    RemoveConnection(connection);
+    connection->Destroy();
+  }
+
+  if (selected_connection_destroyed) {
+    OnSelectedConnectionDestroyed();
+  } else {
+    UpdateTransportState();
+  }
+  return selected_connection_destroyed;
+}
+
+void P2PTransportChannel::InvalidateRemoteIceParameters(
+    const IceParameters& remote_ice_params) {
+  RTC_DCHECK_RUN_ON(&network_thread_);
+  RTC_DCHECK(!remote_ice_params.ufrag.empty());
+  RTC_DCHECK(!remote_ice_params.pwd.empty());
+  // Never invalidate the currently active remote ICE credentials (e.g. a
+  // same-peer DTLS restart where ICE credentials did not change).
+  const std::optional<IceParameters> current_ice = GetRemoteIceParameters();
+  if (current_ice.has_value() &&
+      current_ice->ufrag == remote_ice_params.ufrag &&
+      current_ice->pwd == remote_ice_params.pwd) {
+    return;
+  }
+  invalidated_remote_ice_parameters_[remote_ice_params.ufrag] =
+      remote_ice_params.pwd;
+
+  std::erase_if(remote_candidates_, [&](const RemoteCandidate& candidate) {
+    return IsInvalidatedRemoteIce(candidate.username(), candidate.password());
+  });
+
+  // Destroy connections matching the invalidated remote ICE credentials rather
+  // than only marking them unpingable or pruned: an alive pruned Connection in
+  // Port::connections_ still delivers late non-STUN packets (such as in-flight
+  // DTLS 1.3 handshake flights) via Connection::OnReadPacket() and still
+  // answers incoming STUN checks (keeping LastReceived() fresh so dead() never
+  // fires). Destroying them causes Port::OnReadPacket() to drop late non-STUN
+  // packets and route STUN checks through OnUnknownAddress(), where the
+  // invalidated credentials are ignored.
+  std::vector<Connection*> connections_to_destroy;
+  bool has_remaining_active_connection = false;
+  for (Connection* connection : connections_) {
+    const Candidate& remote = connection->remote_candidate();
+    if (IsInvalidatedRemoteIce(remote.username(), remote.password())) {
+      connections_to_destroy.push_back(connection);
+    } else if (connection->active()) {
+      has_remaining_active_connection = true;
+    }
+  }
+  if (!connections_to_destroy.empty() && !has_remaining_active_connection) {
+    waiting_for_connections_after_invalidation_ = true;
+  }
+  if (DestroyListOfConnections(connections_to_destroy)) {
+    // Ensure writable() clears synchronously before returning to the caller,
+    // since OnSelectedConnectionDestroyed() schedules sorting asynchronously.
+    UpdateTransportState();
+  }
 }
 
 void P2PTransportChannel::SetRemoteIceMode(IceMode mode) {
@@ -1140,11 +1239,17 @@ void P2PTransportChannel::OnUnknownAddress(PortInterface* port,
   // The STUN binding request may arrive after setRemoteDescription and before
   // adding remote candidate, so we need to set the password to the shared
   // password and set the generation if the user name matches.
+  // Note: if not found, the remote_generation will still be 0.
   const IceParameters* ice_param =
       FindRemoteIceFromUfrag(remote_username, &remote_generation);
-  // Note: if not found, the remote_generation will still be 0.
   if (ice_param != nullptr) {
     remote_password = ice_param->pwd;
+  }
+  if (IsInvalidatedRemoteIce(remote_username, remote_password)) {
+    RTC_LOG(LS_INFO)
+        << "Ignoring STUN request from invalidated remote ICE credentials: "
+        << remote_username;
+    return;
   }
 
   Candidate remote_candidate;
@@ -1354,6 +1459,14 @@ void P2PTransportChannel::AddRemoteCandidate(const Candidate& candidate) {
     }
   }
 
+  if (IsInvalidatedRemoteIce(new_remote_candidate.username(),
+                             new_remote_candidate.password())) {
+    RTC_LOG(LS_WARNING)
+        << "Dropping a remote candidate with invalidated ICE credentials: "
+        << new_remote_candidate.username();
+    return;
+  }
+
   if (new_remote_candidate.address().IsUnresolvedIP()) {
     // Don't do DNS lookups if the IceTransportPolicy is "none" or "relay".
     bool sharing_host = ((allocator_->candidate_filter() & CF_HOST) != 0);
@@ -1501,6 +1614,10 @@ void P2PTransportChannel::OnLocalNetworkAccessResult(
 void P2PTransportChannel::FinishAddingRemoteCandidate(
     const Candidate& new_remote_candidate) {
   RTC_DCHECK_RUN_ON(&network_thread_);
+  if (IsInvalidatedRemoteIce(new_remote_candidate.username(),
+                             new_remote_candidate.password())) {
+    return;
+  }
 
   RTC_HISTOGRAM_ENUMERATION(
       "WebRTC.PeerConnection.CandidateAddressType",
@@ -1556,31 +1673,16 @@ void P2PTransportChannel::RestrictRemoteCandidateAddresses() {
                         << " restricted remote candidate(s).";
   }
 
-  bool update_selected_connection = false;
-  bool removed_any_connection = false;
-  std::vector<Connection*> copy(connections_.begin(), connections_.end());
-  for (Connection* connection : copy) {
-    if (!IsRestrictedRemoteCandidateAddress(
+  std::vector<Connection*> connections_to_destroy;
+  for (Connection* connection : connections_) {
+    if (IsRestrictedRemoteCandidateAddress(
             connection->remote_candidate().address(), env_.field_trials())) {
-      continue;
+      RTC_LOG(LS_WARNING) << ToString()
+                          << ": Destroying connection to restricted address.";
+      connections_to_destroy.push_back(connection);
     }
-    RTC_LOG(LS_WARNING) << ToString()
-                        << ": Destroying connection to restricted address.";
-    removed_any_connection = true;
-    if (selected_connection_ == connection) {
-      selected_connection_ = nullptr;
-      update_selected_connection = true;
-    }
-    connection->UnsubscribeDestroyed(this);
-    RemoveConnection(connection);
-    connection->Destroy();
   }
-
-  if (update_selected_connection) {
-    OnSelectedConnectionDestroyed();
-  } else if (removed_any_connection) {
-    UpdateTransportState();
-  }
+  DestroyListOfConnections(connections_to_destroy);
 }
 
 // Creates connections from all of the ports that we care about to the given
@@ -2514,6 +2616,7 @@ void P2PTransportChannel::SetWritable(bool writable) {
   writable_ = writable;
   if (writable_) {
     has_been_writable_ = true;
+    waiting_for_connections_after_invalidation_ = false;
     NotifyReadyToSend(this);
   }
   NotifyWritableState(this);

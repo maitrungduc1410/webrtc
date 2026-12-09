@@ -7952,5 +7952,203 @@ TEST_F(P2PTransportChannelPingTest,
                                                   env_.field_trials()));
 }
 
+// Verifies two boundary conditions of InvalidateRemoteIceParameters():
+// 1. If remote ICE credentials are invalidated before any connection has ever
+//    been created (`!had_connection_` and `state_ == STATE_INIT`),
+//    ComputeState() stays in STATE_INIT rather than jumping to
+//    STATE_CONNECTING.
+// 2. If InvalidateRemoteIceParameters() is called with the currently active
+//    remote ICE credentials (e.g. a same-peer DTLS restart), existing
+//    connections and writability remain intact.
+TEST_F(P2PTransportChannelTest,
+       InvalidateRemoteIceParametersPreservesStateWhenInitOrCurrent) {
+  ConfigureEndpoints(OPEN, OPEN, kOnlyLocalPorts, kOnlyLocalPorts);
+  PauseCandidates(0);
+  PauseCandidates(1);
+  CreateChannels();
+
+  // No remote candidates have arrived yet, so `had_connection_` is false and
+  // `state_` is STATE_INIT. Invalidating kIceParams[1] after switching to
+  // kIceParams[2] must keep `state_` at STATE_INIT.
+  ASSERT_EQ(ep1_ch1()->GetState(), IceTransportStateInternal::STATE_INIT);
+  ep1_ch1()->SetRemoteIceParameters(kIceParams[2]);
+  ep1_ch1()->InvalidateRemoteIceParameters(kIceParams[1]);
+  EXPECT_EQ(ep1_ch1()->GetState(), IceTransportStateInternal::STATE_INIT);
+  EXPECT_EQ(ep1_ch1()->GetIceTransportState(), IceTransportState::kNew);
+
+  // Now switch ep2 to kIceParams[2] and connect.
+  ep2_ch1()->SetIceParameters(kIceParams[2]);
+  ep2_ch1()->MaybeStartGathering();
+  ResumeCandidates(0);
+  ResumeCandidates(1);
+  ASSERT_TRUE(DefaultWait().Until(
+      [&] { return ep1_ch1()->writable() && ep2_ch1()->writable(); }));
+  const Connection* active_selected = ep1_ch1()->selected_connection();
+  ASSERT_NE(active_selected, nullptr);
+
+  // Attempting to invalidate the currently active remote ICE parameters is a
+  // no-op.
+  ep1_ch1()->InvalidateRemoteIceParameters(kIceParams[2]);
+  EXPECT_TRUE(ep1_ch1()->writable());
+  EXPECT_EQ(ep1_ch1()->selected_connection(), active_selected);
+
+  DestroyChannels();
+}
+
+// Verifies that when remote ICE credentials advance to a new peer,
+// InvalidateRemoteIceParameters() tears down connections matching the
+// invalidated credentials, keeps ComputeState() in STATE_CONNECTING (and
+// standardized state in kDisconnected rather than kFailed), ignores subsequent
+// STUN checks from the invalidated credentials in OnUnknownAddress(), and still
+// accepts traffic from the new peer's credentials.
+TEST_F(P2PTransportChannelTest,
+       InvalidateRemoteIceParametersIsolatesPreviousPeer) {
+  ConfigureEndpoints(OPEN, OPEN, kOnlyLocalPorts, kOnlyLocalPorts);
+  CreateChannels();
+  ASSERT_TRUE(DefaultWait().Until(
+      [&] { return ep1_ch1()->writable() && ep2_ch1()->writable(); }));
+  ASSERT_NE(ep1_ch1()->selected_connection(), nullptr);
+
+  // Calling InvalidateRemoteIceParameters() with the active remote credentials
+  // (kIceParams[1]) is a no-op.
+  ep1_ch1()->InvalidateRemoteIceParameters(kIceParams[1]);
+  EXPECT_TRUE(ep1_ch1()->writable());
+  EXPECT_NE(ep1_ch1()->selected_connection(), nullptr);
+
+  // Switch ep1 to new remote ICE credentials (e.g. a final answer from a
+  // different peer) and invalidate kIceParams[1].
+  ep1_ch1()->SetRemoteIceParameters(kIceParams[2]);
+  ep1_ch1()->InvalidateRemoteIceParameters(kIceParams[1]);
+
+  EXPECT_FALSE(ep1_ch1()->writable());
+  EXPECT_EQ(ep1_ch1()->selected_connection(), nullptr);
+  EXPECT_TRUE(ep1_ch1()->connections().empty());
+  EXPECT_TRUE(ep1_ch1()->remote_candidates().empty());
+  EXPECT_EQ(ep1_ch1()->GetState(), IceTransportStateInternal::STATE_CONNECTING);
+  EXPECT_EQ(ep1_ch1()->GetIceTransportState(),
+            IceTransportState::kDisconnected);
+
+  // Subsequent STUN pings from ep2 using the invalidated credentials
+  // (kIceParams[1]) must not resurrect a peer-reflexive connection on ep1.
+  EXPECT_FALSE(
+      ShortWait().Until([&] { return !ep1_ch1()->connections().empty(); }));
+  EXPECT_EQ(ep1_ch1()->selected_connection(), nullptr);
+
+  // Once a peer gathers with the new credentials (kIceParams[2]), connectivity
+  // succeeds.
+  ep2_ch1()->SetIceParameters(kIceParams[2]);
+  ep2_ch1()->MaybeStartGathering();
+  EXPECT_TRUE(DefaultWait().Until(
+      [&] { return ep1_ch1()->writable() && ep2_ch1()->writable(); }));
+
+  DestroyChannels();
+}
+
+// Verifies that FinishAddingRemoteCandidate() drops a remote hostname candidate
+// whose asynchronous DNS resolution started for kIceParams[1] and completed
+// after InvalidateRemoteIceParameters(kIceParams[1]).
+TEST_F(P2PTransportChannelTest,
+       InvalidateRemoteIceParametersDropsInFlightAsyncCandidate) {
+  ResolverFactoryFixture resolver_fixture;
+  resolver_fixture.DelayResolution();
+
+  ConfigureEndpoints(OPEN, OPEN, kOnlyLocalPorts, kOnlyLocalPorts);
+  GetEndpoint(0)->set_async_dns_resolver_factory(&resolver_fixture);
+  PauseCandidates(0);
+  PauseCandidates(1);
+  CreateChannels();
+
+  ASSERT_TRUE(DefaultWait().Until(
+      [&] { return !GetEndpoint(0)->saved_candidates().empty(); }));
+
+  // Start async hostname resolution for a candidate belonging to kIceParams[1].
+  Candidate old_hostname_candidate =
+      CreateUdpCandidate(IceCandidateType::kHost, "superseded-peer.local", 5000,
+                         100, kIceUfrag[1]);
+  ep1_ch1()->AddRemoteCandidate(old_hostname_candidate);
+
+  // Switch ep1_ch1() to kIceParams[2] and invalidate kIceParams[1] while DNS
+  // resolution is still pending.
+  ep1_ch1()->SetRemoteIceParameters(kIceParams[2]);
+  ep1_ch1()->InvalidateRemoteIceParameters(kIceParams[1]);
+
+  // Complete the delayed DNS resolution; FinishAddingRemoteCandidate() must
+  // ignore the resolved candidate for the invalidated credentials.
+  resolver_fixture.SetAddressToReturn(
+      SocketAddress(kPublicAddrs[1].ipaddr(), 5000));
+  resolver_fixture.FireDelayedResolution();
+  EXPECT_TRUE(ep1_ch1()->connections().empty());
+  EXPECT_TRUE(ep1_ch1()->remote_candidates().empty());
+
+  // Adding a candidate for the active peer (kIceUfrag[2]) succeeds normally.
+  Candidate new_peer_candidate = CreateUdpCandidate(
+      IceCandidateType::kHost, kPublicAddrs[1].ipaddr().ToString(), 5001, 100,
+      kIceUfrag[2]);
+  ep1_ch1()->AddRemoteCandidate(new_peer_candidate);
+  EXPECT_EQ(ep1_ch1()->connections().size(), 1u);
+  EXPECT_EQ(ep1_ch1()->remote_candidates().size(), 1u);
+
+  DestroyChannels();
+}
+
+// Verifies that invalidating the only connection before the transport has ever
+// become writable keeps IceTransportState in kChecking (rather than regressing
+// to kNew or entering kFailed).
+TEST_F(P2PTransportChannelTest,
+       InvalidateRemoteIceParametersStaysCheckingBeforeWritable) {
+  ConfigureEndpoints(OPEN, OPEN, kOnlyLocalPorts, kOnlyLocalPorts);
+  PauseCandidates(0);
+  PauseCandidates(1);
+  CreateChannels();
+
+  ASSERT_TRUE(DefaultWait().Until(
+      [&] { return !GetEndpoint(0)->saved_candidates().empty(); }));
+
+  Candidate unreachable_candidate = CreateUdpCandidate(
+      IceCandidateType::kHost, kPublicAddrs[1].ipaddr().ToString(), 5000, 100,
+      kIceUfrag[1]);
+  ep1_ch1()->AddRemoteCandidate(unreachable_candidate);
+  ASSERT_EQ(ep1_ch1()->connections().size(), 1u);
+  ASSERT_EQ(ep1_ch1()->GetIceTransportState(), IceTransportState::kChecking);
+  ASSERT_FALSE(ep1_ch1()->writable());
+
+  ep1_ch1()->SetRemoteIceParameters(kIceParams[2]);
+  ep1_ch1()->InvalidateRemoteIceParameters(kIceParams[1]);
+
+  EXPECT_TRUE(ep1_ch1()->connections().empty());
+  EXPECT_EQ(ep1_ch1()->GetState(), IceTransportStateInternal::STATE_CONNECTING);
+  EXPECT_EQ(ep1_ch1()->GetIceTransportState(), IceTransportState::kChecking);
+
+  DestroyChannels();
+}
+
+// Verifies that switching back to previously invalidated remote ICE credentials
+// (e.g. pranswer A -> pranswer B -> final answer A) un-invalidates those
+// credentials so incoming STUN checks can reconnect.
+TEST_F(P2PTransportChannelTest,
+       SetRemoteIceParametersUninvalidatesPreviousCredentials) {
+  ConfigureEndpoints(OPEN, OPEN, kOnlyLocalPorts, kOnlyLocalPorts);
+  CreateChannels();
+  ASSERT_TRUE(DefaultWait().Until(
+      [&] { return ep1_ch1()->writable() && ep2_ch1()->writable(); }));
+
+  // Switch ep1 from peer A (kIceParams[1]) to peer B (kIceParams[2]) and
+  // invalidate A.
+  ep1_ch1()->SetRemoteIceParameters(kIceParams[2]);
+  ep1_ch1()->InvalidateRemoteIceParameters(kIceParams[1]);
+  EXPECT_FALSE(ep1_ch1()->writable());
+  EXPECT_FALSE(
+      ShortWait().Until([&] { return !ep1_ch1()->connections().empty(); }));
+
+  // Switch ep1 back to peer A and invalidate B. Peer A's incoming STUN checks
+  // must be accepted again so connectivity recovers.
+  ep1_ch1()->SetRemoteIceParameters(kIceParams[1]);
+  ep1_ch1()->InvalidateRemoteIceParameters(kIceParams[2]);
+  EXPECT_TRUE(DefaultWait().Until(
+      [&] { return ep1_ch1()->writable() && ep2_ch1()->writable(); }));
+
+  DestroyChannels();
+}
+
 }  // namespace
 }  // namespace webrtc

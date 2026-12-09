@@ -199,9 +199,19 @@ class FakeIceTransportInternal : public IceTransportInternal {
     RTC_DCHECK_RUN_ON(network_thread_);
     return &ice_parameters_;
   }
+  // TODO: issues.webrtc.org/591762024 - Migrate callers to
+  // GetRemoteIceParameters() and remove this getter.
   const IceParameters* remote_ice_parameters() const {
     RTC_DCHECK_RUN_ON(network_thread_);
     return &remote_ice_parameters_;
+  }
+  std::optional<IceParameters> GetRemoteIceParameters() const override {
+    RTC_DCHECK_RUN_ON(network_thread_);
+    if (remote_ice_parameters_.ufrag.empty() &&
+        remote_ice_parameters_.pwd.empty()) {
+      return std::nullopt;
+    }
+    return remote_ice_parameters_;
   }
 
   IceTransportStateInternal GetState() const override {
@@ -495,6 +505,28 @@ class FakeIceTransportInternal : public IceTransportInternal {
     drop_non_stun_unless_writable_ = value;
   }
 
+  void set_on_invalidate_remote_ice_parameters(
+      absl::AnyInvocable<void(const IceParameters&)> callback) {
+    RTC_DCHECK_RUN_ON(network_thread_);
+    on_invalidate_remote_ice_parameters_ = std::move(callback);
+  }
+
+  const std::vector<IceParameters>& invalidated_remote_ice_parameters() const {
+    RTC_DCHECK_RUN_ON(network_thread_);
+    return invalidated_remote_ice_parameters_;
+  }
+
+  void InvalidateRemoteIceParameters(
+      const IceParameters& remote_ice_params) override {
+    RTC_DCHECK_RUN_ON(network_thread_);
+    RTC_DCHECK(!remote_ice_params.ufrag.empty());
+    RTC_DCHECK(!remote_ice_params.pwd.empty());
+    invalidated_remote_ice_parameters_.push_back(remote_ice_params);
+    if (on_invalidate_remote_ice_parameters_) {
+      on_invalidate_remote_ice_parameters_(remote_ice_params);
+    }
+  }
+
  private:
   void set_writable(bool writable)
       RTC_EXCLUSIVE_LOCKS_REQUIRED(network_thread_) {
@@ -663,6 +695,10 @@ class FakeIceTransportInternal : public IceTransportInternal {
   std::map<int, int> received_stun_messages_per_type;
   int received_packets_ = 0;
   bool drop_non_stun_unless_writable_ = false;
+  std::vector<IceParameters> invalidated_remote_ice_parameters_
+      RTC_GUARDED_BY(network_thread_);
+  absl::AnyInvocable<void(const IceParameters&)>
+      on_invalidate_remote_ice_parameters_ RTC_GUARDED_BY(network_thread_);
 };
 
 class FakeIceTransport : public IceTransportInterface {
