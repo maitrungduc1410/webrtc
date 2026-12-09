@@ -51,6 +51,12 @@
 #include <net/if.h>
 #endif  // WEBRTC_POSIX
 
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+#include <net/if_media.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+#endif  // defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+
 #if defined(WEBRTC_WIN)
 #include <iphlpapi.h>
 
@@ -203,6 +209,34 @@ bool ShouldAdapterChangeTriggerNetworkChange(AdapterType old_type,
     return false;
   return true;
 }
+
+#if defined(WEBRTC_POSIX)
+// Falls back to name matching when the system cannot report the type.
+AdapterType GetInterfaceAdapterType(const char* if_name) {
+#if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+  // On macOS both Wi-Fi and Ethernet interfaces are named en<index>, so the
+  // interface name cannot distinguish them. Ask the driver for the media type.
+  int ioctl_socket = socket(AF_INET, SOCK_DGRAM, 0);
+  if (ioctl_socket >= 0) {
+    struct ifmediareq ifmr = {};
+    strncpy(ifmr.ifm_name, if_name, sizeof(ifmr.ifm_name) - 1);
+    int result = ioctl(ioctl_socket, SIOCGIFMEDIA, &ifmr);
+    close(ioctl_socket);
+    if (result != -1) {
+      switch (IFM_TYPE(ifmr.ifm_current)) {
+        case IFM_IEEE80211:
+          return ADAPTER_TYPE_WIFI;
+        case IFM_ETHER:
+          return ADAPTER_TYPE_ETHERNET;
+        default:
+          break;
+      }
+    }
+  }
+#endif  // defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
+  return GetAdapterTypeFromName(if_name);
+}
+#endif  // WEBRTC_POSIX
 
 }  // namespace
 
@@ -615,7 +649,7 @@ NetworkMonitorInterface::InterfaceInfo BasicNetworkManager::GetInterfaceInfo(
   } else if (network_monitor_) {
     return network_monitor_->GetInterfaceInfo(cursor->ifa_name);
   } else {
-    return {.adapter_type = GetAdapterTypeFromName(cursor->ifa_name),
+    return {.adapter_type = GetInterfaceAdapterType(cursor->ifa_name),
             .underlying_type_for_vpn = ADAPTER_TYPE_UNKNOWN,
             .network_preference = NetworkPreference::NEUTRAL,
             .available = true};

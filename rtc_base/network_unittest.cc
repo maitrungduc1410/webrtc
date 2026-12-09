@@ -1003,6 +1003,21 @@ TEST_F(NetworkTest, TestGetAdapterTypeFromNameMatching) {
   ClearNetworks(manager);
   ReleaseIfAddrs(addr_list);
 
+#elif defined(WEBRTC_MAC)
+  // Interfaces without a media type fall back to name matching. Unlike iOS,
+  // en<index> is not assumed to be Wi-Fi.
+  strcpy(if_name, "en99");
+  addr_list = InstallIpv4Network(if_name, ipv4_address1, ipv4_mask, manager);
+  EXPECT_EQ(ADAPTER_TYPE_UNKNOWN, GetAdapterType(manager));
+  ClearNetworks(manager);
+  ReleaseIfAddrs(addr_list);
+
+  strcpy(if_name, "utun99");
+  addr_list = InstallIpv4Network(if_name, ipv4_address1, ipv4_mask, manager);
+  EXPECT_EQ(ADAPTER_TYPE_VPN, GetAdapterType(manager));
+  ClearNetworks(manager);
+  ReleaseIfAddrs(addr_list);
+
 #elif defined(WEBRTC_ANDROID)
   strcpy(if_name, "rmnet0");
   addr_list = InstallIpv6Network(if_name, ipv6_address1, ipv6_mask, manager);
