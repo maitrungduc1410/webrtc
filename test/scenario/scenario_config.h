@@ -53,6 +53,8 @@ struct TransportControllerConfig {
   } rates;
   NetworkControllerFactoryInterface* cc_factory = nullptr;
   TimeDelta state_log_interval = TimeDelta::Millis(100);
+  std::optional<RtcpFeedbackType> rtcp_cc_ack_type =
+      RtcpFeedbackType::TRANSPORT_CC;
 };
 
 struct CallClientConfig {
@@ -159,7 +161,6 @@ struct VideoStreamConfig {
     Stream(const Stream&);
     ~Stream();
     bool abs_send_time = false;
-    bool packet_feedback = true;
     bool use_rtx = true;
     DataRate pad_to_rate = DataRate::Zero();
     TimeDelta nack_history_time = TimeDelta::Millis(1000);

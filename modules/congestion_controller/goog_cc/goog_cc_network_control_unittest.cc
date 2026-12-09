@@ -1051,15 +1051,13 @@ TEST(GoogCcScenario, FallbackToLossBasedBweWithoutPacketFeedback) {
   });
   auto* client = s.CreateClient("send", [&](CallClientConfig* c) {
     c->transport.rates.start_rate = kStartRate;
+    c->transport.rtcp_cc_ack_type = std::nullopt;
   });
   auto* route = s.CreateRoutes(
       client, {net->node()}, s.CreateClient("return", CallClientConfig()),
       {s.CreateSimulationNode(NetworkSimulationConfig())});
 
-  // Create a config without packet feedback.
-  VideoStreamConfig video_config;
-  video_config.stream.packet_feedback = false;
-  s.CreateVideoStream(route->forward(), video_config);
+  s.CreateVideoStream(route->forward(), VideoStreamConfig());
 
   s.RunFor(TimeDelta::Seconds(20));
   // Bandwith does not backoff because network is normal.

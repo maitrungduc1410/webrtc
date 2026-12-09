@@ -120,7 +120,8 @@ VideoSendStream::Config CreateVideoSendStreamConfig(
     VideoStreamConfig config,
     std::vector<uint32_t> ssrcs,
     std::vector<uint32_t> rtx_ssrcs,
-    Transport* send_transport) {
+    Transport* send_transport,
+    std::optional<RtcpFeedbackType> rtcp_cc_ack_type) {
   VideoSendStream::Config send_config(send_transport);
   send_config.rtp.payload_name = CodecTypeToPayloadString(config.encoder.codec);
   send_config.rtp.payload_type = CodecTypeToPayloadType(config.encoder.codec);
@@ -128,7 +129,7 @@ VideoSendStream::Config CreateVideoSendStreamConfig(
       config.stream.nack_history_time.ms<int>();
 
   send_config.rtp.ssrcs = ssrcs;
-  send_config.rtp.extensions = GetVideoRtpExtensions(config);
+  send_config.rtp.extensions = GetVideoRtpExtensions(config, rtcp_cc_ack_type);
 
   if (config.stream.use_rtx) {
     send_config.rtp.rtx.payload_type = VideoTestConstants::kSendRtxPayloadType;
@@ -349,13 +350,14 @@ VideoReceiveStreamInterface::Config CreateVideoReceiveStreamConfig(
 }  // namespace
 
 std::vector<RtpExtension> GetVideoRtpExtensions(
-    const VideoStreamConfig config) {
+    const VideoStreamConfig config,
+    std::optional<RtcpFeedbackType> rtcp_cc_ack_type) {
   std::vector<RtpExtension> res = {
       RtpExtension(RtpExtension::kVideoContentTypeUri,
                    kVideoContentTypeExtensionId),
       RtpExtension(RtpExtension::kVideoRotationUri,
                    kVideoRotationRtpExtensionId)};
-  if (config.stream.packet_feedback) {
+  if (rtcp_cc_ack_type == RtcpFeedbackType::TRANSPORT_CC) {
     res.push_back(RtpExtension(RtpExtension::kTransportSequenceNumberUri,
                                kTransportSequenceNumberExtensionId));
   }
@@ -415,8 +417,8 @@ SendVideoStream::SendVideoStream(CallClient* sender,
     ssrcs_.push_back(sender->GetNextVideoSsrc());
     rtx_ssrcs_.push_back(sender->GetNextRtxSsrc());
   }
-  VideoSendStream::Config send_config =
-      CreateVideoSendStreamConfig(config, ssrcs_, rtx_ssrcs_, send_transport);
+  VideoSendStream::Config send_config = CreateVideoSendStreamConfig(
+      config, ssrcs_, rtx_ssrcs_, send_transport, sender->rtcp_cc_ack_type());
   send_config.encoder_settings.encoder_factory = encoder_factory_.get();
   send_config.encoder_settings.bitrate_allocator_factory =
       bitrate_allocator_factory_.get();

@@ -518,10 +518,6 @@ void RtpTransportControllerSend::AccountForAudioPacketsInPacedSender(
   pacer_.SetAccountForAudioPackets(account_for_audio);
 }
 
-void RtpTransportControllerSend::IncludeOverheadInPacedSender() {
-  pacer_.SetIncludeOverhead();
-}
-
 void RtpTransportControllerSend::EnsureStarted() {
   RTC_DCHECK_RUN_ON(network_thread_);
   if (!pacer_started_) {
@@ -593,10 +589,6 @@ void RtpTransportControllerSend::SetPreferredRtcpCcAckType(
       rfc_8888_feedback_negotiated);
   ect1_policy_.SetFeedbackSupportsEcn(rfc_8888_feedback_negotiated);
   packet_router_.SetSendPacketsAsEct1(ect1_policy_.ShouldSendEct1());
-  // TODO: bugs.webrtc.org/447037083 - Remove method
-  // IncludeOverheadInPacedSender once support for RFC 8888 is permanently
-  // enabled. SetPreferredRtcpCcAckType is only called if field trial
-  // "WebRTC-RFC8888CongestionControlFeedback" is enabled.
   pacer_.SetIncludeOverhead();
 }
 

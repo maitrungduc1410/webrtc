@@ -264,6 +264,7 @@ void CallPerfTest::TestAudioVideoSync(FecMode fec,
     CallConfig receiver_config = RecvCallConfig();
     receiver_config.audio_state = audio_state;
     CreateCalls(std::move(sender_config), std::move(receiver_config));
+    MaybeSetPreferredRtcpCcAckType(/*has_transport_sequence_number=*/true);
 
     std::copy_if(std::begin(payload_type_map_), std::end(payload_type_map_),
                  std::inserter(audio_pt_map, audio_pt_map.end()),

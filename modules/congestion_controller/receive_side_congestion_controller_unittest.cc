@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "api/field_trials.h"
@@ -234,14 +235,13 @@ TEST(ReceiveSideCongestionControllerTest, ConvergesToCapacity) {
   net_conf.delay = TimeDelta::Millis(50);
   auto* client = s.CreateClient("send", [&](CallClientConfig* c) {
     c->transport.rates.start_rate = DataRate::KilobitsPerSec(300);
+    c->transport.rtcp_cc_ack_type = std::nullopt;
   });
 
   auto* route = s.CreateRoutes(client, {s.CreateSimulationNode(net_conf)},
                                s.CreateClient("return", CallClientConfig()),
                                {s.CreateSimulationNode(net_conf)});
-  VideoStreamConfig video;
-  video.stream.packet_feedback = false;
-  s.CreateVideoStream(route->forward(), video);
+  s.CreateVideoStream(route->forward(), VideoStreamConfig());
   s.RunFor(TimeDelta::Seconds(30));
   EXPECT_NEAR(client->send_bandwidth().kbps(), 900, 150);
 }
@@ -253,14 +253,13 @@ TEST(ReceiveSideCongestionControllerTest, IsFairToTCP) {
   net_conf.delay = TimeDelta::Millis(50);
   auto* client = s.CreateClient("send", [&](CallClientConfig* c) {
     c->transport.rates.start_rate = DataRate::KilobitsPerSec(1000);
+    c->transport.rtcp_cc_ack_type = std::nullopt;
   });
   auto send_net = {s.CreateSimulationNode(net_conf)};
   auto ret_net = {s.CreateSimulationNode(net_conf)};
   auto* route = s.CreateRoutes(
       client, send_net, s.CreateClient("return", CallClientConfig()), ret_net);
-  VideoStreamConfig video;
-  video.stream.packet_feedback = false;
-  s.CreateVideoStream(route->forward(), video);
+  s.CreateVideoStream(route->forward(), VideoStreamConfig());
   s.net()->StartCrossTraffic(CreateFakeTcpCrossTraffic(
       s.net()->CreateRoute(send_net), s.net()->CreateRoute(ret_net),
       FakeTcpConfig()));

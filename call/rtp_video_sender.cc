@@ -540,8 +540,6 @@ RtpVideoSender::RtpVideoSender(
           CreateSsrcToRtpModuleMap(rtp_config.ssrcs, rtp_streams_)) {
   network_queue_checker_.Detach();
   RTC_DCHECK_EQ(rtp_config_.ssrcs.size(), rtp_streams_.size());
-  if (has_packet_feedback_)
-    transport_->IncludeOverheadInPacedSender();
 
   // Currently, both ULPFEC and FlexFEC use the same FEC rate calculation logic,
   // so enable that logic if either of those FEC schemes are enabled.

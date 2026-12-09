@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "api/call/transport.h"
@@ -138,7 +139,9 @@ class VideoStreamPair {
   ReceiveVideoStream receive_stream_;
 };
 
-std::vector<RtpExtension> GetVideoRtpExtensions(const VideoStreamConfig config);
+std::vector<RtpExtension> GetVideoRtpExtensions(
+    const VideoStreamConfig config,
+    std::optional<RtcpFeedbackType> rtcp_cc_ack_type);
 
 }  // namespace test
 }  // namespace webrtc

@@ -14,6 +14,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -132,6 +133,9 @@ class CallClient : public EmulatedNetworkReceiverInterface {
   }
   DataRate target_rate() const;
   DataRate padding_rate() const;
+  std::optional<RtcpFeedbackType> rtcp_cc_ack_type() const {
+    return rtcp_cc_ack_type_;
+  }
   void UpdateBitrateConstraints(const BitrateConstraints& constraints);
   void SetRemoteBitrate(DataRate bitrate);
 
@@ -171,6 +175,7 @@ class CallClient : public EmulatedNetworkReceiverInterface {
   Environment env_;
   const std::unique_ptr<LogWriterFactoryInterface> log_writer_factory_;
   LoggingNetworkControllerFactory network_controller_factory_;
+  const std::optional<RtcpFeedbackType> rtcp_cc_ack_type_;
   CallClientFakeAudio fake_audio_setup_;
   std::unique_ptr<Call> call_;
   std::unique_ptr<NetworkNodeTransport> transport_;

@@ -100,7 +100,11 @@ std::unique_ptr<Call> CreateCall(
       config.transport.rates.start_rate.bps();
   call_config.network_controller_factory = network_controller_factory;
   call_config.audio_state = audio_state;
-  return Call::Create(std::move(call_config));
+  std::unique_ptr<Call> call = Call::Create(std::move(call_config));
+  if (config.transport.rtcp_cc_ack_type.has_value()) {
+    call->SetPreferredRtcpCcAckType(*config.transport.rtcp_cc_ack_type);
+  }
+  return call;
 }
 
 std::unique_ptr<RtcEventLog> CreateEventLog(
@@ -240,6 +244,7 @@ CallClient::CallClient(
                                  .time = time_controller_})),
       log_writer_factory_(std::move(log_writer_factory)),
       network_controller_factory_(log_writer_factory_.get(), config.transport),
+      rtcp_cc_ack_type_(config.transport.rtcp_cc_ack_type),
       task_queue_(env_.task_queue_factory().CreateTaskQueue(
           "CallClient",
           TaskQueueFactory::Priority::kNormal)) {

@@ -153,12 +153,15 @@ class RtpTransportControllerSendInterface {
       const BitrateSettings& preferences) = 0;
 
   virtual void AccountForAudioPacketsInPacedSender(bool account_for_audio) = 0;
-  virtual void IncludeOverheadInPacedSender() = 0;
 
   virtual void EnsureStarted() = 0;
   virtual NetworkControllerInterface* GetNetworkController() = 0;
 
-  // Called once it's known that the remote end supports RFC 8888.
+  // Selects the RTCP feedback type for send-side congestion control
+  // (`TRANSPORT_CC` or `CCFB`) and enables packet overhead accounting in the
+  // pacer. Switching between `TRANSPORT_CC` and `CCFB` is supported, while
+  // disabling overhead accounting (falling back to receive-side BWE / REMB)
+  // is not.
   virtual void SetPreferredRtcpCcAckType(
       RtcpFeedbackType preferred_rtcp_cc_ack_type) = 0;
   virtual std::optional<RtcpFeedbackType> PreferredRtcpCcAckType() const {

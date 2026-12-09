@@ -117,7 +117,6 @@ class RtpTransportControllerSend final
   void SetClientBitratePreferences(const BitrateSettings& preferences) override;
 
   void AccountForAudioPacketsInPacedSender(bool account_for_audio) override;
-  void IncludeOverheadInPacedSender() override;
   void EnsureStarted() override;
 
   // Implements NetworkLinkRtcpObserver interface

@@ -110,7 +110,6 @@ class MockRtpTransportControllerSend
               (const BitrateSettings&),
               (override));
   MOCK_METHOD(void, AccountForAudioPacketsInPacedSender, (bool), (override));
-  MOCK_METHOD(void, IncludeOverheadInPacedSender, (), (override));
   MOCK_METHOD(void, OnReceivedPacket, (const ReceivedPacket&), (override));
   MOCK_METHOD(void, EnsureStarted, (), (override));
   MOCK_METHOD(NetworkControllerInterface*,

@@ -249,7 +249,8 @@ VideoStreamPair* Scenario::CreateVideoStream(
 VideoStreamPair* Scenario::CreateVideoStream(
     std::pair<CallClient*, CallClient*> clients,
     VideoStreamConfig config) {
-  std::vector<RtpExtension> extensions = GetVideoRtpExtensions(config);
+  std::vector<RtpExtension> extensions =
+      GetVideoRtpExtensions(config, clients.first->rtcp_cc_ack_type());
   clients.first->SetVideoReceiveRtpHeaderExtensions(extensions);
   clients.second->SetVideoReceiveRtpHeaderExtensions(extensions);
   video_streams_.emplace_back(
