@@ -157,16 +157,15 @@ class Call {
 
   // Selects the RTCP feedback type for send-side congestion control
   // (`TRANSPORT_CC` or `CCFB`) and enables RTP + transport packet overhead
-  // accounting in the pacer.
+  // accounting in the pacer and video senders.
   //
   // Direct `Call` users (outside `PeerConnection`) must call this when using
-  // send-side BWE (including TWCC) so packet overhead is accounted for in the
-  // pacer; if never called, the pacer does not include packet overhead
-  // (matching receive-side BWE / REMB).
+  // send-side BWE (including TWCC) so packet overhead is accounted for; if
+  // never called, packet overhead is not subtracted (matching receive-side
+  // BWE / REMB).
   //
-  // Switching between `TRANSPORT_CC` and `CCFB` is supported, while disabling
-  // pacer overhead accounting (falling back to receive-side BWE / REMB) is
-  // not.
+  // Switching between `TRANSPORT_CC` and `CCFB` is supported, while switching
+  // back from send-side BWE to receive-side BWE (REMB) is not.
   virtual void SetPreferredRtcpCcAckType(
       RtcpFeedbackType preferred_rtcp_cc_ack_type) = 0;
   virtual std::optional<RtcpFeedbackType> PreferredRtcpCcAckType() const {

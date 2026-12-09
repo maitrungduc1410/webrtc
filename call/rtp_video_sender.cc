@@ -448,12 +448,6 @@ std::vector<uint32_t> LimitCsrcs(std::span<const uint32_t> csrcs) {
   return std::vector<uint32_t>(limited.begin(), limited.end());
 }
 
-bool TransportSeqNumExtensionConfigured(const RtpConfig& config) {
-  return absl::c_any_of(config.extensions, [](const RtpExtension& ext) {
-    return ext.uri == RtpExtension::kTransportSequenceNumberUri;
-  });
-}
-
 // Returns true when some coded video sequence can be decoded starting with
 // this frame without requiring any previous frames.
 // e.g. it is the same as a key frame when spatial scalability is not used.
@@ -514,7 +508,6 @@ RtpVideoSender::RtpVideoSender(
     : env_(env),
       use_frame_rate_for_overhead_(
           env.field_trials().IsEnabled("WebRTC-Video-UseFrameRateForOverhead")),
-      has_packet_feedback_(TransportSeqNumExtensionConfigured(rtp_config)),
       fec_controller_(std::move(fec_controller)),
       rtp_streams_(CreateRtpStreamSenders(env,
                                           network_queue,
@@ -745,6 +738,11 @@ bool RtpVideoSender::NackEnabled() const {
   return nack_enabled;
 }
 
+void RtpVideoSender::SetIncludeOverhead() {
+  RTC_DCHECK_RUN_ON(&network_queue_checker_);
+  include_overhead_ = true;
+}
+
 DataRate RtpVideoSender::GetPostEncodeOverhead() const {
   DataRate post_encode_overhead = DataRate::Zero();
   for (size_t i = 0; i < rtp_streams_.size(); ++i) {
@@ -844,7 +842,7 @@ void RtpVideoSender::OnBitrateUpdated(BitrateAllocationUpdate update,
   DataSize max_total_packet_size = DataSize::Bytes(
       rtp_config_.max_packet_size + transport_overhead_bytes_per_packet_);
   uint32_t payload_bitrate_bps = update.target_bitrate.bps();
-  if (has_packet_feedback_) {
+  if (include_overhead_) {
     DataRate overhead_rate =
         CalculateOverheadRate(update.target_bitrate, max_total_packet_size,
                               packet_overhead, Frequency::Hertz(framerate));
@@ -878,7 +876,7 @@ void RtpVideoSender::OnBitrateUpdated(BitrateAllocationUpdate update,
   loss_mask_vector_.clear();
 
   uint32_t encoder_overhead_rate_bps = 0;
-  if (has_packet_feedback_) {
+  if (include_overhead_) {
     // TODO(srte): The packet size should probably be the same as in the
     // CalculateOverheadRate call above (just max_total_packet_size), it doesn't
     // make sense to use different packet rates for different overhead

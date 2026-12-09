@@ -37,6 +37,9 @@ class RtpVideoSenderInterface : public EncodedImageCallback,
   // Sets weather or not RTP packets is allowed to be sent on this sender.
   virtual void SetSending(bool enabled) = 0;
   virtual bool IsActive() = 0;
+  // Enables RTP and transport packet overhead accounting in bitrate
+  // calculations (one-way; used once send-side BWE is negotiated).
+  virtual void SetIncludeOverhead() = 0;
 
   virtual void OnNetworkAvailability(bool network_available) = 0;
   virtual std::map<uint32_t, RtpState> GetRtpStates() const = 0;

@@ -145,13 +145,17 @@ RtpVideoSenderInterface* RtpTransportControllerSend::CreateRtpVideoSender(
     const RtpSenderFrameEncryptionConfig& frame_encryption_config,
     scoped_refptr<FrameTransformerInterface> frame_transformer) {
   RTC_DCHECK_RUN_ON(network_thread_);
-  video_rtp_senders_.push_back(std::make_unique<RtpVideoSender>(
+  auto rtp_video_sender = std::make_unique<RtpVideoSender>(
       env_, network_thread_, suspended_ssrcs, states, rtp_config,
       rtcp_report_interval_ms, send_transport, observers,
       // TODO(holmer): Remove this circular dependency by injecting
       // the parts of RtpTransportControllerSendInterface that are really used.
       this, std::move(fec_controller), frame_encryption_config.frame_encryptor,
-      frame_encryption_config.crypto_options, std::move(frame_transformer)));
+      frame_encryption_config.crypto_options, std::move(frame_transformer));
+  if (preferred_rtcp_cc_ack_type_.has_value()) {
+    rtp_video_sender->SetIncludeOverhead();
+  }
+  video_rtp_senders_.push_back(std::move(rtp_video_sender));
   return video_rtp_senders_.back().get();
 }
 
@@ -590,6 +594,9 @@ void RtpTransportControllerSend::SetPreferredRtcpCcAckType(
   ect1_policy_.SetFeedbackSupportsEcn(rfc_8888_feedback_negotiated);
   packet_router_.SetSendPacketsAsEct1(ect1_policy_.ShouldSendEct1());
   pacer_.SetIncludeOverhead();
+  for (auto& rtp_sender : video_rtp_senders_) {
+    rtp_sender->SetIncludeOverhead();
+  }
 }
 
 std::optional<RtcpFeedbackType>

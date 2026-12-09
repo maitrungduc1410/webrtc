@@ -49,6 +49,7 @@
 #include "call/rtp_transport_config.h"
 #include "call/rtp_transport_controller_send.h"
 #include "call/rtp_transport_controller_send_interface.h"
+#include "call/rtp_video_sender_interface.h"
 #include "call/video_send_stream.h"
 #include "common_video/frame_counts.h"
 #include "common_video/generic_frame_descriptor/generic_frame_info.h"
@@ -248,6 +249,7 @@ class RtpVideoSenderTestFixture {
                         &stats_proxy_, frame_count_observer, &stats_proxy_),
         &transport_controller_, std::move(fec_controller), nullptr,
         CryptoOptions{}, frame_transformer);
+    router_->SetIncludeOverhead();
   }
   RtpVideoSenderTestFixture(
       const std::vector<uint32_t>& ssrcs,
@@ -2016,6 +2018,186 @@ TEST(RtpVideoSenderTest, FlexfecSsrcZeroCreatesFecGeneratorAndTracksRtpState) {
   std::map<uint32_t, RtpState> states = router.GetRtpStates();
   EXPECT_TRUE(states.contains(kSsrc1));
   EXPECT_TRUE(states.contains(0u));
+}
+
+namespace {
+
+void VerifyOverheadSubtractedWithFeedback(RtcpFeedbackType feedback_type,
+                                          bool set_before_construction) {
+  constexpr uint32_t kRtpHeaderSizeBytes = 12;
+  constexpr uint32_t kTransportOverheadBytes = 40;
+  constexpr uint32_t kOverheadPerPacketBytes =
+      kRtpHeaderSizeBytes + kTransportOverheadBytes;
+  constexpr uint32_t kTargetBitrateBps = 1'000'000;
+  // Default max_packet_size is 1460 bytes -> max_total_packet_size = 1500
+  // bytes. packet_rate = ceil(1'000'000 / (1500 * 8)) = 84 Hz.
+  constexpr uint32_t kExpectedOverheadBps = 84 * kOverheadPerPacketBytes * 8;
+
+  GlobalSimulatedTimeController time_controller(Timestamp::Millis(1000000));
+  Environment env = CreateTestEnvironment({.time = &time_controller});
+  NiceMock<MockTransport> transport;
+  VideoSendStream::Config config(&transport);
+  config.rtp.ssrcs = {kSsrc1};
+  config.rtp.payload_type = kPayloadType;
+
+  SendStatisticsProxy stats_proxy(
+      env, config, VideoEncoderConfig::ContentType::kRealtimeVideo);
+  MockRtcpIntraFrameObserver encoder_feedback;
+  RtpTransportControllerSend transport_controller(
+      RtpTransportConfig{.env = env,
+                         .bitrate_config = GetBitrateConfig(),
+                         .network_thread = time_controller.GetMainThread()});
+  transport_controller.EnsureStarted();
+  if (set_before_construction) {
+    transport_controller.SetPreferredRtcpCcAckType(feedback_type);
+  }
+
+  std::map<uint32_t, RtpState> suspended_ssrcs;
+  std::map<uint32_t, RtpPayloadState> suspended_payload_states;
+  RtpVideoSenderInterface* rtp_video_sender =
+      transport_controller.CreateRtpVideoSender(
+          suspended_ssrcs, suspended_payload_states, config.rtp,
+          config.rtcp_report_interval_ms, &transport,
+          CreateObservers(&encoder_feedback, &stats_proxy, &stats_proxy,
+                          &stats_proxy, nullptr, &stats_proxy),
+          std::make_unique<FecControllerDefault>(env),
+          RtpSenderFrameEncryptionConfig{}, nullptr);
+  rtp_video_sender->SetSending(true);
+  if (!set_before_construction) {
+    rtp_video_sender->OnBitrateUpdated(
+        CreateBitrateAllocationUpdate(kTargetBitrateBps,
+                                      DataSize::Bytes(kTransportOverheadBytes)),
+        /*framerate=*/30);
+    EXPECT_EQ(rtp_video_sender->GetPayloadBitrateBps(), kTargetBitrateBps);
+    transport_controller.SetPreferredRtcpCcAckType(feedback_type);
+  }
+
+  rtp_video_sender->OnBitrateUpdated(
+      CreateBitrateAllocationUpdate(kTargetBitrateBps,
+                                    DataSize::Bytes(kTransportOverheadBytes)),
+      /*framerate=*/30);
+  EXPECT_EQ(rtp_video_sender->GetPayloadBitrateBps(),
+            kTargetBitrateBps - kExpectedOverheadBps);
+  transport_controller.DestroyRtpVideoSender(rtp_video_sender);
+}
+
+}  // namespace
+
+TEST(RtpVideoSenderTest, OverheadNotSubtractedWithoutPreferredFeedback) {
+  GlobalSimulatedTimeController time_controller(Timestamp::Millis(1000000));
+  Environment env = CreateTestEnvironment({.time = &time_controller});
+  NiceMock<MockTransport> transport;
+  VideoSendStream::Config config(&transport);
+  config.rtp.ssrcs = {kSsrc1};
+  config.rtp.payload_type = kPayloadType;
+  config.rtp.extensions.emplace_back(RtpExtension::kTransportSequenceNumberUri,
+                                     kTransportsSequenceExtensionId);
+
+  SendStatisticsProxy stats_proxy(
+      env, config, VideoEncoderConfig::ContentType::kRealtimeVideo);
+  MockRtcpIntraFrameObserver encoder_feedback;
+  RtpTransportControllerSend transport_controller(
+      RtpTransportConfig{.env = env,
+                         .bitrate_config = GetBitrateConfig(),
+                         .network_thread = time_controller.GetMainThread()});
+  transport_controller.EnsureStarted();
+
+  std::map<uint32_t, RtpState> suspended_ssrcs;
+  std::map<uint32_t, RtpPayloadState> suspended_payload_states;
+  RtpVideoSenderInterface* rtp_video_sender =
+      transport_controller.CreateRtpVideoSender(
+          suspended_ssrcs, suspended_payload_states, config.rtp,
+          config.rtcp_report_interval_ms, &transport,
+          CreateObservers(&encoder_feedback, &stats_proxy, &stats_proxy,
+                          &stats_proxy, nullptr, &stats_proxy),
+          std::make_unique<FecControllerDefault>(env),
+          RtpSenderFrameEncryptionConfig{}, nullptr);
+  rtp_video_sender->SetSending(true);
+
+  constexpr uint32_t kTargetBitrateBps = 1'000'000;
+  constexpr uint32_t kTransportOverheadBytes = 40;
+  rtp_video_sender->OnBitrateUpdated(
+      CreateBitrateAllocationUpdate(kTargetBitrateBps,
+                                    DataSize::Bytes(kTransportOverheadBytes)),
+      /*framerate=*/30);
+  EXPECT_EQ(rtp_video_sender->GetPayloadBitrateBps(), kTargetBitrateBps);
+  EXPECT_EQ(rtp_video_sender->GetProtectionBitrateBps(), 0u);
+  transport_controller.DestroyRtpVideoSender(rtp_video_sender);
+}
+
+TEST(RtpVideoSenderTest, OverheadSubtractedWhenCcfbSetBeforeConstruction) {
+  VerifyOverheadSubtractedWithFeedback(RtcpFeedbackType::CCFB,
+                                       /*set_before_construction=*/true);
+}
+
+TEST(RtpVideoSenderTest, OverheadSubtractedWhenCcfbSetAfterConstruction) {
+  VerifyOverheadSubtractedWithFeedback(RtcpFeedbackType::CCFB,
+                                       /*set_before_construction=*/false);
+}
+
+TEST(RtpVideoSenderTest,
+     OverheadSubtractedWhenTransportCcSetBeforeConstruction) {
+  VerifyOverheadSubtractedWithFeedback(RtcpFeedbackType::TRANSPORT_CC,
+                                       /*set_before_construction=*/true);
+}
+
+TEST(RtpVideoSenderTest,
+     OverheadSubtractedWhenTransportCcSetAfterConstruction) {
+  VerifyOverheadSubtractedWithFeedback(RtcpFeedbackType::TRANSPORT_CC,
+                                       /*set_before_construction=*/false);
+}
+
+TEST(RtpVideoSenderTest, ProtectionBitrateAccountsForMediaPacketOverhead) {
+  constexpr uint32_t kTargetBitrateBps = 1'000'000;
+  constexpr uint32_t kRateWithFecBps = 700'000;
+  constexpr uint32_t kTransportOverheadBytes = 40;
+
+  GlobalSimulatedTimeController time_controller(Timestamp::Millis(1000000));
+  Environment env = CreateTestEnvironment({.time = &time_controller});
+  NiceMock<MockTransport> transport;
+  VideoSendStream::Config config(&transport);
+  config.rtp.ssrcs = {kSsrc1};
+  config.rtp.payload_type = kPayloadType;
+
+  SendStatisticsProxy stats_proxy(
+      env, config, VideoEncoderConfig::ContentType::kRealtimeVideo);
+  MockRtcpIntraFrameObserver encoder_feedback;
+  RtpTransportControllerSend transport_controller(
+      RtpTransportConfig{.env = env,
+                         .bitrate_config = GetBitrateConfig(),
+                         .network_thread = time_controller.GetMainThread()});
+  transport_controller.EnsureStarted();
+  transport_controller.SetPreferredRtcpCcAckType(RtcpFeedbackType::CCFB);
+
+  auto fec_controller = std::make_unique<NiceMock<MockFecController>>();
+  uint32_t payload_bitrate_passed_to_fec = 0;
+  ON_CALL(*fec_controller, UpdateFecRates)
+      .WillByDefault(DoAll(SaveArg<0>(&payload_bitrate_passed_to_fec),
+                           Return(kRateWithFecBps)));
+
+  std::map<uint32_t, RtpState> suspended_ssrcs;
+  std::map<uint32_t, RtpPayloadState> suspended_payload_states;
+  RtpVideoSenderInterface* rtp_video_sender =
+      transport_controller.CreateRtpVideoSender(
+          suspended_ssrcs, suspended_payload_states, config.rtp,
+          config.rtcp_report_interval_ms, &transport,
+          CreateObservers(&encoder_feedback, &stats_proxy, &stats_proxy,
+                          &stats_proxy, nullptr, &stats_proxy),
+          std::move(fec_controller), RtpSenderFrameEncryptionConfig{}, nullptr);
+  rtp_video_sender->SetSending(true);
+
+  rtp_video_sender->OnBitrateUpdated(
+      CreateBitrateAllocationUpdate(kTargetBitrateBps,
+                                    DataSize::Bytes(kTransportOverheadBytes)),
+      /*framerate=*/30);
+  EXPECT_LT(payload_bitrate_passed_to_fec, kTargetBitrateBps);
+  EXPECT_EQ(rtp_video_sender->GetPayloadBitrateBps(), kRateWithFecBps);
+  // Media packet overhead is attributed to the media rate rather than
+  // protection_bitrate_bps_.
+  EXPECT_LT(rtp_video_sender->GetProtectionBitrateBps(),
+            kTargetBitrateBps - kRateWithFecBps);
+  EXPECT_GT(rtp_video_sender->GetProtectionBitrateBps(), 0u);
+  transport_controller.DestroyRtpVideoSender(rtp_video_sender);
 }
 
 }  // namespace webrtc

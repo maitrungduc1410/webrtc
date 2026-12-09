@@ -110,6 +110,7 @@ class MockRtpVideoSender : public RtpVideoSenderInterface {
  public:
   MOCK_METHOD(void, SetSending, (bool sending), (override));
   MOCK_METHOD(bool, IsActive, (), (override));
+  MOCK_METHOD(void, SetIncludeOverhead, (), (override));
   MOCK_METHOD(void, OnNetworkAvailability, (bool), (override));
   MOCK_METHOD((std::map<uint32_t, RtpState>),
               GetRtpStates,

@@ -101,6 +101,7 @@ class RtpVideoSender : public RtpVideoSenderInterface,
 
   void SetSending(bool enabled) override;
   bool IsActive() override;
+  void SetIncludeOverhead() override;
 
   void OnNetworkAvailability(bool network_available) override;
   std::map<uint32_t, RtpState> GetRtpStates() const override;
@@ -163,12 +164,12 @@ class RtpVideoSender : public RtpVideoSenderInterface,
 
   const Environment env_;
   const bool use_frame_rate_for_overhead_;
-  const bool has_packet_feedback_;
 
   // All methods run on the network queue, which is the network thread.
   RTC_NO_UNIQUE_ADDRESS SequenceChecker network_queue_checker_;
 
   bool active_ RTC_GUARDED_BY(network_queue_checker_) = false;
+  bool include_overhead_ RTC_GUARDED_BY(network_queue_checker_) = false;
 
   const std::unique_ptr<FecController> fec_controller_;
   bool fec_allowed_ RTC_GUARDED_BY(network_queue_checker_) = true;

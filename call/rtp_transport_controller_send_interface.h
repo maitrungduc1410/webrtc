@@ -159,9 +159,9 @@ class RtpTransportControllerSendInterface {
 
   // Selects the RTCP feedback type for send-side congestion control
   // (`TRANSPORT_CC` or `CCFB`) and enables packet overhead accounting in the
-  // pacer. Switching between `TRANSPORT_CC` and `CCFB` is supported, while
-  // disabling overhead accounting (falling back to receive-side BWE / REMB)
-  // is not.
+  // pacer and all existing and future video senders. Switching between
+  // `TRANSPORT_CC` and `CCFB` is supported, while disabling overhead
+  // accounting (falling back to receive-side BWE / REMB) is not.
   virtual void SetPreferredRtcpCcAckType(
       RtcpFeedbackType preferred_rtcp_cc_ack_type) = 0;
   virtual std::optional<RtcpFeedbackType> PreferredRtcpCcAckType() const {

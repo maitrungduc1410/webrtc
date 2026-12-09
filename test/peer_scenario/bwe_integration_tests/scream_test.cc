@@ -853,7 +853,7 @@ TEST(ScreamTest, MaybeTest(ScreencastSlideChange500Kbit30msRttNoEcn)) {
   // Ignore estimate during rampup.
   EXPECT_THAT(result.caller().subspan(1), Each(AvailableSendBitrateIsBetween(
                                               DataRate::KilobitsPerSec(200),
-                                              DataRate::KilobitsPerSec(700))));
+                                              DataRate::KilobitsPerSec(750))));
 }
 
 TEST(ScreamTest, MaybeTest(ScreencastSlideChangeRepeatedDelaySpikes)) {
@@ -947,7 +947,7 @@ TEST(ScreamTest, MaybeTest(RampupFastOnLinkCapacity50Mbit20MsRttNoEcn)) {
   // After 400ms.
   EXPECT_THAT(result.caller_stats[3],
               AvailableSendBitrateIsBetween(DataRate::KilobitsPerSec(1200),
-                                            DataRate::KilobitsPerSec(2700)));
+                                            DataRate::KilobitsPerSec(3000)));
 }
 
 TEST(ScreamTest, MaybeTest(LinkCapacity100Kbit50msRttNoEcn)) {
@@ -987,7 +987,7 @@ TEST(ScreamTest, MaybeTest(LinkCapacity1MbitRtt50msWithShortQueuesNoEcn)) {
 
   EXPECT_THAT(result.caller().subspan(1), Each(AvailableSendBitrateIsBetween(
                                               DataRate::KilobitsPerSec(200),
-                                              DataRate::KilobitsPerSec(1100))));
+                                              DataRate::KilobitsPerSec(1200))));
 }
 
 TEST(ScreamTest,
@@ -1031,7 +1031,7 @@ TEST(ScreamTest, MaybeTest(LowBweOnLinkWith5PercentUniformLoss)) {
   ASSERT_GT(result.caller().subspan(2).size(), 0u);
   EXPECT_THAT(result.caller().subspan(2), Each(AvailableSendBitrateIsBetween(
                                               DataRate::KilobitsPerSec(100),
-                                              DataRate::KilobitsPerSec(1800))));
+                                              DataRate::KilobitsPerSec(2000))));
 }
 
 TEST(ScreamTest, MaybeTest(Ignores1PercentUniformLossOnLinkWith80msRtt)) {
@@ -1159,7 +1159,7 @@ TEST(ScreamTest, MaybeTest(LinkCapacity5MbitPolicedTo256Kbit)) {
   EXPECT_THAT(
       GetPacketsLost(result.callee_stats.back()) /
           static_cast<double>(GetPacketsSent(result.caller_stats.back())),
-      AllOf(Lt(0.11), Gt(0.01)));
+      AllOf(Lt(0.13), Gt(0.01)));
 
   EXPECT_THAT(result.caller().subspan(1), Each(AvailableSendBitrateIsBetween(
                                               DataRate::KilobitsPerSec(150),
