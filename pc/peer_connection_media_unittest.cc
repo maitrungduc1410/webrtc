@@ -1151,6 +1151,29 @@ TEST_F(PeerConnectionMediaTestUnifiedPlan,
   EXPECT_FALSE(caller->SetLocalDescription(caller->CreateOffer()));
 }
 
+// Tests that OnRemoveTrack() does not fire when the local answer fails to
+// apply.
+TEST_F(PeerConnectionMediaTestUnifiedPlan,
+       OnRemoveTrackDoesNotFireWhenLocalAnswerFailsToApply) {
+  auto caller = CreatePeerConnectionWithAudioVideo();
+  auto callee = CreatePeerConnectionWithAudioVideo();
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  std::vector<scoped_refptr<RtpTransceiverInterface>> transceivers =
+      callee->pc()->GetTransceivers();
+  ASSERT_THAT(transceivers, SizeIs(2));
+  // Stop receiving video so that the next local answer removes the remote
+  // track.
+  ASSERT_TRUE(transceivers[1]
+                  ->SetDirectionWithError(RtpTransceiverDirection::kSendOnly)
+                  .ok());
+  ASSERT_TRUE(callee->SetRemoteDescription(caller->CreateOfferAndSetAsLocal()));
+  VoiceMediaReceiveChannel(transceivers[0])->set_fail_set_recv_codecs(true);
+
+  EXPECT_FALSE(callee->SetLocalDescription(callee->CreateAnswer()));
+
+  EXPECT_THAT(callee->observer()->remove_track_events_, IsEmpty());
+}
+
 void RenameContent(SessionDescription* desc,
                    MediaType media_type,
                    const std::string& new_name) {

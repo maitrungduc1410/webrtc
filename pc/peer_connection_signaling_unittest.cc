@@ -45,6 +45,7 @@
 #include "api/rtc_error.h"
 #include "api/rtp_receiver_interface.h"
 #include "api/rtp_sender_interface.h"
+#include "api/rtp_transceiver_direction.h"
 #include "api/rtp_transceiver_interface.h"
 #include "api/scoped_refptr.h"
 #include "api/set_local_description_observer_interface.h"
@@ -93,6 +94,7 @@ using ::testing::Bool;
 using ::testing::Combine;
 using ::testing::IsEmpty;
 using ::testing::Not;
+using ::testing::NotNull;
 using ::testing::StartsWith;
 using ::testing::Values;
 using ::testing::ValuesIn;
@@ -2516,6 +2518,27 @@ class PeerConnectionObserverTeardownUnifiedPlanTest
     EXPECT_TRUE(controller.triggered());
     EXPECT_TRUE(checked);
   }
+
+  // Makes `callee` stop receiving the tracks of `caller` and returns the local
+  // answer that removes them, or null on failure.
+  std::unique_ptr<SessionDescriptionInterface> CreateAnswerThatRemovesTracks(
+      PeerConnectionWrapper& caller,
+      PeerConnectionInterface& callee) {
+    if (!AnswerOffer(caller, callee, caller.CreateOfferAndSetAsLocal())) {
+      return nullptr;
+    }
+    for (const auto& transceiver : callee.GetTransceivers()) {
+      if (!transceiver
+               ->SetDirectionWithError(RtpTransceiverDirection::kInactive)
+               .ok()) {
+        return nullptr;
+      }
+    }
+    if (!SetRemoteDescriptionSync(&callee, caller.CreateOfferAndSetAsLocal())) {
+      return nullptr;
+    }
+    return CreateOfferOrAnswer(&callee, SdpType::kAnswer);
+  }
 };
 
 TEST_P(PeerConnectionObserverTeardownUnifiedPlanTest,
@@ -2580,6 +2603,45 @@ TEST_P(PeerConnectionObserverTeardownUnifiedPlanTest,
   EXPECT_EQ(controller->count(ObserverCallback::kRemoveTrack), 1);
   ASSERT_TRUE(rollback_observer->called());
   EXPECT_EQ(rollback_observer->error().type(), RTCErrorType::INTERNAL_ERROR);
+}
+
+// Verifies that teardown in OnSignalingChange(stable) during a local answer
+// stops track removal callbacks.
+TEST_P(PeerConnectionObserverTeardownUnifiedPlanTest,
+       TeardownInOnSignalingChangeDuringSetLocalAnswer) {
+  auto caller = CreatePeerConnectionWithAudioVideo();
+  auto controller = CreateController();
+  std::unique_ptr<SessionDescriptionInterface> answer =
+      CreateAnswerThatRemovesTracks(*caller, *controller->pc());
+  ASSERT_THAT(answer, NotNull());
+
+  controller->TeardownOn(ObserverCallback::kSignalingChange,
+                         {SignalingState::kStable});
+  auto sld_observer = make_ref_counted<FakeSetLocalDescriptionObserver>();
+  controller->pc()->SetLocalDescription(std::move(answer), sld_observer);
+  EXPECT_TRUE(controller->triggered());
+  EXPECT_EQ(controller->count(ObserverCallback::kRemoveTrack), 0);
+  ASSERT_TRUE(sld_observer->called());
+  EXPECT_EQ(sld_observer->error().type(), RTCErrorType::INTERNAL_ERROR);
+}
+
+// Verifies that teardown in OnRemoveTrack() during a local answer stops
+// subsequent removal callbacks.
+TEST_P(PeerConnectionObserverTeardownUnifiedPlanTest,
+       TeardownInOnRemoveTrackDuringSetLocalAnswer) {
+  auto caller = CreatePeerConnectionWithAudioVideo();
+  auto controller = CreateController();
+  std::unique_ptr<SessionDescriptionInterface> answer =
+      CreateAnswerThatRemovesTracks(*caller, *controller->pc());
+  ASSERT_THAT(answer, NotNull());
+
+  controller->TeardownOn(ObserverCallback::kRemoveTrack);
+  auto sld_observer = make_ref_counted<FakeSetLocalDescriptionObserver>();
+  controller->pc()->SetLocalDescription(std::move(answer), sld_observer);
+  EXPECT_TRUE(controller->triggered());
+  EXPECT_EQ(controller->count(ObserverCallback::kRemoveTrack), 1);
+  ASSERT_TRUE(sld_observer->called());
+  EXPECT_EQ(sld_observer->error().type(), RTCErrorType::INTERNAL_ERROR);
 }
 
 TEST_P(PeerConnectionObserverTeardownUnifiedPlanTest,

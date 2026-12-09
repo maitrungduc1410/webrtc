@@ -2386,6 +2386,8 @@ RTCError SdpOfferAnswerHandler::ApplyLocalDescription(
     return error;
   }
 
+  std::vector<scoped_refptr<RtpTransceiverInterface>> remove_list;
+  std::vector<scoped_refptr<MediaStreamInterface>> removed_streams;
   if (IsUnifiedPlan()) {
     error = UpdateTransceiversAndDataChannels(
         CS_LOCAL, *local_description(), old_local_description,
@@ -2395,8 +2397,6 @@ RTCError SdpOfferAnswerHandler::ApplyLocalDescription(
       return error;
     }
     if (ConfiguredForMedia()) {
-      std::vector<scoped_refptr<RtpTransceiverInterface>> remove_list;
-      std::vector<scoped_refptr<MediaStreamInterface>> removed_streams;
       flat_map<std::string, DtlsTransportAndName> dtls_transports_by_mid =
           GetDtlsTransports(*transceivers(), transport_controller_s());
 
@@ -2445,17 +2445,6 @@ RTCError SdpOfferAnswerHandler::ApplyLocalDescription(
         transceiver->set_receptive(
             RtpTransceiverDirectionHasRecv(media_desc->direction()));
         transceiver->ApplySframeEnabled(media_desc->sframe_enabled());
-      }
-      if (!RunWithObserverForEach(*pc_, remove_list,
-                                  [](auto observer, const auto& transceiver) {
-                                    observer->OnRemoveTrack(
-                                        transceiver->receiver());
-                                  }) ||
-          !RunWithObserverForEach(*pc_, removed_streams,
-                                  [](auto observer, const auto& stream) {
-                                    observer->OnRemoveStream(stream);
-                                  })) {
-        return RTCError::InternalError(kSessionShutDown);
       }
     }
   } else {
@@ -2522,9 +2511,33 @@ RTCError SdpOfferAnswerHandler::ApplyLocalDescription(
                          << GetSessionErrorMsg());
   }
 
-  // In Unified Plan, the sender SSRCs have been updated by
-  // UpdateSessionState(), before the signaling state change was signaled.
-  if (!IsUnifiedPlan()) {
+  if (type == SdpType::kAnswer) {
+    if (local_ice_credentials_to_replace_->SatisfiesIceRestart(
+            *current_local_description_)) {
+      local_ice_credentials_to_replace_->ClearIceCredentials();
+    }
+    RemoveStoppedTransceivers();
+  }
+
+  // Signal the new state after local description updates finish, before track
+  // callbacks. See https://w3c.github.io/webrtc-pc/#set-description.
+  if (!ChangeSignalingState(type, CS_LOCAL)) {
+    return RTCError::InternalError(kSessionShutDown);
+  }
+
+  if (IsUnifiedPlan()) {
+    if (!RunWithObserverForEach(*pc_, remove_list,
+                                [](auto observer, const auto& transceiver) {
+                                  observer->OnRemoveTrack(
+                                      transceiver->receiver());
+                                }) ||
+        !RunWithObserverForEach(*pc_, removed_streams,
+                                [](auto observer, const auto& stream) {
+                                  observer->OnRemoveStream(stream);
+                                })) {
+      return RTCError::InternalError(kSessionShutDown);
+    }
+  } else {
     // Plan B semantics.
 
     // Update state and SSRC of local MediaStreams and DataChannels based on the
@@ -2563,12 +2576,6 @@ RTCError SdpOfferAnswerHandler::ApplyLocalDescription(
   }
 
   // This function does nothing with data content.
-
-  if (type == SdpType::kAnswer &&
-      local_ice_credentials_to_replace_->SatisfiesIceRestart(
-          *current_local_description_)) {
-    local_ice_credentials_to_replace_->ClearIceCredentials();
-  }
 
   if (IsUnifiedPlan()) {
     UpdateRtpHeaderExtensionPreferencesFromSdpMunging(
@@ -2759,6 +2766,13 @@ void SdpOfferAnswerHandler::ApplyRemoteDescription(
   // SetLocalDescription is called.
   if (!operation->UpdateSessionState())
     return;
+
+  // Signal the new state after the media descriptions are applied. See
+  // https://w3c.github.io/webrtc-pc/#set-description.
+  if (!ChangeSignalingState(operation->type(), CS_REMOTE)) {
+    operation->AbortForShutdown();
+    return;
+  }
 
   if (!operation->UseCandidatesInRemoteDescription())
     return;
@@ -3377,11 +3391,6 @@ void SdpOfferAnswerHandler::DoSetLocalDescription(
         codecs_mangled_to_raw);
   }
 
-  const bool is_answer = local_description()->GetType() == SdpType::kAnswer;
-  if (is_answer) {
-    RemoveStoppedTransceivers();
-  }
-
   // Clear last created offer/answer and update SDP munging type.
   last_created_offer_.reset(nullptr);
   last_created_answer_.reset(nullptr);
@@ -3423,6 +3432,7 @@ void SdpOfferAnswerHandler::DoSetLocalDescription(
   // For an answer, the candidate pool is discarded as well. This must happen
   // after gathering has started, otherwise the new transports can't take
   // sessions from the pool (see webrtc:572439023).
+  const bool is_answer = type == SdpType::kAnswer;
   if (is_answer) {
     UpdateCachedIceCredentials({});
   }
@@ -3929,6 +3939,28 @@ bool SdpOfferAnswerHandler::ChangeSignalingState(
   });
 }
 
+bool SdpOfferAnswerHandler::ChangeSignalingState(SdpType type,
+                                                 ContentSource source) {
+  RTC_DCHECK_RUN_ON(signaling_thread());
+  // See https://w3c.github.io/webrtc-pc/#rtcsignalingstate-enum.
+  switch (type) {
+    case SdpType::kOffer:
+      return ChangeSignalingState(
+          source == CS_LOCAL ? PeerConnectionInterface::kHaveLocalOffer
+                             : PeerConnectionInterface::kHaveRemoteOffer);
+    case SdpType::kPrAnswer:
+      return ChangeSignalingState(
+          source == CS_LOCAL ? PeerConnectionInterface::kHaveLocalPrAnswer
+                             : PeerConnectionInterface::kHaveRemotePrAnswer);
+    case SdpType::kAnswer:
+      return ChangeSignalingState(PeerConnectionInterface::kStable);
+    case SdpType::kRollback:
+      break;
+  }
+  RTC_DCHECK_NOTREACHED();
+  return ChangeSignalingState(PeerConnectionInterface::kStable);
+}
+
 RTCError SdpOfferAnswerHandler::UpdateSessionState(
     SdpType type,
     ContentSource source,
@@ -3945,39 +3977,16 @@ RTCError SdpOfferAnswerHandler::UpdateSessionState(
     EnableSending();
   }
 
-  // Determine the new signaling state according to the specified state machine
-  // (see https://w3c.github.io/webrtc-pc/#rtcsignalingstate-enum).
-  PeerConnectionInterface::SignalingState new_signaling_state;
-  if (type == SdpType::kOffer) {
-    new_signaling_state = source == CS_LOCAL
-                              ? PeerConnectionInterface::kHaveLocalOffer
-                              : PeerConnectionInterface::kHaveRemoteOffer;
-  } else if (type == SdpType::kPrAnswer) {
-    new_signaling_state = source == CS_LOCAL
-                              ? PeerConnectionInterface::kHaveLocalPrAnswer
-                              : PeerConnectionInterface::kHaveRemotePrAnswer;
-  } else {
-    RTC_DCHECK(type == SdpType::kAnswer);
-    new_signaling_state = PeerConnectionInterface::kStable;
-    if (ConfiguredForMedia()) {
-      transceivers()->DiscardStableStates();
-    }
+  if (type == SdpType::kAnswer && ConfiguredForMedia()) {
+    transceivers()->DiscardStableStates();
   }
 
   // Update internal objects according to the session description's media
   // descriptions.
   RTCError error = PushdownMediaDescription(type, source, bundle_groups_by_mid);
-
-  // Only update the signaling state (and notify the observer) once the media
-  // descriptions have been applied, so that an observer that inspects e.g.
-  // RtpSender::GetParameters() from within OnSignalingChange() sees the
-  // negotiated state, for audio and video alike. This matches
-  // https://w3c.github.io/webrtc-pc/#set-the-rtcsessiondescription, where
-  // "signalingstatechange" is fired after the description has been applied.
-  // Note that the state is changed even if applying the media descriptions
-  // failed, in which case the operation results in a session error.
-  if (!ChangeSignalingState(new_signaling_state) && error.ok()) {
-    return RTCError::InternalError(kSessionShutDown);
+  if (!error.ok()) {
+    // Still change the state because the description is already set.
+    ChangeSignalingState(type, source);
   }
   return error;
 }

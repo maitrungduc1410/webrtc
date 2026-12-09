@@ -85,7 +85,9 @@ using ::testing::IsEmpty;
 using ::testing::Matcher;
 using ::testing::Ne;
 using ::testing::Not;
+using ::testing::Optional;
 using ::testing::Pair;
+using ::testing::SizeIs;
 using ::testing::UnorderedElementsAre;
 using ::testing::Values;
 
@@ -2398,6 +2400,93 @@ TEST_F(PeerConnectionRtpTestUnifiedPlan,
            SenderParametersAre(/*has_codecs=*/true, /*has_ssrc=*/true)));
   EXPECT_THAT(audio, expected);
   EXPECT_THAT(video, expected);
+}
+
+namespace {
+
+// Records signaling state and track callbacks in order.
+class CallbackOrderObserver : public MockPeerConnectionObserver {
+ public:
+  void OnSignalingChange(
+      PeerConnectionInterface::SignalingState new_state) override {
+    MockPeerConnectionObserver::OnSignalingChange(new_state);
+    std::string event = "OnSignalingChange(";
+    event.append(PeerConnectionInterface::AsString(new_state));
+    event.push_back(')');
+    events_.push_back(std::move(event));
+  }
+  void OnTrack(scoped_refptr<RtpTransceiverInterface> transceiver) override {
+    MockPeerConnectionObserver::OnTrack(transceiver);
+    events_.push_back("OnTrack");
+  }
+  void OnRemoveTrack(scoped_refptr<RtpReceiverInterface> receiver) override {
+    MockPeerConnectionObserver::OnRemoveTrack(receiver);
+    events_.push_back("OnRemoveTrack");
+  }
+
+  const std::vector<std::string>& events() const { return events_; }
+  void clear_events() { events_.clear(); }
+
+ private:
+  std::vector<std::string> events_;
+};
+
+}  // namespace
+
+// Verifies that a local answer removes a stopped transceiver before
+// OnSignalingChange(stable) fires.
+TEST_F(PeerConnectionRtpTestUnifiedPlan,
+       StoppedTransceiverIsRemovedBeforeOnSignalingChangeForLocalAnswer) {
+  auto caller = CreatePeerConnection();
+  auto observer = std::make_unique<SignalingChangeHookObserver>();
+  SignalingChangeHookObserver* hook = observer.get();
+  auto callee = CreatePeerConnectionWithObserver(std::move(observer));
+  caller->AddTransceiver(MediaType::AUDIO);
+  auto video_transceiver = caller->AddTransceiver(MediaType::VIDEO);
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  ASSERT_TRUE(video_transceiver->StopStandard().ok());
+
+  std::optional<std::vector<scoped_refptr<RtpTransceiverInterface>>>
+      in_callback;
+  hook->on_signaling_change =
+      [&](PeerConnectionInterface::SignalingState state) {
+        if (state == PeerConnectionInterface::kStable) {
+          in_callback = callee->pc()->GetTransceivers();
+        }
+      };
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  hook->on_signaling_change = nullptr;
+
+  EXPECT_THAT(in_callback, Optional(SizeIs(1)));
+}
+
+// Verifies that a local answer fires OnRemoveTrack() after
+// OnSignalingChange(stable).
+TEST_F(PeerConnectionRtpTestUnifiedPlan,
+       OnRemoveTrackFiresAfterOnSignalingChangeForLocalAnswer) {
+  auto observer = std::make_unique<CallbackOrderObserver>();
+  CallbackOrderObserver* callee_observer = observer.get();
+  auto callee = CreatePeerConnectionWithObserver(std::move(observer));
+  auto caller = CreatePeerConnection();
+  caller->AddAudioTrack("a");
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  EXPECT_THAT(callee_observer->events(),
+              ElementsAre("OnSignalingChange(have-remote-offer)", "OnTrack",
+                          "OnSignalingChange(stable)"));
+  // Stop receiving so the next local answer removes the remote track.
+  std::vector<scoped_refptr<RtpTransceiverInterface>> transceivers =
+      callee->pc()->GetTransceivers();
+  ASSERT_THAT(transceivers, SizeIs(1));
+  ASSERT_TRUE(transceivers[0]
+                  ->SetDirectionWithError(RtpTransceiverDirection::kInactive)
+                  .ok());
+  callee_observer->clear_events();
+
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+
+  EXPECT_THAT(callee_observer->events(),
+              ElementsAre("OnSignalingChange(have-remote-offer)",
+                          "OnSignalingChange(stable)", "OnRemoveTrack"));
 }
 
 TEST_F(PeerConnectionRtpTestUnifiedPlan,

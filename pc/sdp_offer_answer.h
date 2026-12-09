@@ -354,7 +354,12 @@ class SdpOfferAnswerHandler : public SdpStateProvider {
   // Update the state, signaling if necessary.
   bool ChangeSignalingState(
       PeerConnectionInterface::SignalingState signaling_state);
+  // Changes the state to the one that follows a description of `type` from
+  // `source`.
+  bool ChangeSignalingState(SdpType type, ContentSource source);
 
+  // Pushes down media descriptions per `source`. On failure, changes the
+  // signaling state; on success, the caller changes it.
   RTCError UpdateSessionState(
       SdpType type,
       ContentSource source,
