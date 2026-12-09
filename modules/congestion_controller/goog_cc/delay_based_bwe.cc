@@ -122,6 +122,9 @@ DelayBasedBwe::Result DelayBasedBwe::IncomingPacketFeedbackVector(
   BandwidthUsage prev_detector_state = active_delay_detector_->State();
   for (const auto& packet_feedback : packet_feedback_vector) {
     delayed_feedback = false;
+    if (packet_feedback.ambiguous_receive_time) {
+      continue;
+    }
     IncomingPacketFeedback(packet_feedback, msg.feedback_time);
     if (prev_detector_state == BandwidthUsage::kBwUnderusing &&
         active_delay_detector_->State() == BandwidthUsage::kBwNormal) {

@@ -11,11 +11,14 @@
 #include "modules/congestion_controller/goog_cc/delay_based_bwe.h"
 
 #include <cstdint>
+#include <optional>
 
 #include "api/transport/bandwidth_usage.h"
 #include "api/transport/network_types.h"
 #include "api/units/data_rate.h"
+#include "api/units/data_size.h"
 #include "api/units/time_delta.h"
+#include "api/units/timestamp.h"
 #include "modules/congestion_controller/goog_cc/delay_based_bwe_unittest_helper.h"
 #include "system_wrappers/include/clock.h"
 #include "test/gtest.h"
@@ -244,6 +247,116 @@ TEST_F(DelayBasedBweTest, TestTimestampPrecisionHandling) {
     EXPECT_LE(last_bitrate, bitrate_observer_.latest_bitrate());
     last_bitrate = bitrate_observer_.latest_bitrate();
   }
+}
+
+TEST_F(DelayBasedBweTest, AmbiguousReceiveTimesDoNotCauseFalseOveruse) {
+  constexpr DataRate kStartBitrate = DataRate::KilobitsPerSec(300);
+  constexpr TimeDelta kConstantDelay = TimeDelta::Millis(20);
+  bitrate_estimator_->SetStartBitrate(kStartBitrate);
+
+  int64_t seq_num = 0;
+  auto process_packet = [&](Timestamp send_time, Timestamp receive_time,
+                            bool ambiguous_receive_time) {
+    PacketResult packet;
+    packet.sent_packet.send_time = send_time;
+    packet.sent_packet.size = DataSize::Bytes(1000);
+    packet.sent_packet.sequence_number = seq_num++;
+    packet.receive_time = receive_time;
+    packet.ambiguous_receive_time = ambiguous_receive_time;
+    TransportPacketsFeedback msg;
+    msg.feedback_time = receive_time;
+    msg.packet_feedbacks.push_back(packet);
+    return bitrate_estimator_->IncomingPacketFeedbackVector(
+        msg, /*acked_bitrate=*/kStartBitrate, /*probe_bitrate=*/std::nullopt,
+        /*network_estimate=*/std::nullopt, /*in_alr=*/false);
+  };
+
+  // Establish a healthy constant-delay stream.
+  Timestamp send_time = clock_.CurrentTime();
+  for (int i = 0; i < 20; ++i) {
+    send_time += TimeDelta::Millis(10);
+    DelayBasedBwe::Result result =
+        process_packet(send_time, send_time + kConstantDelay,
+                       /*ambiguous_receive_time=*/false);
+    EXPECT_EQ(result.delay_detector_state, BandwidthUsage::kBwNormal);
+  }
+
+  // Feed ambiguous packets whose receive_time appears to fall behind send_time
+  // (e.g. non-RTX retransmissions whose arrival time is paired with an earlier
+  // transmission's send_time). These must not trigger false overuse or reduce
+  // the estimated bitrate.
+  Timestamp ambiguous_send_time = send_time;
+  Timestamp ambiguous_receive_time = send_time + kConstantDelay;
+  for (int i = 0; i < 40; ++i) {
+    ambiguous_send_time += TimeDelta::Millis(10);
+    ambiguous_receive_time += TimeDelta::Millis(15);
+    DelayBasedBwe::Result result =
+        process_packet(ambiguous_send_time, ambiguous_receive_time,
+                       /*ambiguous_receive_time=*/true);
+    EXPECT_EQ(result.delay_detector_state, BandwidthUsage::kBwNormal);
+    if (result.updated) {
+      EXPECT_GE(result.target_bitrate, kStartBitrate);
+    }
+  }
+
+  // Resuming normal constant-delay packets at the current time should remain
+  // unaffected.
+  send_time = ambiguous_receive_time - kConstantDelay;
+  for (int i = 0; i < 10; ++i) {
+    send_time += TimeDelta::Millis(10);
+    DelayBasedBwe::Result result =
+        process_packet(send_time, send_time + kConstantDelay,
+                       /*ambiguous_receive_time=*/false);
+    EXPECT_EQ(result.delay_detector_state, BandwidthUsage::kBwNormal);
+  }
+}
+
+TEST_F(DelayBasedBweTest, AmbiguousReceiveTimesDoNotMaskOveruse) {
+  constexpr DataRate kStartBitrate = DataRate::KilobitsPerSec(300);
+  bitrate_estimator_->SetStartBitrate(kStartBitrate);
+
+  int64_t seq_num = 0;
+  auto process_packet = [&](Timestamp send_time, Timestamp receive_time,
+                            bool ambiguous_receive_time) {
+    PacketResult packet;
+    packet.sent_packet.send_time = send_time;
+    packet.sent_packet.size = DataSize::Bytes(1000);
+    packet.sent_packet.sequence_number = seq_num++;
+    packet.receive_time = receive_time;
+    packet.ambiguous_receive_time = ambiguous_receive_time;
+    TransportPacketsFeedback msg;
+    msg.feedback_time = receive_time;
+    msg.packet_feedbacks.push_back(packet);
+    return bitrate_estimator_->IncomingPacketFeedbackVector(
+        msg, /*acked_bitrate=*/kStartBitrate, /*probe_bitrate=*/std::nullopt,
+        /*network_estimate=*/std::nullopt, /*in_alr=*/false);
+  };
+
+  // Real packets experience steadily increasing queuing delay (+5 ms/packet).
+  // Interleave an ambiguous packet whose send_time is shifted forward (as when
+  // an earlier transmission arrives after a non-RTX resend overwrote send_time
+  // in TransportFeedbackAdapter). Without ignoring ambiguous_receive_time, the
+  // forward-shifted send_time injects a negative delay delta and causes
+  // InterArrivalDelta to drop subsequent real packets as reordered.
+  Timestamp send_time = clock_.CurrentTime();
+  Timestamp receive_time = send_time + TimeDelta::Millis(20);
+  DelayBasedBwe::Result last_result;
+  for (int i = 0; i < 25; ++i) {
+    send_time += TimeDelta::Millis(10);
+    receive_time += TimeDelta::Millis(15);
+    last_result = process_packet(send_time, receive_time,
+                                 /*ambiguous_receive_time=*/false);
+
+    if (i == 5 || i == 12 || i == 19) {
+      // Ambiguous packet arrives 6 ms later (outside burst threshold) with a
+      // newer resend send_time (+100 ms ahead), appearing much faster than real
+      // packets.
+      process_packet(send_time + TimeDelta::Millis(100),
+                     receive_time + TimeDelta::Millis(6),
+                     /*ambiguous_receive_time=*/true);
+    }
+  }
+  EXPECT_EQ(last_result.delay_detector_state, BandwidthUsage::kBwOverusing);
 }
 
 }  // namespace webrtc
