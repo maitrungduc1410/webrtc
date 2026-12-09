@@ -10,6 +10,7 @@
 
 #include "modules/desktop_capture/win/screen_capture_utils.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -71,6 +72,11 @@ TEST(ScreenCaptureUtilsTest, NoMonitors) {
 
   // The monitor should be invalid since the system has no attached displays.
   ASSERT_FALSE(IsMonitorValid(hmonitor));
+}
+
+// A capturer selects kInvalidScreenId to capture nothing.
+TEST(ScreenCaptureUtilsTest, InvalidScreenIdHasEmptyRect) {
+  EXPECT_TRUE(GetScreenRect(kInvalidScreenId, std::nullopt).is_empty());
 }
 
 TEST(ScreenCaptureUtilsTest, InvalidDeviceIndexToHmonitor) {

@@ -172,6 +172,11 @@ DesktopRect GetScreenRect(const DesktopCapturer::SourceId screen,
     return GetFullscreenRect();
   }
 
+  // No screen is selected, so there is nothing to capture.
+  if (screen == kInvalidScreenId) {
+    return DesktopRect();
+  }
+
   DISPLAY_DEVICEW device;
   device.cb = sizeof(device);
   BOOL result = EnumDisplayDevicesW(NULL, screen, &device, 0);

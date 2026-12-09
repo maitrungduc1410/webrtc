@@ -124,7 +124,9 @@ bool ScreenCapturerWinGdi::SelectSource(SourceId id) {
     current_screen_id_ = id;
     current_device_key_ = device_key;
   } else {
-    current_screen_id_ = kFullDesktopScreenId;
+    // Select no screen, so that no frame is delivered until a source is
+    // selected successfully: GetScreenRect() has no rect for this id.
+    current_screen_id_ = kInvalidScreenId;
     current_device_key_ = std::nullopt;
   }
   return valid;

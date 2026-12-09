@@ -112,6 +112,12 @@ void ScreenCapturerWinMagnifier::CaptureFrame() {
   }
 
   DesktopRect rect = GetScreenRect(current_screen_id_, current_device_key_);
+  if (rect.is_empty()) {
+    // No screen is selected, or the selected screen is not available.
+    RTC_LOG_F(LS_WARNING) << "Failed to get screen rect.";
+    callback_->OnCaptureResult(Result::ERROR_PERMANENT, nullptr);
+    return;
+  }
   queue_.MoveToNextFrame();
   CreateCurrentFrameIfNecessary(rect.size());
   // CaptureImage may fail in some situations, e.g. windows8 metro mode. So
@@ -148,7 +154,9 @@ bool ScreenCapturerWinMagnifier::SelectSource(SourceId id) {
     current_screen_id_ = id;
     current_device_key_ = device_key;
   } else {
-    current_screen_id_ = kFullDesktopScreenId;
+    // Select no screen, so that no frame is delivered until a source is
+    // selected successfully: GetScreenRect() has no rect for this id.
+    current_screen_id_ = kInvalidScreenId;
     current_device_key_ = std::nullopt;
   }
   return valid;

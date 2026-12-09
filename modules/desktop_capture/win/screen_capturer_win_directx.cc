@@ -139,6 +139,12 @@ void ScreenCapturerWinDirectx::CaptureFrame() {
   RTC_DCHECK(callback_);
   TRACE_EVENT0("webrtc", "ScreenCapturerWinDirectx::CaptureFrame");
 
+  if (current_screen_id_ == kInvalidScreenId) {
+    RTC_LOG(LS_WARNING) << "No screen is selected.";
+    callback_->OnCaptureResult(Result::ERROR_PERMANENT, nullptr);
+    return;
+  }
+
   int64_t capture_start_time_nanos = TimeNanos();
 
   // Note that the [] operator will create the ScreenCaptureFrameQueue if it
@@ -238,13 +244,16 @@ bool ScreenCapturerWinDirectx::SelectSource(SourceId id) {
     return true;
   }
 
+  // Select no screen on failure, so that no frame is delivered until a source
+  // is selected successfully.
+  current_screen_id_ = kInvalidScreenId;
+
   std::vector<std::string> device_names;
   if (!controller_->GetDeviceNames(&device_names)) {
     return false;
   }
 
-  int index;
-  index = GetIndexFromScreenId(id, device_names);
+  int index = GetIndexFromScreenId(id, device_names);
   if (index == -1) {
     return false;
   }

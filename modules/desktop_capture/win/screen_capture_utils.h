@@ -75,7 +75,8 @@ DesktopRect GetFullscreenRect();
 // Get the rect of the screen identified by `screen`, relative to the primary
 // display's top-left. If the optional screen device key exists, and does not
 // match `device_key`, or the screen does not exist, or any error happens,
-// an empty rect is returned.
+// an empty rect is returned. That is also the case for kInvalidScreenId, which
+// a capturer selects to capture nothing.
 RTC_EXPORT DesktopRect
 GetScreenRect(DesktopCapturer::SourceId screen,
               const std::optional<std::wstring>& device_key);
