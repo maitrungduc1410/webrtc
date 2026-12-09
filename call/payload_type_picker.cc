@@ -56,6 +56,10 @@ const int kLastDynamicPayloadTypeUpperRange = 127;
 struct MapTableEntry {
   SdpAudioFormat format;
   int payload_type;
+  // Set for codecs that WebRTC never generates itself. Their payload types are
+  // reserved only to avoid collisions with endpoints that use them, so they
+  // can be given to other codecs when no other payload type is left.
+  bool reusable = false;
 };
 
 // Helper function to determine whether a codec should use the [35, 63] range.
@@ -185,8 +189,14 @@ PayloadTypePicker::PayloadTypePicker() {
       // Payload type assignments currently used by WebRTC.
       // Includes data to reduce collisions (and thus reassignments)
 
-      {.format = {kCnCodecName, 16000, 1}, .payload_type = 105},
-      {.format = {kCnCodecName, 32000, 1}, .payload_type = 106},
+      // The voice engine only generates CN at 8 kHz and telephone-event at
+      // 8 and 48 kHz.
+      {.format = {kCnCodecName, 16000, 1},
+       .payload_type = 105,
+       .reusable = true},
+      {.format = {kCnCodecName, 32000, 1},
+       .payload_type = 106,
+       .reusable = true},
       {.format = {kOpusCodecName,
                   48000,
                   2,
@@ -203,13 +213,21 @@ PayloadTypePicker::PayloadTypePicker() {
       // TODO(solenberg): Remove the hard coded 16k,32k,48k DTMF once we
       // assign payload types dynamically for send side as well.
       {.format = {kDtmfCodecName, 48000, 1}, .payload_type = 110},
-      {.format = {kDtmfCodecName, 32000, 1}, .payload_type = 112},
-      {.format = {kDtmfCodecName, 16000, 1}, .payload_type = 113},
+      {.format = {kDtmfCodecName, 32000, 1},
+       .payload_type = 112,
+       .reusable = true},
+      {.format = {kDtmfCodecName, 16000, 1},
+       .payload_type = 113,
+       .reusable = true},
       {.format = {kDtmfCodecName, 8000, 1}, .payload_type = 126}};
   for (const MapTableEntry& entry : default_audio_mappings) {
     AddMapping(PayloadType(entry.payload_type), CreateAudioCodec(entry.format));
+    if (entry.reusable) {
+      reusable_default_payload_types_.insert(PayloadType(entry.payload_type));
+    }
   }
   default_payload_types_ = seen_payload_types_;
+  idle_default_payload_types_ = reusable_default_payload_types_;
 }
 
 RTCErrorOr<PayloadType> PayloadTypePicker::SuggestMapping(
@@ -249,6 +267,15 @@ RTCErrorOr<PayloadType> PayloadTypePicker::SuggestMapping(
   // Assign the first free payload type.
   RTCErrorOr<PayloadType> found_pt =
       FindFreePayloadType(codec, seen_payload_types_, pick_from_top_of_range);
+  if (!found_pt.ok() && !idle_default_payload_types_.empty()) {
+    // Default payload types stay reserved to keep them stable for their
+    // codecs. When nothing else is left, use the idle reusable ones.
+    flat_set<PayloadType> reserved = seen_payload_types_;
+    for (PayloadType payload_type : idle_default_payload_types_) {
+      reserved.erase(payload_type);
+    }
+    found_pt = FindFreePayloadType(codec, reserved, pick_from_top_of_range);
+  }
   if (found_pt.ok()) {
     AddMapping(found_pt.value(), codec);
   }
@@ -258,6 +285,7 @@ RTCErrorOr<PayloadType> PayloadTypePicker::SuggestMapping(
 RTCError PayloadTypePicker::AddMapping(PayloadType payload_type, Codec codec) {
   // The payload type is reserved whether or not the mapping is already known.
   seen_payload_types_.insert(payload_type);
+  idle_default_payload_types_.erase(payload_type);
   // Completely duplicate mappings are ignored. If a mapping for this payload
   // type already exists (e.g. following release and reassignment), update it
   // rather than appending to avoid unbounded growth of `entries_`.
@@ -299,10 +327,17 @@ void PayloadTypePicker::UnregisterRecorder(
 }
 
 void PayloadTypePicker::ReleaseUnusedPayloadTypes() {
-  flat_set<PayloadType> in_use = default_payload_types_;
+  flat_set<PayloadType> in_use;
   for (const PayloadTypeRecorder* recorder : recorders_) {
     recorder->AddPayloadTypesTo(in_use);
   }
+  idle_default_payload_types_.clear();
+  for (PayloadType payload_type : reusable_default_payload_types_) {
+    if (!in_use.contains(payload_type)) {
+      idle_default_payload_types_.insert(payload_type);
+    }
+  }
+  in_use.insert(default_payload_types_.begin(), default_payload_types_.end());
   // `entries_` is deliberately left alone here. It is the record of which
   // payload type a codec was given the last time around, and reusing that
   // payload type is what keeps assignments stable across renegotiations.

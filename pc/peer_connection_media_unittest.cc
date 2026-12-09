@@ -3087,6 +3087,39 @@ TEST_F(PeerConnectionMediaTestUnifiedPlan,
               Not(IsEmpty()));
 }
 
+// When the video section of a first offer is built before the audio section
+// and the video codecs use up the dynamic payload types, the payload types
+// that the payload type picker reserves for the audio codecs are not given to
+// video codecs, so the audio section keeps them.
+TEST_F(PeerConnectionMediaTestUnifiedPlan,
+       VideoBeforeAudioDoesNotTakeDefaultAudioPayloadTypes) {
+  auto engine = std::make_unique<FakeMediaEngine>();
+  Codec opus = CreateAudioCodec(111, kOpusCodecName, 48000, 2);
+  Codec dtmf = CreateAudioCodec(126, kDtmfCodecName, 8000, 1);
+  engine->SetAudioCodecs(
+      {opus, CreateAudioCodec(0, kPcmuCodecName, 8000, 1), dtmf});
+  // A video codec for each dynamic payload type, including the ones that the
+  // picker reserves for audio codecs.
+  std::vector<Codec> video_codecs;
+  for (const auto& [first, last] : {std::pair{96, 127}, std::pair{35, 63}}) {
+    for (int pt = first; pt <= last; ++pt) {
+      video_codecs.push_back(
+          CreateVideoCodec(pt, "codec" + std::to_string(pt)));
+    }
+  }
+  engine->SetVideoCodecs(video_codecs);
+  WrapperPtr caller = CreatePeerConnection(std::move(engine));
+  ASSERT_THAT(caller, NotNull());
+  caller->AddTransceiver(MediaType::VIDEO);
+  caller->AddTransceiver(MediaType::AUDIO);
+
+  std::unique_ptr<SessionDescriptionInterface> offer = caller->CreateOffer();
+  ASSERT_THAT(offer, NotNull());
+  EXPECT_THAT(CodecPayloadTypes(*offer, opus), ElementsAre(111));
+  EXPECT_THAT(CodecPayloadTypes(*offer, dtmf), ElementsAre(126));
+  EXPECT_TRUE(HasConsistentPayloadTypes(*offer));
+}
+
 }  // namespace
 
 INSTANTIATE_TEST_SUITE_P(PeerConnectionMediaTest,

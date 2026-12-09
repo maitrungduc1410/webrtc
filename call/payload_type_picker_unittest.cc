@@ -10,7 +10,10 @@
 
 #include "call/payload_type_picker.h"
 
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "absl/strings/str_cat.h"
 #include "api/payload_type.h"
@@ -26,10 +29,14 @@
 
 namespace webrtc {
 
+using testing::Contains;
 using testing::Eq;
 using testing::Ge;
+using testing::IsEmpty;
 using testing::Le;
 using testing::Ne;
+using testing::Not;
+using testing::UnorderedElementsAre;
 
 TEST(PayloadTypePicker, PayloadTypeAssignmentWorks) {
   // Note: This behavior is due to be deprecated and removed.
@@ -225,6 +232,140 @@ TEST(PayloadTypePicker, DefaultPayloadTypesStayReserved) {
   picker.ReleaseUnusedPayloadTypes();
   // 111 is the payload type that opus is customarily given.
   EXPECT_TRUE(picker.IsSeen(PayloadType(111)));
+}
+
+namespace {
+
+// Reserves every dynamic payload type of `picker` that is not reserved yet and
+// returns the ones that were reserved before, i.e. the default ones.
+std::vector<PayloadType> ReserveAllButDefaultPayloadTypes(
+    PayloadTypePicker& picker) {
+  std::vector<PayloadType> defaults;
+  int filler = 0;
+  for (auto [first, last] : {std::pair{35, 63}, std::pair{96, 127}}) {
+    for (int pt = first; pt <= last; ++pt) {
+      if (picker.IsSeen(PayloadType(pt))) {
+        defaults.push_back(PayloadType(pt));
+      } else {
+        picker.AddMapping(
+            PayloadType(pt),
+            CreateVideoCodec(pt, absl::StrCat("filler", filler++)));
+      }
+    }
+  }
+  return defaults;
+}
+
+}  // namespace
+
+// The default payload types of CN at 16 and 32 kHz and of telephone-event at
+// 16 and 32 kHz, which WebRTC never generates.
+const PayloadType kReusableDefaultPayloadTypes[] = {
+    PayloadType(105), PayloadType(106), PayloadType(112), PayloadType(113)};
+
+TEST(PayloadTypePicker, IdleDefaultPayloadTypeIsUsedWhenNoOtherIsLeft) {
+  PayloadTypePicker picker;
+  std::vector<PayloadType> defaults = ReserveAllButDefaultPayloadTypes(picker);
+  ASSERT_THAT(defaults, Not(IsEmpty()));
+
+  RTCErrorOr<PayloadType> pt = picker.SuggestMapping(CreateVideoCodec("vp8"));
+  ASSERT_TRUE(pt.ok()) << pt.error().message();
+  EXPECT_THAT(kReusableDefaultPayloadTypes, Contains(pt.value()));
+}
+
+TEST(PayloadTypePicker, IdleDefaultPayloadTypeIsHandedOutOnce) {
+  PayloadTypePicker picker;
+  ReserveAllButDefaultPayloadTypes(picker);
+
+  RTCErrorOr<PayloadType> vp8_pt =
+      picker.SuggestMapping(CreateVideoCodec("vp8"));
+  RTCErrorOr<PayloadType> vp9_pt =
+      picker.SuggestMapping(CreateVideoCodec("vp9"));
+  ASSERT_TRUE(vp8_pt.ok()) << vp8_pt.error().message();
+  ASSERT_TRUE(vp9_pt.ok()) << vp9_pt.error().message();
+  EXPECT_THAT(vp8_pt.value(), Ne(vp9_pt.value()));
+}
+
+TEST(PayloadTypePicker, OnlyReusableDefaultPayloadTypesAreUsed) {
+  PayloadTypePicker picker;
+  ReserveAllButDefaultPayloadTypes(picker);
+
+  // The payload types of opus, RED and telephone-event at 8 and 48 kHz stay
+  // reserved although nothing maps them, e.g. while the video section of an
+  // offer is built before the audio section.
+  for (int i = 0; i < 4; ++i) {
+    RTCErrorOr<PayloadType> pt =
+        picker.SuggestMapping(CreateVideoCodec(absl::StrCat("codec", i)));
+    ASSERT_TRUE(pt.ok()) << pt.error().message();
+    EXPECT_THAT(kReusableDefaultPayloadTypes, Contains(pt.value()));
+  }
+  RTCErrorOr<PayloadType> pt = picker.SuggestMapping(CreateVideoCodec("vp8"));
+  ASSERT_FALSE(pt.ok());
+  EXPECT_THAT(pt.error().type(), Eq(RTCErrorType::RESOURCE_EXHAUSTED));
+}
+
+TEST(PayloadTypePicker, OnlyIdleDefaultPayloadTypesAreUsed) {
+  PayloadTypePicker picker;
+  PayloadTypeRecorder recorder(picker);
+  ReserveAllButDefaultPayloadTypes(picker);
+  // Map all reusable default payload types but the last one.
+  for (PayloadType pt :
+       {PayloadType(105), PayloadType(106), PayloadType(112)}) {
+    std::optional<Codec> codec = picker.LookupCodec(pt);
+    ASSERT_TRUE(codec.has_value());
+    ASSERT_TRUE(recorder.AddMapping(pt, *codec).ok());
+  }
+
+  RTCErrorOr<PayloadType> vp8_pt =
+      picker.SuggestMapping(CreateVideoCodec("vp8"));
+  ASSERT_TRUE(vp8_pt.ok()) << vp8_pt.error().message();
+  EXPECT_THAT(vp8_pt.value(), Eq(PayloadType(113)));
+  ASSERT_TRUE(
+      recorder.AddMapping(vp8_pt.value(), CreateVideoCodec("vp8")).ok());
+
+  RTCErrorOr<PayloadType> vp9_pt =
+      picker.SuggestMapping(CreateVideoCodec("vp9"));
+  ASSERT_FALSE(vp9_pt.ok());
+  EXPECT_THAT(vp9_pt.error().type(), Eq(RTCErrorType::RESOURCE_EXHAUSTED));
+}
+
+TEST(PayloadTypePicker, ClaimedDefaultPayloadTypeIsNotUsedWithoutRecorder) {
+  PayloadTypePicker picker;
+  // Claim 105 through its default mapping and 106 directly.
+  RTCErrorOr<PayloadType> cn_pt =
+      picker.SuggestMapping(CreateAudioCodec(-1, kCnCodecName, 16000, 1));
+  ASSERT_TRUE(cn_pt.ok()) << cn_pt.error().message();
+  ASSERT_THAT(cn_pt.value(), Eq(PayloadType(105)));
+  ASSERT_TRUE(
+      picker.AddMapping(PayloadType(106), CreateAudioCodec(-1, "lyra", 8000, 1))
+          .ok());
+  ReserveAllButDefaultPayloadTypes(picker);
+
+  RTCErrorOr<PayloadType> vp8_pt =
+      picker.SuggestMapping(CreateVideoCodec("vp8"));
+  RTCErrorOr<PayloadType> vp9_pt =
+      picker.SuggestMapping(CreateVideoCodec("vp9"));
+  ASSERT_TRUE(vp8_pt.ok()) << vp8_pt.error().message();
+  ASSERT_TRUE(vp9_pt.ok()) << vp9_pt.error().message();
+  EXPECT_THAT((std::vector{vp8_pt.value(), vp9_pt.value()}),
+              UnorderedElementsAre(PayloadType(112), PayloadType(113)));
+  RTCErrorOr<PayloadType> av1_pt =
+      picker.SuggestMapping(CreateVideoCodec("av1"));
+  ASSERT_FALSE(av1_pt.ok());
+  EXPECT_THAT(av1_pt.error().type(), Eq(RTCErrorType::RESOURCE_EXHAUSTED));
+}
+
+TEST(PayloadTypePicker, UsedDefaultPayloadTypeIsReservedAgainWhenReleased) {
+  PayloadTypePicker picker;
+  ReserveAllButDefaultPayloadTypes(picker);
+  RTCErrorOr<PayloadType> pt = picker.SuggestMapping(CreateVideoCodec("vp8"));
+  ASSERT_TRUE(pt.ok()) << pt.error().message();
+
+  // No recorder maps the payload type. It is released, but it is a default
+  // payload type, so it stays reserved.
+  picker.ReleaseUnusedPayloadTypes();
+  EXPECT_TRUE(picker.IsSeen(pt.value()));
+  EXPECT_FALSE(picker.IsSeen(PayloadType(96)));
 }
 
 TEST(PayloadTypePicker, AudioGetsHigherRange) {

@@ -84,6 +84,13 @@ class PayloadTypePicker final {
   // reserved even when no recorder maps them, so that codecs keep getting
   // their customary payload types.
   flat_set<PayloadType> default_payload_types_;
+  // The default payload types of codecs that WebRTC never generates, which
+  // SuggestMapping() can give to other codecs when no other payload type is
+  // left.
+  flat_set<PayloadType> reusable_default_payload_types_;
+  // The reusable default payload types that are not mapped. AddMapping()
+  // removes a payload type and ReleaseUnusedPayloadTypes() rebuilds the set.
+  flat_set<PayloadType> idle_default_payload_types_;
   // The recorders that currently own payload type reservations.
   flat_set<const PayloadTypeRecorder* absl_nonnull> recorders_;
   template <typename Sink>
