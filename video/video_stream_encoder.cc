@@ -2627,6 +2627,21 @@ EncodedImageCallback::Result VideoStreamEncoderImpl::OnEncodedImage(
   EncodedImage image_copy =
       AugmentEncodedImage(encoded_image, codec_specific_info);
 
+  // The encoder may own the encoded buffer and wait in `Release()` until all
+  // references to it are gone (e.g. MediaCodec output buffers on Android).
+  // Copy the payload so that the tasks posted to `worker_queue_` below don't
+  // reference the encoder's buffer. Otherwise `Stop()`, which blocks
+  // `worker_queue_` while the encoder is released on `encoder_queue_`, would
+  // deadlock since those tasks can't run until `Stop()` returns.
+  // TODO: issues.webrtc.org/587243728 - Remove the copy once `Stop()` is
+  // always asynchronous and the retired `encoder_queue_` is never deleted
+  // synchronously on `worker_queue_`.
+  if (encoded_image.GetEncodedData() &&
+      image_copy.GetEncodedData() == encoded_image.GetEncodedData()) {
+    image_copy.SetEncodedData(
+        EncodedImageBuffer::Create(image_copy.data(), image_copy.size()));
+  }
+
   // Post a task because `send_codec_` requires `encoder_queue_` lock and we
   // need to update on quality convergence.
   unsigned int image_width = image_copy._encodedWidth;

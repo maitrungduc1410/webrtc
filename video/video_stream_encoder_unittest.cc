@@ -10,6 +10,7 @@
 #include "video/video_stream_encoder.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -4031,6 +4032,48 @@ TEST_F(VideoStreamEncoderTest,
   fake_encoder_.InjectEncodedImage(encoded_image, &codec_info);
   video_stream_encoder_->WaitUntilTaskQueueIsIdle();
   EXPECT_FALSE(stats_proxy_->GetStats().bw_limited_resolution);
+
+  video_stream_encoder_->Stop();
+}
+
+// Encoders may own the encoded buffer and wait in `Release()` until all
+// references to it are gone, so tasks posted to the worker queue must not
+// reference that buffer.
+TEST_F(VideoStreamEncoderTest, DoesNotRetainEncoderBufferInPostedTasks) {
+  class ReleaseTrackingBuffer : public EncodedImageBufferInterface {
+   public:
+    explicit ReleaseTrackingBuffer(bool& released) : released_(released) {}
+    ~ReleaseTrackingBuffer() override { released_ = true; }
+    const uint8_t* data() const override { return data_.data(); }
+    size_t size() const override { return data_.size(); }
+
+   private:
+    bool& released_;
+    const std::array<uint8_t, 4> data_ = {1, 2, 3, 4};
+  };
+
+  video_stream_encoder_->OnBitrateUpdatedAndWaitForManagedResources(
+      kTargetBitrate, kTargetBitrate, 0, 0, 0);
+  video_source_.IncomingCapturedFrame(CreateFrame(1, nullptr));
+  WaitForEncodedFrame(1);
+
+  bool released = false;
+  {
+    EncodedImage encoded_image;
+    encoded_image.SetEncodedData(
+        make_ref_counted<ReleaseTrackingBuffer>(released));
+    encoded_image._encodedWidth = codec_width_;
+    encoded_image._encodedHeight = codec_height_;
+    encoded_image.qp_ = 30;
+    CodecSpecificInfo codec_info;
+    codec_info.codecType = kVideoCodecVP8;
+    fake_encoder_.InjectEncodedImage(encoded_image, &codec_info);
+  }
+  // The tasks posted to the worker queue haven't run yet.
+  EXPECT_TRUE(released);
+
+  video_stream_encoder_->WaitUntilTaskQueueIsIdle();
+  EXPECT_THAT(sink_.GetLastEncodedImageData(), ElementsAre(1, 2, 3, 4));
 
   video_stream_encoder_->Stop();
 }
