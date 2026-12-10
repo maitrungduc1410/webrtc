@@ -89,8 +89,6 @@ ScalabilityStructureKeySvc::KeyframeConfig() {
   configs.reserve(num_spatial_layers_);
   std::optional<int> spatial_dependency_buffer_id;
   can_reference_t0_frame_for_spatial_id_.reset();
-  // Disallow temporal references cross T0 on higher temporal layers.
-  can_reference_t1_frame_for_spatial_id_.reset();
   for (int sid = 0; sid < num_spatial_layers_; ++sid) {
     if (!DecodeTargetIsActive(sid, /*tid=*/0)) {
       continue;
@@ -115,8 +113,6 @@ std::vector<ScalableVideoController::LayerFrameConfig>
 ScalabilityStructureKeySvc::T0Config() {
   std::vector<LayerFrameConfig> configs;
   configs.reserve(num_spatial_layers_);
-  // Disallow temporal references cross T0 on higher temporal layers.
-  can_reference_t1_frame_for_spatial_id_.reset();
   for (int sid = 0; sid < num_spatial_layers_; ++sid) {
     if (!DecodeTargetIsActive(sid, /*tid=*/0)) {
       can_reference_t0_frame_for_spatial_id_.reset(sid);
@@ -246,6 +242,10 @@ ScalabilityStructureKeySvc::NextFrameConfig(bool restart) {
 void ScalabilityStructureKeySvc::OnFrameDropped(
     const LayerFrameConfig& config) {
   last_pattern_ = static_cast<FramePattern>(config.Id());
+  if (config.TemporalId() == 0) {
+    // Disallow temporal references across T0 on higher temporal layers.
+    can_reference_t1_frame_for_spatial_id_.reset(config.SpatialId());
+  }
 }
 
 GenericFrameInfo ScalabilityStructureKeySvc::OnEncodeDone(
@@ -257,6 +257,13 @@ GenericFrameInfo ScalabilityStructureKeySvc::OnEncodeDone(
   last_pattern_ = static_cast<FramePattern>(config.Id());
   if (config.TemporalId() == 0) {
     can_reference_t0_frame_for_spatial_id_.set(config.SpatialId());
+    // Disallow temporal references across T0 on higher temporal layers. A
+    // keyframe resets the shared reference buffers for all spatial layers.
+    if (config.IsKeyframe()) {
+      can_reference_t1_frame_for_spatial_id_.reset();
+    } else {
+      can_reference_t1_frame_for_spatial_id_.reset(config.SpatialId());
+    }
   }
   if (config.TemporalId() == 1) {
     can_reference_t1_frame_for_spatial_id_.set(config.SpatialId());

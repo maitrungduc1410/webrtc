@@ -158,8 +158,6 @@ ScalabilityStructureFullSvc::NextFrameConfig(bool restart) {
   switch (current_pattern) {
     case kDeltaT0:
     case kKey:
-      // Disallow temporal references cross T0 on higher temporal layers.
-      can_reference_t1_frame_for_spatial_id_.reset();
       for (int sid = 0; sid < num_spatial_layers_; ++sid) {
         if (!DecodeTargetIsActive(sid, /*tid=*/0)) {
           // Next frame from the spatial layer `sid` shouldn't depend on
@@ -262,9 +260,13 @@ ScalabilityStructureFullSvc::NextFrameConfig(bool restart) {
 
 void ScalabilityStructureFullSvc::OnFrameDropped(
     const LayerFrameConfig& config) {
-  // Progress the pattern for the next frame, without updating any of the
-  // `can_reference_...` state.
+  // Progress the pattern for the next frame without marking frames as
+  // referenceable; if a T0 frame is dropped, disallow referencing earlier T1
+  // frames across the T0 boundary for that spatial layer.
   last_pattern_ = static_cast<FramePattern>(config.Id());
+  if (config.TemporalId() == 0) {
+    can_reference_t1_frame_for_spatial_id_.reset(config.SpatialId());
+  }
 }
 
 GenericFrameInfo ScalabilityStructureFullSvc::OnEncodeDone(
@@ -276,6 +278,13 @@ GenericFrameInfo ScalabilityStructureFullSvc::OnEncodeDone(
   last_pattern_ = static_cast<FramePattern>(config.Id());
   if (config.TemporalId() == 0) {
     can_reference_t0_frame_for_spatial_id_.set(config.SpatialId());
+    // Disallow temporal references across T0 on higher temporal layers. A
+    // keyframe resets the shared reference buffers for all spatial layers.
+    if (config.IsKeyframe()) {
+      can_reference_t1_frame_for_spatial_id_.reset();
+    } else {
+      can_reference_t1_frame_for_spatial_id_.reset(config.SpatialId());
+    }
   }
   if (config.TemporalId() == 1) {
     can_reference_t1_frame_for_spatial_id_.set(config.SpatialId());

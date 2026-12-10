@@ -898,6 +898,259 @@ TEST_P(ScalabilityStructureTest,
   }
 }
 
+TEST_P(ScalabilityStructureTest, UncommittedTl0ConfigPreservesT1Reference) {
+  const ScalabilityMode mode = GetParam().GetScalabilityMode();
+  std::unique_ptr<ScalableVideoController> svc_controller =
+      CreateScalabilityStructure(mode);
+  const ScalableVideoController::StreamLayersConfig stream_config =
+      svc_controller->StreamConfig();
+  if (stream_config.num_temporal_layers < 3) {
+    GTEST_SKIP();
+  }
+
+  const FrameDependencyStructure dep_structure =
+      svc_controller->DependencyStructure();
+  const VideoBitrateAllocation all_bitrates = EnableAllLayers(stream_config);
+  const VideoBitrateAllocation tl0_only_bitrates =
+      FilterBaseLayers(all_bitrates);
+  svc_controller->OnRatesUpdated(all_bitrates);
+  ScalabilityStructureWrapper wrapper(*svc_controller);
+  std::vector<GenericFrameInfo> frames;
+
+  // Generate Key (T0), T2A, and T1.
+  wrapper.GenerateFrames(/*num_temporal_units=*/3, frames);
+  ASSERT_THAT(frames, SizeIs(3 * stream_config.num_spatial_layers));
+  std::vector<int> t1_buffers(stream_config.num_spatial_layers, -1);
+  for (int sid = 0; sid < stream_config.num_spatial_layers; ++sid) {
+    const GenericFrameInfo& t1_frame =
+        frames[2 * stream_config.num_spatial_layers + sid];
+    ASSERT_EQ(t1_frame.temporal_id, 1);
+    for (const CodecBufferUsage& buf : t1_frame.encoder_buffers) {
+      if (buf.updated) {
+        t1_buffers[sid] = buf.id;
+      }
+    }
+    ASSERT_GE(t1_buffers[sid], 0);
+  }
+
+  // Request a T0 config without committing `OnEncodeDone()` or calling
+  // `OnFrameDropped()` (e.g. a rolled-back keepalive).
+  svc_controller->OnRatesUpdated(tl0_only_bitrates);
+  std::vector<LayerFrameConfig> tl0_configs =
+      svc_controller->NextFrameConfig(/*restart=*/false);
+  ASSERT_THAT(tl0_configs, Not(IsEmpty()));
+  svc_controller->OnRatesUpdated(all_bitrates);
+
+  // The next regular config must still be T2B referencing the intact T1 buffer.
+  std::vector<LayerFrameConfig> t2b_configs =
+      svc_controller->NextFrameConfig(/*restart=*/false);
+  ASSERT_THAT(t2b_configs, SizeIs(stream_config.num_spatial_layers));
+  for (int sid = 0; sid < stream_config.num_spatial_layers; ++sid) {
+    EXPECT_EQ(t2b_configs[sid].TemporalId(), 2);
+    EXPECT_THAT(t2b_configs[sid].Buffers(),
+                Contains(AllOf(Field(&CodecBufferUsage::id, t1_buffers[sid]),
+                               Field(&CodecBufferUsage::referenced, true))));
+  }
+
+  wrapper.EncodeTemporalUnit(t2b_configs, frames);
+  wrapper.GenerateFrames(GetParam().num_temporal_units, frames);
+  EXPECT_TRUE(wrapper.FrameReferencesAreValid(frames));
+  CheckDependencyDescriptorInvariants(dep_structure, frames);
+}
+
+TEST_P(ScalabilityStructureTest,
+       T0EncodeDoneResetsT1ReferenceOnlyForCompletedSpatialLayer) {
+  const ScalabilityMode mode = GetParam().GetScalabilityMode();
+  std::unique_ptr<ScalableVideoController> svc_controller =
+      CreateScalabilityStructure(mode);
+  const ScalableVideoController::StreamLayersConfig stream_config =
+      svc_controller->StreamConfig();
+  if (stream_config.num_spatial_layers < 2 ||
+      stream_config.num_temporal_layers < 3) {
+    GTEST_SKIP();
+  }
+
+  const FrameDependencyStructure dep_structure =
+      svc_controller->DependencyStructure();
+  ScalabilityStructureWrapper wrapper(*svc_controller);
+  std::vector<GenericFrameInfo> frames;
+
+  // Generate one full T3 cycle: Key (T0), T2A, T1, T2B.
+  wrapper.GenerateFrames(/*num_temporal_units=*/4, frames);
+  ASSERT_THAT(frames, SizeIs(4 * stream_config.num_spatial_layers));
+  std::vector<int> t0_buffers(stream_config.num_spatial_layers, -1);
+  std::vector<int> t1_buffers(stream_config.num_spatial_layers, -1);
+  for (int sid = 0; sid < stream_config.num_spatial_layers; ++sid) {
+    const GenericFrameInfo& t0_frame = frames[sid];
+    ASSERT_EQ(t0_frame.temporal_id, 0);
+    for (const CodecBufferUsage& buf : t0_frame.encoder_buffers) {
+      if (buf.updated) {
+        t0_buffers[sid] = buf.id;
+      }
+    }
+    ASSERT_GE(t0_buffers[sid], 0);
+
+    const GenericFrameInfo& t1_frame =
+        frames[2 * stream_config.num_spatial_layers + sid];
+    ASSERT_EQ(t1_frame.temporal_id, 1);
+    for (const CodecBufferUsage& buf : t1_frame.encoder_buffers) {
+      if (buf.updated) {
+        t1_buffers[sid] = buf.id;
+      }
+    }
+    ASSERT_GE(t1_buffers[sid], 0);
+  }
+
+  // On the next T0, complete only S0 (skipping upper spatial layers without
+  // calling `OnEncodeDone()` or `OnFrameDropped()`).
+  std::vector<LayerFrameConfig> t0_configs =
+      svc_controller->NextFrameConfig(/*restart=*/false);
+  ASSERT_THAT(t0_configs, SizeIs(stream_config.num_spatial_layers));
+  ASSERT_EQ(t0_configs[0].TemporalId(), 0);
+  wrapper.EncodeTemporalUnit(std::span(t0_configs).first(1), frames);
+
+  // Encode T2A on all spatial layers; S0 must reference its T0 buffer.
+  std::vector<LayerFrameConfig> t2a_configs =
+      svc_controller->NextFrameConfig(/*restart=*/false);
+  ASSERT_THAT(t2a_configs, SizeIs(stream_config.num_spatial_layers));
+  EXPECT_THAT(t2a_configs[0].Buffers(),
+              Contains(AllOf(Field(&CodecBufferUsage::id, t0_buffers[0]),
+                             Field(&CodecBufferUsage::referenced, true))));
+  EXPECT_THAT(t2a_configs[0].Buffers(),
+              Not(Contains(AllOf(Field(&CodecBufferUsage::id, t1_buffers[0]),
+                                 Field(&CodecBufferUsage::referenced, true)))));
+  wrapper.EncodeTemporalUnit(t2a_configs, frames);
+
+  // Drop the T1 temporal unit on all spatial layers so no new T1 is produced.
+  std::vector<LayerFrameConfig> t1_configs =
+      svc_controller->NextFrameConfig(/*restart=*/false);
+  ASSERT_THAT(t1_configs, SizeIs(stream_config.num_spatial_layers));
+  ASSERT_EQ(t1_configs[0].TemporalId(), 1);
+  for (const LayerFrameConfig& config : t1_configs) {
+    svc_controller->OnFrameDropped(config);
+  }
+
+  // On T2B, S0 (which crossed T0) must fall back to T0, while upper spatial
+  // layers (which did not cross T0) must retain their intact T1 reference.
+  std::vector<LayerFrameConfig> t2b_configs =
+      svc_controller->NextFrameConfig(/*restart=*/false);
+  ASSERT_THAT(t2b_configs, SizeIs(stream_config.num_spatial_layers));
+  EXPECT_EQ(t2b_configs[0].TemporalId(), 2);
+  EXPECT_THAT(t2b_configs[0].Buffers(),
+              Contains(AllOf(Field(&CodecBufferUsage::id, t0_buffers[0]),
+                             Field(&CodecBufferUsage::referenced, true))));
+  EXPECT_THAT(t2b_configs[0].Buffers(),
+              Not(Contains(AllOf(Field(&CodecBufferUsage::id, t1_buffers[0]),
+                                 Field(&CodecBufferUsage::referenced, true)))));
+  for (int sid = 1; sid < stream_config.num_spatial_layers; ++sid) {
+    EXPECT_EQ(t2b_configs[sid].TemporalId(), 2);
+    EXPECT_THAT(t2b_configs[sid].Buffers(),
+                Contains(AllOf(Field(&CodecBufferUsage::id, t1_buffers[sid]),
+                               Field(&CodecBufferUsage::referenced, true))));
+  }
+
+  wrapper.EncodeTemporalUnit(t2b_configs, frames);
+  wrapper.GenerateFrames(GetParam().num_temporal_units, frames);
+  EXPECT_TRUE(wrapper.FrameReferencesAreValid(frames));
+  CheckDependencyDescriptorInvariants(dep_structure, frames);
+}
+
+TEST_P(ScalabilityStructureTest,
+       T0OnFrameDroppedResetsT1ReferenceOnlyForDroppedSpatialLayer) {
+  const ScalabilityMode mode = GetParam().GetScalabilityMode();
+  std::unique_ptr<ScalableVideoController> svc_controller =
+      CreateScalabilityStructure(mode);
+  const ScalableVideoController::StreamLayersConfig stream_config =
+      svc_controller->StreamConfig();
+  if (stream_config.num_spatial_layers < 2 ||
+      stream_config.num_temporal_layers < 3) {
+    GTEST_SKIP();
+  }
+
+  const FrameDependencyStructure dep_structure =
+      svc_controller->DependencyStructure();
+  ScalabilityStructureWrapper wrapper(*svc_controller);
+  std::vector<GenericFrameInfo> frames;
+
+  // Generate one full T3 cycle: Key (T0), T2A, T1, T2B.
+  wrapper.GenerateFrames(/*num_temporal_units=*/4, frames);
+  ASSERT_THAT(frames, SizeIs(4 * stream_config.num_spatial_layers));
+  std::vector<int> t0_buffers(stream_config.num_spatial_layers, -1);
+  std::vector<int> t1_buffers(stream_config.num_spatial_layers, -1);
+  for (int sid = 0; sid < stream_config.num_spatial_layers; ++sid) {
+    const GenericFrameInfo& t0_frame = frames[sid];
+    ASSERT_EQ(t0_frame.temporal_id, 0);
+    for (const CodecBufferUsage& buf : t0_frame.encoder_buffers) {
+      if (buf.updated) {
+        t0_buffers[sid] = buf.id;
+      }
+    }
+    ASSERT_GE(t0_buffers[sid], 0);
+
+    const GenericFrameInfo& t1_frame =
+        frames[2 * stream_config.num_spatial_layers + sid];
+    ASSERT_EQ(t1_frame.temporal_id, 1);
+    for (const CodecBufferUsage& buf : t1_frame.encoder_buffers) {
+      if (buf.updated) {
+        t1_buffers[sid] = buf.id;
+      }
+    }
+    ASSERT_GE(t1_buffers[sid], 0);
+  }
+
+  // On the next T0, report only S0 as dropped.
+  std::vector<LayerFrameConfig> t0_configs =
+      svc_controller->NextFrameConfig(/*restart=*/false);
+  ASSERT_THAT(t0_configs, SizeIs(stream_config.num_spatial_layers));
+  ASSERT_EQ(t0_configs[0].TemporalId(), 0);
+  svc_controller->OnFrameDropped(t0_configs[0]);
+
+  // Encode T2A on all spatial layers; S0 must reference its T0 buffer.
+  std::vector<LayerFrameConfig> t2a_configs =
+      svc_controller->NextFrameConfig(/*restart=*/false);
+  ASSERT_THAT(t2a_configs, SizeIs(stream_config.num_spatial_layers));
+  EXPECT_THAT(t2a_configs[0].Buffers(),
+              Contains(AllOf(Field(&CodecBufferUsage::id, t0_buffers[0]),
+                             Field(&CodecBufferUsage::referenced, true))));
+  EXPECT_THAT(t2a_configs[0].Buffers(),
+              Not(Contains(AllOf(Field(&CodecBufferUsage::id, t1_buffers[0]),
+                                 Field(&CodecBufferUsage::referenced, true)))));
+  wrapper.EncodeTemporalUnit(t2a_configs, frames);
+
+  // Drop the T1 temporal unit on all spatial layers so no new T1 is produced.
+  std::vector<LayerFrameConfig> t1_configs =
+      svc_controller->NextFrameConfig(/*restart=*/false);
+  ASSERT_THAT(t1_configs, SizeIs(stream_config.num_spatial_layers));
+  ASSERT_EQ(t1_configs[0].TemporalId(), 1);
+  for (const LayerFrameConfig& config : t1_configs) {
+    svc_controller->OnFrameDropped(config);
+  }
+
+  // On T2B, S0 (which was dropped at T0) must fall back to T0, while upper
+  // spatial layers (untouched at T0) retain their intact T1 reference.
+  std::vector<LayerFrameConfig> t2b_configs =
+      svc_controller->NextFrameConfig(/*restart=*/false);
+  ASSERT_THAT(t2b_configs, SizeIs(stream_config.num_spatial_layers));
+  EXPECT_EQ(t2b_configs[0].TemporalId(), 2);
+  EXPECT_THAT(t2b_configs[0].Buffers(),
+              Contains(AllOf(Field(&CodecBufferUsage::id, t0_buffers[0]),
+                             Field(&CodecBufferUsage::referenced, true))));
+  EXPECT_THAT(t2b_configs[0].Buffers(),
+              Not(Contains(AllOf(Field(&CodecBufferUsage::id, t1_buffers[0]),
+                                 Field(&CodecBufferUsage::referenced, true)))));
+  for (int sid = 1; sid < stream_config.num_spatial_layers; ++sid) {
+    EXPECT_EQ(t2b_configs[sid].TemporalId(), 2);
+    EXPECT_THAT(t2b_configs[sid].Buffers(),
+                Contains(AllOf(Field(&CodecBufferUsage::id, t1_buffers[sid]),
+                               Field(&CodecBufferUsage::referenced, true))));
+  }
+
+  wrapper.EncodeTemporalUnit(t2b_configs, frames);
+  wrapper.GenerateFrames(GetParam().num_temporal_units, frames);
+  EXPECT_TRUE(wrapper.FrameReferencesAreValid(frames));
+  CheckDependencyDescriptorInvariants(dep_structure, frames);
+}
+
 INSTANTIATE_TEST_SUITE_P(
     Svc,
     ScalabilityStructureTest,

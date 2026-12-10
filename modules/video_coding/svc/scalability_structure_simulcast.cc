@@ -131,8 +131,6 @@ ScalabilityStructureSimulcast::NextFrameConfig(bool restart) {
 
   switch (current_pattern) {
     case kDeltaT0:
-      // Disallow temporal references cross T0 on higher temporal layers.
-      can_reference_t1_frame_for_spatial_id_.reset();
       for (int sid = 0; sid < num_spatial_layers_; ++sid) {
         if (!DecodeTargetIsActive(sid, /*tid=*/0)) {
           // Next frame from the spatial layer `sid` shouldn't depend on
@@ -197,6 +195,10 @@ ScalabilityStructureSimulcast::NextFrameConfig(bool restart) {
 void ScalabilityStructureSimulcast::OnFrameDropped(
     const LayerFrameConfig& config) {
   last_pattern_ = static_cast<FramePattern>(config.Id());
+  if (config.TemporalId() == 0) {
+    // Disallow temporal references across T0 on higher temporal layers.
+    can_reference_t1_frame_for_spatial_id_.reset(config.SpatialId());
+  }
 }
 
 GenericFrameInfo ScalabilityStructureSimulcast::OnEncodeDone(
@@ -204,6 +206,8 @@ GenericFrameInfo ScalabilityStructureSimulcast::OnEncodeDone(
   last_pattern_ = static_cast<FramePattern>(config.Id());
   if (config.TemporalId() == 0) {
     can_reference_t0_frame_for_spatial_id_.set(config.SpatialId());
+    // Disallow temporal references across T0 on higher temporal layers.
+    can_reference_t1_frame_for_spatial_id_.reset(config.SpatialId());
   }
   if (config.TemporalId() == 1) {
     can_reference_t1_frame_for_spatial_id_.set(config.SpatialId());
