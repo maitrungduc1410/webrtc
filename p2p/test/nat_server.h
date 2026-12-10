@@ -60,6 +60,13 @@ struct AddrCmp {
 // then sending the remote address in quasi-STUN format. The connection status
 // will be indicated back to the client as a 1 byte status code, where '0'
 // indicates success.
+//
+// `internal_socket_thread` and `external_socket_thread` run the internal and
+// external networks. When they differ, a packet received on one network is
+// sent on the other network's socket from the receiving thread. Only socket
+// servers that allow sending from any thread, such as PhysicalSocketServer,
+// support that. VirtualSocketServer requires both networks to run on the same
+// thread.
 
 const int NAT_SERVER_UDP_PORT = 4237;
 const int NAT_SERVER_TCP_PORT = 4238;
