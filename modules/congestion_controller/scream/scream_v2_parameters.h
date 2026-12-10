@@ -172,8 +172,15 @@ struct ScreamV2Parameters {
   // even of no streams have been configured.
   FieldTrialParameter<TimeDelta> initial_probing_duration;
 
-  // Factor multiplied by the current target rate to decide the pacing rate.
-  FieldTrialParameter<double> pacing_factor;
+  // Minimum factor multiplied by the current target rate to decide the pacing
+  // rate (used when congested, clamped at minimum rate/ref window, or when
+  // `data_in_flight` exceeds `ref_window`).
+  FieldTrialParameter<double> min_pacing_factor;
+  // Maximum pacing factor used when congestion signals (`l4s_alpha`,
+  // `l4s_alpha_v`, and `loss_congestion_level`) are low, `data_in_flight` is at
+  // or below `ref_window`, and the sender is not clamped at min target rate or
+  // min ref window. Must be >= `min_pacing_factor`.
+  FieldTrialParameter<double> max_pacing_factor;
   // Minimum pacing rate relative to received_rate.
   FieldTrialParameter<double> pacing_rate_received_factor;
 

@@ -13,6 +13,7 @@
 #include "api/field_trials_view.h"
 #include "api/units/data_size.h"
 #include "api/units/time_delta.h"
+#include "rtc_base/checks.h"
 #include "rtc_base/experiments/field_trial_parser.h"
 
 namespace webrtc {
@@ -71,7 +72,8 @@ ScreamV2Parameters::ScreamV2Parameters(const FieldTrialsView* trials)
           "AllowPaddingAfterLastCongestionTimeout",
           TimeDelta::Seconds(1)),
       initial_probing_duration("InitialProbingDuration", TimeDelta::Seconds(6)),
-      pacing_factor("PacingFactor", 1.1),
+      min_pacing_factor("MinPacingFactor", 1.1),
+      max_pacing_factor("MaxPacingFactor", 1.5),
       pacing_rate_received_factor("PacingRateReceivedFactor", 0.8),
       feedback_hold_time_avg_g("FeedbackHoldTimeAvgG", 1.0 / 8.0),
       feedback_interval_avg_g("FeedbackIntervalAvgG", 0.1),
@@ -141,7 +143,8 @@ ScreamV2Parameters::ScreamV2Parameters(const FieldTrialsView* trials)
        &periodic_padding_duration,
        &allow_padding_after_last_congestion_time,
        &initial_probing_duration,
-       &pacing_factor,
+       &min_pacing_factor,
+       &max_pacing_factor,
        &pacing_rate_received_factor,
        &feedback_hold_time_avg_g,
        &feedback_interval_avg_g,
@@ -162,6 +165,7 @@ ScreamV2Parameters::ScreamV2Parameters(const FieldTrialsView* trials)
        &safe_reset_on_route_change,
        &supports_ecn_adaptation},
       trials != nullptr ? trials->Lookup("WebRTC-Bwe-ScreamV2") : "");
+  RTC_DCHECK_GE(max_pacing_factor.Get(), min_pacing_factor.Get());
 }
 
 }  // namespace webrtc

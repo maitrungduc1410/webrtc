@@ -35,7 +35,8 @@ using ::testing::Field;
 using ::testing::Lt;
 using ::testing::Optional;
 
-constexpr double kPacingFactor = 1.1;
+constexpr double kMinPacingFactor = 1.1;
+constexpr double kMaxPacingFactor = 1.5;
 
 TEST(ScreamControllerTest, CanConstruct) {
   SimulatedClock clock(Timestamp::Seconds(1'234));
@@ -60,7 +61,7 @@ TEST(ScreamControllerTest, OnNetworkAvailabilityUpdatesTargetRateAndPacerRate) {
   EXPECT_EQ(update.target_rate->target_rate, config.constraints.starting_rate);
   ASSERT_TRUE(update.pacer_config);
   EXPECT_EQ(update.pacer_config->data_window,
-            *config.constraints.starting_rate * kPacingFactor *
+            *config.constraints.starting_rate * kMinPacingFactor *
                 PacerConfig::kDefaultTimeInterval);
 }
 
@@ -84,7 +85,7 @@ TEST(ScreamControllerTest,
   EXPECT_GT(update.target_rate->target_rate, DataRate::KilobitsPerSec(100));
   ASSERT_TRUE(update.pacer_config);
   EXPECT_EQ(update.pacer_config->data_window,
-            update.target_rate->target_rate * kPacingFactor *
+            update.target_rate->target_rate * kMaxPacingFactor *
                 PacerConfig::kDefaultTimeInterval);
 }
 
@@ -125,7 +126,7 @@ TEST(ScreamControllerTest,
             route_change.constraints.starting_rate);
   ASSERT_TRUE(update.pacer_config);
   EXPECT_EQ(update.pacer_config->data_window,
-            *route_change.constraints.starting_rate * kPacingFactor *
+            *route_change.constraints.starting_rate * kMinPacingFactor *
                 PacerConfig::kDefaultTimeInterval);
 }
 
@@ -1185,10 +1186,10 @@ TEST(ScreamControllerTest, PacingRateClampedToMinTotalAllocatedBitrate) {
   NetworkControlUpdate update = scream_controller.OnNetworkAvailability(
       {.at_time = clock.CurrentTime(), .network_available = true});
   ASSERT_TRUE(update.pacer_config.has_value());
-  // Pacing rate should be at least min_total_allocated_bitrate * kPacingFactor
-  // = 200 * 1.1 = 220 kbps.
+  // Pacing rate should be at least min_total_allocated_bitrate *
+  // kMinPacingFactor = 200 * 1.1 = 220 kbps.
   EXPECT_EQ(update.pacer_config->data_window,
-            DataRate::KilobitsPerSec(200) * kPacingFactor *
+            DataRate::KilobitsPerSec(200) * kMinPacingFactor *
                 PacerConfig::kDefaultTimeInterval);
 }
 
@@ -1205,7 +1206,7 @@ TEST(ScreamControllerTest, PacingRateUpdatesOnStreamsConfigChange) {
       {.at_time = clock.CurrentTime(), .network_available = true});
   ASSERT_TRUE(update.pacer_config.has_value());
   EXPECT_EQ(update.pacer_config->data_window,
-            DataRate::KilobitsPerSec(100) * kPacingFactor *
+            DataRate::KilobitsPerSec(100) * kMinPacingFactor *
                 PacerConfig::kDefaultTimeInterval);
 
   StreamsConfig streams_config;
@@ -1217,7 +1218,7 @@ TEST(ScreamControllerTest, PacingRateUpdatesOnStreamsConfigChange) {
       scream_controller.OnStreamsConfig(streams_config);
   ASSERT_TRUE(stream_update.pacer_config.has_value());
   EXPECT_EQ(stream_update.pacer_config->data_window,
-            DataRate::KilobitsPerSec(300) * kPacingFactor *
+            DataRate::KilobitsPerSec(300) * kMinPacingFactor *
                 PacerConfig::kDefaultTimeInterval);
 }
 
@@ -1292,6 +1293,62 @@ TEST(ScreamControllerTest, SupportsEcnAdaptationCanBeDisabledByFieldTrial) {
   NetworkControllerConfig config(env);
   ScreamNetworkController scream_controller(config);
   EXPECT_FALSE(scream_controller.SupportsEcnAdaptation());
+}
+
+TEST(ScreamControllerTest,
+     OnSentPacketUpdatesPacingRateWhenDataInFlightExceedsRefWindow) {
+  SimulatedClock clock(Timestamp::Seconds(1'234));
+  Environment env = CreateTestEnvironment({.time = &clock});
+  NetworkControllerConfig config(env);
+  config.constraints.starting_rate = DataRate::KilobitsPerSec(1000);
+  config.constraints.max_data_rate = DataRate::KilobitsPerSec(2000);
+  config.stream_based_config.max_total_allocated_bitrate =
+      DataRate::KilobitsPerSec(2000);
+  ScreamNetworkController scream_controller(config);
+  scream_controller.OnNetworkAvailability(
+      {.at_time = clock.CurrentTime(), .network_available = true});
+
+  CcFeedbackGenerator feedback_generator(
+      {.network_config = {.queue_delay_ms = 25}, .send_as_ect1 = false});
+  DataRate target_rate = DataRate::Zero();
+  DataSize max_data_in_flight = DataSize::Zero();
+  for (int i = 0; i < 5; ++i) {
+    TransportPacketsFeedback feedback =
+        feedback_generator.ProcessUntilNextFeedback(
+            DataRate::KilobitsPerSec(300), clock,
+            [&](const SentPacket& packet) {
+              scream_controller.OnSentPacket(packet);
+            });
+    NetworkControlUpdate update =
+        scream_controller.OnTransportPacketsFeedback(feedback);
+    if (update.target_rate.has_value()) {
+      target_rate = update.target_rate->target_rate;
+    }
+    if (update.congestion_window.has_value()) {
+      max_data_in_flight = *update.congestion_window;
+    }
+  }
+  ASSERT_GT(target_rate, DataRate::KilobitsPerSec(500));
+  ASSERT_GT(max_data_in_flight, DataSize::Bytes(10000));
+
+  // Push data_in_flight above ref_window (max_data_in_flight / 3 when
+  // uncongested) while staying below max_data_in_flight. OnSentPacket should
+  // immediately lower pacing_rate to kMinPacingFactor.
+  DataSize above_ref_window = max_data_in_flight * 0.5;
+  SentPacket sent_above;
+  sent_above.send_time = clock.CurrentTime();
+  sent_above.data_in_flight = above_ref_window;
+  NetworkControlUpdate update_above =
+      scream_controller.OnSentPacket(sent_above);
+  ASSERT_TRUE(update_above.pacer_config.has_value());
+  EXPECT_EQ(update_above.pacer_config->data_window,
+            target_rate * kMinPacingFactor * PacerConfig::kDefaultTimeInterval);
+
+  // Subsequent packets still above ref_window (and below max_data_in_flight)
+  // do not emit redundant updates.
+  SentPacket sent_still_above = sent_above;
+  sent_still_above.data_in_flight = above_ref_window + DataSize::Bytes(1000);
+  EXPECT_FALSE(scream_controller.OnSentPacket(sent_still_above).has_updates());
 }
 
 }  // namespace

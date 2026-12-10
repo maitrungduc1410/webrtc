@@ -53,6 +53,7 @@ void ScreamV2::SetTargetBitrateConstraints(DataRate min,
 }
 
 void ScreamV2::OnPacketSent(DataSize data_in_flight) {
+  data_in_flight_ = data_in_flight;
   max_data_in_flight_this_rtt_ =
       std::max(max_data_in_flight_this_rtt_, data_in_flight);
 }
@@ -63,6 +64,7 @@ void ScreamV2::OnTransportPacketsFeedback(const TransportPacketsFeedback& msg) {
     RTC_LOG(LS_INFO) << "No received packets in feedback, ignoring.";
     return;
   }
+  data_in_flight_ = feedback.data_in_flight;
   max_data_in_flight_this_rtt_ =
       std::max(max_data_in_flight_this_rtt_, feedback.data_in_flight);
   UpdateReceiveRate(feedback);
@@ -309,6 +311,29 @@ void ScreamV2::UpdateRefWindow(const ScreamFeedback& parsed) {
       << ", queue_delay=" << delay_based_congestion_control_.queue_delay().ms()
       << " feedback_hold" << feedback_hold_time_.ms()
       << ", target_rate =" << target_rate_.kbps();
+}
+
+bool ScreamV2::IsClampedAtMinimum() const {
+  return target_rate() <= min_target_bitrate_ ||
+         ref_window_ <= params_.min_ref_window.Get();
+}
+
+DataRate ScreamV2::pacing_rate() const {
+  double effective_pacing_factor = params_.min_pacing_factor.Get();
+  if (!IsClampedAtMinimum() && data_in_flight_ <= ref_window_) {
+    const double congestion_level = std::clamp(
+        std::max({l4s_alpha_, delay_based_congestion_control_.l4s_alpha_v(),
+                  loss_congestion_level()}),
+        0.0, 1.0);
+    effective_pacing_factor +=
+        (params_.max_pacing_factor.Get() - effective_pacing_factor) *
+        (1.0 - congestion_level);
+  }
+  if (received_rate_.IsFinite()) {
+    return std::max(target_rate() * effective_pacing_factor,
+                    params_.pacing_rate_received_factor.Get() * received_rate_);
+  }
+  return target_rate() * effective_pacing_factor;
 }
 
 DataSize ScreamV2::max_data_in_flight() const {

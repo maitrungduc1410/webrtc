@@ -51,6 +51,7 @@ rtc_library("scream_v2_parameters") {
     "../../../api:field_trials_view",
     "../../../api/units:data_size",
     "../../../api/units:time_delta",
+    "../../../rtc_base:checks",
     "../../../rtc_base/experiments:field_trial_parser",
   ]
 }

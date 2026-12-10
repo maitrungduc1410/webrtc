@@ -159,7 +159,8 @@ NetworkControlUpdate ScreamNetworkController::OnSentPacket(SentPacket msg) {
   }
   if (msg.data_in_flight > scream_->max_data_in_flight() ||
       encoder_paused_due_to_congestion_ ||
-      scream_->delay_based_congestion_control().IsQueueDelayDetected()) {
+      scream_->delay_based_congestion_control().IsQueueDelayDetected() ||
+      (first_update_created_ && GetPacingRate() != reported_pacing_rate_)) {
     return CreateUpdate(msg.send_time);
   }
   return NetworkControlUpdate();
@@ -224,7 +225,7 @@ NetworkControlUpdate ScreamNetworkController::OnTransportPacketsFeedback(
 DataRate ScreamNetworkController::GetPacingRate() const {
   DataRate min_pacing_rate =
       streams_config_.min_total_allocated_bitrate.value_or(DataRate::Zero()) *
-      params_.pacing_factor.Get();
+      params_.min_pacing_factor.Get();
   return std::max(scream_->pacing_rate(), min_pacing_rate);
 }
 

@@ -792,5 +792,241 @@ TEST(ScreamV2Test, DelayBackoffInhibitedWhenQueueDelayDecreases) {
   EXPECT_GT(drained_feedbacks_while_congested, 0);
 }
 
+TEST(ScreamV2Test, DynamicPacingFactorScalesWithStandingQueueDelay) {
+  SimulatedClock clock(Timestamp::Seconds(1'234));
+  Environment env = CreateTestEnvironment({.time = &clock});
+  ScreamV2 scream(env);
+  scream.SetTargetBitrateConstraints(DataRate::KilobitsPerSec(30),
+                                     DataRate::KilobitsPerSec(2000),
+                                     DataRate::KilobitsPerSec(1200));
+  // Use a 200 ms base RTT (100 ms one-way) so adding 60 ms of standing queue
+  // delay keeps `target_rate() * 1.1` above the `0.8 * received_rate_` floor.
+  CcFeedbackGenerator feedback_generator(
+      {.network_config = {.queue_delay_ms = 100,
+                          .link_capacity = DataRate::KilobitsPerSec(1000)},
+       .send_as_ect1 = false});
+
+  // Below link capacity -> 0 ms standing queue delay -> full default 1.5x
+  // pacing factor.
+  for (int i = 0; i < 5; ++i) {
+    TransportPacketsFeedback feedback =
+        feedback_generator.ProcessUntilNextFeedback(
+            DataRate::KilobitsPerSec(800), clock,
+            [&](const SentPacket& packet) {
+              scream.OnPacketSent(packet.data_in_flight);
+            });
+    scream.OnTransportPacketsFeedback(feedback);
+  }
+  ASSERT_GT(scream.target_rate(), DataRate::KilobitsPerSec(30));
+  ASSERT_DOUBLE_EQ(scream.delay_based_congestion_control().l4s_alpha_v(), 0.0);
+  EXPECT_EQ(scream.pacing_rate(), scream.target_rate() * 1.5);
+
+  // Overuse the 1 Mbps link until standing queue delay reaches >= 60 ms
+  // (l4s_alpha_v == 1.0) -> pacing factor drops to base 1.1x.
+  for (int i = 0; i < 20; ++i) {
+    TransportPacketsFeedback feedback =
+        feedback_generator.ProcessUntilNextFeedback(
+            DataRate::KilobitsPerSec(1500), clock,
+            [&](const SentPacket& packet) {
+              scream.OnPacketSent(packet.data_in_flight);
+            });
+    scream.OnTransportPacketsFeedback(feedback);
+    if (scream.delay_based_congestion_control().l4s_alpha_v() >= 1.0) {
+      break;
+    }
+  }
+  ASSERT_DOUBLE_EQ(scream.delay_based_congestion_control().l4s_alpha_v(), 1.0);
+  ASSERT_GT(scream.target_rate() * 1.1, scream.received_rate() * 0.8);
+  EXPECT_EQ(scream.pacing_rate(), scream.target_rate() * 1.1);
+
+  // Send below link capacity so `data_in_flight <= ref_window` while the
+  // standing queue drains -> pacing factor scales proportionally between 1.1x
+  // and 1.5x with `1.0 - l4s_alpha_v`.
+  bool observed_intermediate_scaling = false;
+  for (int i = 0; i < 60; ++i) {
+    TransportPacketsFeedback feedback =
+        feedback_generator.ProcessUntilNextFeedback(
+            DataRate::KilobitsPerSec(700), clock,
+            [&](const SentPacket& packet) {
+              scream.OnPacketSent(packet.data_in_flight);
+            });
+    scream.OnTransportPacketsFeedback(feedback);
+    const double alpha_v =
+        scream.delay_based_congestion_control().l4s_alpha_v();
+    if (alpha_v > 0.0 && alpha_v < 1.0 &&
+        feedback.data_in_flight <= scream.ref_window()) {
+      const double expected_factor = 1.1 + (1.5 - 1.1) * (1.0 - alpha_v);
+      if (scream.target_rate() * expected_factor >
+          scream.received_rate() * 0.8) {
+        EXPECT_EQ(scream.pacing_rate(), scream.target_rate() * expected_factor);
+        observed_intermediate_scaling = true;
+      }
+    }
+    if (alpha_v == 0.0) {
+      break;
+    }
+  }
+  EXPECT_TRUE(observed_intermediate_scaling);
+}
+
+TEST(ScreamV2Test, DynamicPacingFactorFallsBackToMinAtTargetBitrateFloor) {
+  SimulatedClock clock(Timestamp::Seconds(1'234));
+  Environment env = CreateTestEnvironment({.time = &clock});
+  ScreamV2 scream(env);
+  // Clamped at min_target_bitrate_ -> falls back to base 1.1x pacing factor
+  // even with 0 ms standing queue delay.
+  scream.SetTargetBitrateConstraints(DataRate::KilobitsPerSec(500),
+                                     DataRate::KilobitsPerSec(2000),
+                                     DataRate::KilobitsPerSec(500));
+  CcFeedbackGenerator clean_generator(
+      {.network_config = {.queue_delay_ms = 25}, .send_as_ect1 = false});
+  for (int i = 0; i < 5; ++i) {
+    TransportPacketsFeedback feedback =
+        clean_generator.ProcessUntilNextFeedback(
+            DataRate::KilobitsPerSec(300), clock,
+            [&](const SentPacket& packet) {
+              scream.OnPacketSent(packet.data_in_flight);
+            });
+    scream.OnTransportPacketsFeedback(feedback);
+  }
+  ASSERT_EQ(scream.target_rate(), DataRate::KilobitsPerSec(500));
+  ASSERT_DOUBLE_EQ(scream.delay_based_congestion_control().l4s_alpha_v(), 0.0);
+  EXPECT_EQ(scream.pacing_rate(), scream.target_rate() * 1.1);
+
+  // Lower min_target_bitrate_ -> dynamic 1.5x resumes.
+  scream.SetTargetBitrateConstraints(DataRate::KilobitsPerSec(30),
+                                     DataRate::KilobitsPerSec(2000),
+                                     DataRate::KilobitsPerSec(500));
+  for (int i = 0; i < 5; ++i) {
+    TransportPacketsFeedback feedback =
+        clean_generator.ProcessUntilNextFeedback(
+            scream.target_rate(), clock, [&](const SentPacket& packet) {
+              scream.OnPacketSent(packet.data_in_flight);
+            });
+    scream.OnTransportPacketsFeedback(feedback);
+  }
+  ASSERT_GT(scream.target_rate(), DataRate::KilobitsPerSec(30));
+  EXPECT_EQ(scream.pacing_rate(), scream.target_rate() * 1.5);
+}
+
+TEST(ScreamV2Test, DynamicPacingFactorFallsBackToMinUnderPacketLoss) {
+  SimulatedClock clock(Timestamp::Seconds(1'234));
+  Environment env = CreateTestEnvironment({.time = &clock});
+  // Sustained packet loss on an unconstrained link (0 ms standing queue delay)
+  // -> loss_congestion_level reaches 1.0 -> falls back to base 1.1x.
+  ScreamV2 scream(env);
+  scream.SetTargetBitrateConstraints(DataRate::KilobitsPerSec(30),
+                                     DataRate::KilobitsPerSec(2000),
+                                     DataRate::KilobitsPerSec(1500));
+  CcFeedbackGenerator lossy_generator(
+      {.network_config = {.queue_delay_ms = 25, .loss_percent = 20},
+       .send_as_ect1 = false});
+  for (int i = 0; i < 30; ++i) {
+    TransportPacketsFeedback feedback =
+        lossy_generator.ProcessUntilNextFeedback(
+            scream.target_rate(), clock, [&](const SentPacket& packet) {
+              scream.OnPacketSent(packet.data_in_flight);
+            });
+    scream.OnTransportPacketsFeedback(feedback);
+    if (scream.loss_congestion_level() >= 1.0) {
+      break;
+    }
+  }
+  ASSERT_DOUBLE_EQ(scream.loss_congestion_level(), 1.0);
+  ASSERT_DOUBLE_EQ(scream.delay_based_congestion_control().l4s_alpha_v(), 0.0);
+  ASSERT_GT(scream.target_rate() * 1.1, scream.received_rate() * 0.8);
+  EXPECT_EQ(scream.pacing_rate(), scream.target_rate() * 1.1);
+}
+
+TEST(ScreamV2Test, DynamicPacingFactorScalesDownWithL4sAlpha) {
+  SimulatedClock clock(Timestamp::Seconds(1'234));
+  Environment env = CreateTestEnvironment({.time = &clock});
+  ScreamV2 scream(env);
+  scream.SetTargetBitrateConstraints(DataRate::KilobitsPerSec(30),
+                                     DataRate::KilobitsPerSec(2000),
+                                     DataRate::KilobitsPerSec(1000));
+  CcFeedbackGenerator feedback_generator(
+      {.network_config = {.queue_delay_ms = 25,
+                          .link_capacity = DataRate::KilobitsPerSec(1000)},
+       .send_as_ect1 = true});
+
+  // Below link capacity -> no ECN-CE marks and 0 ms standing queue delay ->
+  // full 1.5x pacing factor.
+  for (int i = 0; i < 5; ++i) {
+    TransportPacketsFeedback feedback =
+        feedback_generator.ProcessUntilNextFeedback(
+            DataRate::KilobitsPerSec(500), clock,
+            [&](const SentPacket& packet) {
+              scream.OnPacketSent(packet.data_in_flight);
+            });
+    scream.OnTransportPacketsFeedback(feedback);
+  }
+  ASSERT_DOUBLE_EQ(scream.l4s_alpha(), 0.0);
+  ASSERT_DOUBLE_EQ(scream.delay_based_congestion_control().l4s_alpha_v(), 0.0);
+  EXPECT_EQ(scream.pacing_rate(), scream.target_rate() * 1.5);
+
+  // Adapt over the 1 Mbps L4S link -> LeakyBucketNetworkQueue marks CE at
+  // 4-8 ms sojourn so l4s_alpha rises while standing queue delay stays below
+  // 30 ms (l4s_alpha_v == 0.0). When data_in_flight <= ref_window, pacing
+  // scales proportionally between 1.5x and 1.1x with l4s_alpha.
+  bool observed_l4s_scaling = false;
+  for (int i = 0; i < 100; ++i) {
+    TransportPacketsFeedback feedback =
+        feedback_generator.ProcessUntilNextFeedback(
+            scream.target_rate(), clock, [&](const SentPacket& packet) {
+              scream.OnPacketSent(packet.data_in_flight);
+            });
+    scream.OnTransportPacketsFeedback(feedback);
+    if (scream.l4s_alpha() > 0.05 && scream.l4s_alpha() < 0.9 &&
+        scream.delay_based_congestion_control().l4s_alpha_v() == 0.0 &&
+        scream.loss_congestion_level() == 0.0 &&
+        feedback.data_in_flight <= scream.ref_window()) {
+      const double expected_factor =
+          1.1 + (1.5 - 1.1) * (1.0 - scream.l4s_alpha());
+      if (scream.target_rate() * expected_factor >
+          scream.received_rate() * 0.8) {
+        EXPECT_EQ(scream.pacing_rate(), scream.target_rate() * expected_factor);
+        observed_l4s_scaling = true;
+        break;
+      }
+    }
+  }
+  EXPECT_TRUE(observed_l4s_scaling);
+}
+
+TEST(ScreamV2Test,
+     DynamicPacingFactorDropsToMinWhenDataInFlightExceedsRefWindow) {
+  SimulatedClock clock(Timestamp::Seconds(1'234));
+  Environment env = CreateTestEnvironment({.time = &clock});
+  ScreamV2 scream(env);
+  scream.SetTargetBitrateConstraints(DataRate::KilobitsPerSec(30),
+                                     DataRate::KilobitsPerSec(2000),
+                                     DataRate::KilobitsPerSec(1000));
+  CcFeedbackGenerator feedback_generator(
+      {.network_config = {.queue_delay_ms = 25}, .send_as_ect1 = false});
+
+  for (int i = 0; i < 5; ++i) {
+    TransportPacketsFeedback feedback =
+        feedback_generator.ProcessUntilNextFeedback(
+            DataRate::KilobitsPerSec(500), clock,
+            [&](const SentPacket& packet) {
+              scream.OnPacketSent(packet.data_in_flight);
+            });
+    scream.OnTransportPacketsFeedback(feedback);
+  }
+  ASSERT_GT(scream.ref_window(), DataSize::Bytes(1000));
+  ASSERT_DOUBLE_EQ(scream.delay_based_congestion_control().l4s_alpha_v(), 0.0);
+  EXPECT_EQ(scream.pacing_rate(), scream.target_rate() * 1.5);
+
+  // Exceeding ref_window drops pacing factor immediately to min_pacing_factor
+  // even with 0 ms queue delay and no congestion signals.
+  scream.OnPacketSent(scream.ref_window() + DataSize::Bytes(1));
+  EXPECT_EQ(scream.pacing_rate(), scream.target_rate() * 1.1);
+
+  // Dropping back to or below ref_window restores max_pacing_factor.
+  scream.OnPacketSent(scream.ref_window());
+  EXPECT_EQ(scream.pacing_rate(), scream.target_rate() * 1.5);
+}
+
 }  // namespace
 }  // namespace webrtc

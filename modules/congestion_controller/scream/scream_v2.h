@@ -48,14 +48,7 @@ class ScreamV2 {
   DataRate target_rate() const {
     return std::min(max_target_bitrate_, target_rate_);
   }
-  DataRate pacing_rate() const {
-    if (received_rate_.IsFinite()) {
-      return std::max(
-          target_rate() * params_.pacing_factor.Get(),
-          params_.pacing_rate_received_factor.Get() * received_rate_);
-    }
-    return target_rate() * params_.pacing_factor.Get();
-  }
+  DataRate pacing_rate() const;
 
   TimeDelta rtt() const { return delay_based_congestion_control_.rtt(); }
 
@@ -154,6 +147,15 @@ class ScreamV2 {
   // further attenuates it when `target_rate_` is below `acked_bitrate_margin *
   // received_rate_` (Section 4.5.3).
   double ScaleBackoff(double backoff, DataSize data_in_flight) const;
+  // Returns true if `target_rate()` or `ref_window_` is clamped at its
+  // configured minimum (`min_target_bitrate_` or `min_ref_window`). This
+  // happens on very low-capacity links (including low-RTT links where BDP is
+  // below `min_ref_window`, leaving `target_rate()` above `min_target_bitrate_`
+  // while `ref_window_` is floored) or after severe congestion backoff or
+  // `ResetQueueDelay()`. When clamped, `target_rate()` already exceeds the
+  // unconstrained congestion-controlled rate, so pacing should not be boosted
+  // above `min_pacing_factor`.
+  bool IsClampedAtMinimum() const;
 
   const Environment env_;
   const ScreamV2Parameters params_;
@@ -192,6 +194,7 @@ class ScreamV2 {
 
   // Per-RTT stats
   Timestamp last_data_in_flight_update_ = Timestamp::MinusInfinity();
+  DataSize data_in_flight_ = DataSize::Zero();
   DataSize max_data_in_flight_this_rtt_ = DataSize::Zero();
   DataSize max_data_in_flight_prev_rtt_ = DataSize::Zero();
   bool allow_initial_ref_window_clamping_ = true;
