@@ -2767,13 +2767,6 @@ void SdpOfferAnswerHandler::ApplyRemoteDescription(
   if (!operation->UpdateSessionState())
     return;
 
-  // Signal the new state after the media descriptions are applied. See
-  // https://w3c.github.io/webrtc-pc/#set-description.
-  if (!ChangeSignalingState(operation->type(), CS_REMOTE)) {
-    operation->AbortForShutdown();
-    return;
-  }
-
   if (!operation->UseCandidatesInRemoteDescription())
     return;
 
@@ -2807,6 +2800,13 @@ void SdpOfferAnswerHandler::ApplyRemoteDescription(
 
   if (operation->HaveSessionError())
     return;
+
+  // Signal the new state after the description and its candidates are
+  // applied. See https://w3c.github.io/webrtc-pc/#set-description.
+  if (!ChangeSignalingState(operation->type(), CS_REMOTE)) {
+    operation->AbortForShutdown();
+    return;
+  }
 
   // We have now decided that the operation will be applied.
   pt_suggester_.Update(remote_description()->description(),

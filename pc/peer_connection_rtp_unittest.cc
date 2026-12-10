@@ -2631,6 +2631,36 @@ TEST_F(PeerConnectionRtpTestUnifiedPlan,
 }
 
 TEST_F(PeerConnectionRtpTestUnifiedPlan,
+       KeptRemoteCandidatesAreAddedBeforeOnSignalingChange) {
+  auto observer = std::make_unique<SignalingChangeHookObserver>();
+  SignalingChangeHookObserver* hook = observer.get();
+  auto callee = CreatePeerConnectionWithObserver(std::move(observer));
+  auto caller = CreatePeerConnection();
+  caller->AddAudioTrack("a");
+  ASSERT_TRUE(caller->ExchangeOfferAnswerWith(callee.get()));
+  std::unique_ptr<IceCandidate> candidate = IceCandidate::Create(
+      "0", 0, "candidate:1 1 udp 2130706431 192.168.1.5 50000 typ host");
+  ASSERT_THAT(candidate, NotNull());
+  ASSERT_TRUE(callee->pc()->AddIceCandidate(candidate.get()));
+
+  std::optional<size_t> in_callback;
+  hook->on_signaling_change =
+      [&](PeerConnectionInterface::SignalingState state) {
+        if (state == PeerConnectionInterface::kHaveRemoteOffer) {
+          in_callback =
+              callee->pc()->remote_description()->candidates(0)->count();
+        }
+      };
+  ASSERT_TRUE(callee->SetRemoteDescription(caller->CreateOfferAndSetAsLocal()));
+  hook->on_signaling_change = nullptr;
+
+  const size_t candidates =
+      callee->pc()->remote_description()->candidates(0)->count();
+  EXPECT_GE(candidates, 1u);
+  EXPECT_EQ(in_callback, candidates);
+}
+
+TEST_F(PeerConnectionRtpTestUnifiedPlan,
        SendParamsCorrectWhenContentHintChanges) {
   auto caller = CreatePeerConnection();
   auto callee = CreatePeerConnection();
