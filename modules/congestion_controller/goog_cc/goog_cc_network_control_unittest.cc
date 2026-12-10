@@ -1140,5 +1140,136 @@ TEST(GoogCcNetworkControllerTest,
   EXPECT_TRUE(bandwidth_limited_detected);
 }
 
+TEST(GoogCcNetworkControllerTest, IgnoresAmbiguousReceiveTimeInProbeEstimate) {
+  NetworkControllerTestFixture fixture;
+  std::unique_ptr<NetworkControllerInterface> controller =
+      fixture.CreateController();
+  Timestamp current_time = Timestamp::Millis(1000);
+  NetworkControlUpdate update = controller->OnNetworkAvailability(
+      {.at_time = current_time, .network_available = true});
+  update = controller->OnProcessInterval({.at_time = current_time});
+
+  const PacedPacketInfo kProbeInfo(/*probe_cluster_id=*/0,
+                                   /*probe_cluster_min_probes=*/5,
+                                   /*probe_cluster_min_bytes=*/5000);
+  TransportPacketsFeedback feedback;
+  feedback.feedback_time = current_time + TimeDelta::Millis(420);
+  // Four unambiguous probe packets sent/received at 200 kbps
+  // (3 * 1000 bytes / 120 ms = 200 kbps).
+  for (int i = 0; i < 4; ++i) {
+    Timestamp send_time = current_time + TimeDelta::Millis(i * 40);
+    Timestamp recv_time = send_time + TimeDelta::Millis(20);
+    feedback.packet_feedbacks.push_back(
+        CreatePacketResult(recv_time, send_time, 1000, kProbeInfo));
+  }
+  // One late ambiguous packet (e.g. same-SSRC retransmission) in the same
+  // probe cluster that would stretch the receive interval to 380 ms if used.
+  PacketResult ambiguous_probe = CreatePacketResult(
+      current_time + TimeDelta::Millis(400),
+      current_time + TimeDelta::Millis(40), 1000, kProbeInfo);
+  ambiguous_probe.ambiguous_receive_time = true;
+  feedback.packet_feedbacks.push_back(ambiguous_probe);
+
+  update = controller->OnTransportPacketsFeedback(feedback);
+  ASSERT_TRUE(update.target_rate.has_value());
+  EXPECT_EQ(update.target_rate->target_rate, DataRate::KilobitsPerSec(200));
+}
+
+TEST(GoogCcNetworkControllerTest,
+     IgnoresAmbiguousReceiveTimeInCongestionWindowRtt) {
+  NetworkControllerTestFixture fixture(
+      "WebRTC-CongestionWindow/QueueSize:500/");
+  std::unique_ptr<NetworkControllerInterface> controller =
+      fixture.CreateController();
+  Timestamp current_time = Timestamp::Millis(2000);
+  NetworkControlUpdate update = controller->OnNetworkAvailability(
+      {.at_time = current_time, .network_available = true});
+  update = controller->OnProcessInterval({.at_time = current_time});
+
+  TransportPacketsFeedback feedback;
+  feedback.feedback_time = current_time + TimeDelta::Millis(50);
+  // Unambiguous packet with 50 ms feedback RTT.
+  feedback.packet_feedbacks.push_back(
+      CreatePacketResult(current_time + TimeDelta::Millis(25), current_time,
+                         1000, PacedPacketInfo()));
+  // Ambiguous packet with an older send time (1050 ms feedback RTT).
+  PacketResult ambiguous_packet = CreatePacketResult(
+      current_time + TimeDelta::Millis(25),
+      current_time - TimeDelta::Millis(1000), 1000, PacedPacketInfo());
+  ambiguous_packet.ambiguous_receive_time = true;
+  feedback.packet_feedbacks.push_back(ambiguous_packet);
+
+  update = controller->OnTransportPacketsFeedback(feedback);
+  ASSERT_TRUE(update.target_rate.has_value());
+  ASSERT_TRUE(update.congestion_window.has_value());
+  // Expected window uses 50 ms RTT + 500 ms queue = 550 ms, not 1050 ms RTT +
+  // 500 ms queue.
+  EXPECT_EQ(*update.congestion_window,
+            update.target_rate->target_rate * TimeDelta::Millis(550));
+}
+
+TEST(GoogCcNetworkControllerTest,
+     IgnoresAmbiguousReceiveTimeInPropagationRttBackoff) {
+  NetworkControllerTestFixture fixture(
+      "WebRTC-Bwe-MaxRttLimit/limit:500ms,floor:10kbps/");
+  std::unique_ptr<NetworkControllerInterface> controller =
+      fixture.CreateController();
+  Timestamp current_time = Timestamp::Millis(5000);
+  DataRate current_rate = DataRate::Zero();
+  auto apply_update = [&](const NetworkControlUpdate& update) {
+    if (update.target_rate.has_value()) {
+      current_rate = update.target_rate->target_rate;
+    }
+  };
+
+  apply_update(controller->OnNetworkAvailability(
+      {.at_time = current_time, .network_available = true}));
+  apply_update(controller->OnProcessInterval({.at_time = current_time}));
+  ASSERT_GT(current_rate, DataRate::Zero());
+
+  // Send an unambiguous packet and feedback with 50 ms RTT.
+  SentPacket sent_packet;
+  sent_packet.send_time = current_time;
+  sent_packet.size = DataSize::Bytes(1000);
+  apply_update(controller->OnSentPacket(sent_packet));
+
+  TransportPacketsFeedback normal_feedback;
+  normal_feedback.feedback_time = current_time + TimeDelta::Millis(50);
+  normal_feedback.packet_feedbacks.push_back(
+      CreatePacketResult(current_time + TimeDelta::Millis(25), current_time,
+                         1000, PacedPacketInfo()));
+  apply_update(controller->OnTransportPacketsFeedback(normal_feedback));
+  apply_update(controller->OnProcessInterval(
+      {.at_time = normal_feedback.feedback_time}));
+  const DataRate rate_after_normal = current_rate;
+
+  // Send a feedback report containing only an ambiguous packet with 2000 ms
+  // feedback/propagation RTT (above the 500 ms limit). It must not trigger
+  // RTT-based backoff.
+  current_time += TimeDelta::Millis(100);
+  TransportPacketsFeedback ambiguous_feedback;
+  ambiguous_feedback.feedback_time = current_time;
+  PacketResult ambiguous_packet = CreatePacketResult(
+      current_time - TimeDelta::Millis(25),
+      current_time - TimeDelta::Millis(2000), 1000, PacedPacketInfo());
+  ambiguous_packet.ambiguous_receive_time = true;
+  ambiguous_feedback.packet_feedbacks.push_back(ambiguous_packet);
+  apply_update(controller->OnTransportPacketsFeedback(ambiguous_feedback));
+  apply_update(controller->OnProcessInterval({.at_time = current_time}));
+  EXPECT_GE(current_rate, rate_after_normal);
+
+  // The same 2000 ms propagation RTT with an unambiguous receive time triggers
+  // RTT-based backoff below the rate established on normal feedback.
+  current_time += TimeDelta::Millis(2000);
+  TransportPacketsFeedback high_rtt_feedback;
+  high_rtt_feedback.feedback_time = current_time;
+  high_rtt_feedback.packet_feedbacks.push_back(CreatePacketResult(
+      current_time - TimeDelta::Millis(25),
+      current_time - TimeDelta::Millis(2000), 1000, PacedPacketInfo()));
+  apply_update(controller->OnTransportPacketsFeedback(high_rtt_feedback));
+  apply_update(controller->OnProcessInterval({.at_time = current_time}));
+  EXPECT_LT(current_rate, rate_after_normal);
+}
+
 }  // namespace test
 }  // namespace webrtc

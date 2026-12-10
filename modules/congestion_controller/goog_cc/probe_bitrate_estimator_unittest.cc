@@ -40,7 +40,8 @@ class TestProbeBitrateEstimator : public ::testing::Test {
                          int64_t send_time_ms,
                          int64_t arrival_time_ms,
                          int min_probes = kDefaultMinProbes,
-                         int min_bytes = kDefaultMinBytes) {
+                         int min_bytes = kDefaultMinBytes,
+                         bool ambiguous_receive_time = false) {
     const Timestamp kReferenceTime = Timestamp::Seconds(1000);
     PacketResult feedback;
     feedback.sent_packet.send_time =
@@ -49,6 +50,7 @@ class TestProbeBitrateEstimator : public ::testing::Test {
     feedback.sent_packet.pacing_info =
         PacedPacketInfo(probe_cluster_id, min_probes, min_bytes);
     feedback.receive_time = kReferenceTime + TimeDelta::Millis(arrival_time_ms);
+    feedback.ambiguous_receive_time = ambiguous_receive_time;
     measured_data_rate_ =
         probe_bitrate_estimator_.HandleProbeAndEstimateBitrate(feedback);
   }
@@ -228,6 +230,44 @@ TEST_F(TestProbeBitrateEstimator, FetchLastEstimatedBitrateBps) {
       probe_bitrate_estimator_.FetchAndResetLastEstimatedBitrate();
   EXPECT_TRUE(estimated_bitrate);
   EXPECT_NEAR(estimated_bitrate->bps(), 800000, 10);
+  EXPECT_FALSE(probe_bitrate_estimator_.FetchAndResetLastEstimatedBitrate());
+}
+
+TEST_F(TestProbeBitrateEstimator, IgnoresAmbiguousReceiveTimePackets) {
+  AddPacketFeedback(0, 1000, 0, 10);
+  AddPacketFeedback(0, 1000, 10, 20);
+  AddPacketFeedback(0, 1000, 20, 30);
+  AddPacketFeedback(0, 1000, 30, 40);
+  EXPECT_NEAR(measured_data_rate_->bps(), 800000, 10);
+
+  // A late ambiguous packet (e.g. same-SSRC retransmission) in the same
+  // cluster must be ignored rather than stretching the receive interval.
+  AddPacketFeedback(0, 1000, 10, 200, kDefaultMinProbes, kDefaultMinBytes,
+                    /*ambiguous_receive_time=*/true);
+  EXPECT_FALSE(measured_data_rate_);
+
+  auto estimated_bitrate =
+      probe_bitrate_estimator_.FetchAndResetLastEstimatedBitrate();
+  ASSERT_TRUE(estimated_bitrate);
+  EXPECT_NEAR(estimated_bitrate->bps(), 800000, 10);
+
+  // A subsequent ambiguous packet must not produce a new estimate.
+  AddPacketFeedback(0, 1000, 20, 250, kDefaultMinProbes, kDefaultMinBytes,
+                    /*ambiguous_receive_time=*/true);
+  EXPECT_FALSE(measured_data_rate_);
+  EXPECT_FALSE(probe_bitrate_estimator_.FetchAndResetLastEstimatedBitrate());
+}
+
+TEST_F(TestProbeBitrateEstimator, AmbiguousPacketsDoNotCountTowardMinProbes) {
+  AddPacketFeedback(0, 2000, 0, 10);
+  AddPacketFeedback(0, 2000, 10, 20);
+  AddPacketFeedback(0, 2000, 20, 30);
+  AddPacketFeedback(0, 2000, 30, 40, kDefaultMinProbes, kDefaultMinBytes,
+                    /*ambiguous_receive_time=*/true);
+  AddPacketFeedback(0, 2000, 40, 50, kDefaultMinProbes, kDefaultMinBytes,
+                    /*ambiguous_receive_time=*/true);
+
+  EXPECT_FALSE(measured_data_rate_);
   EXPECT_FALSE(probe_bitrate_estimator_.FetchAndResetLastEstimatedBitrate());
 }
 

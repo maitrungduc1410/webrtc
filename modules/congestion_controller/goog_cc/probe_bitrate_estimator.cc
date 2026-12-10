@@ -69,6 +69,10 @@ std::optional<DataRate> ProbeBitrateEstimator::HandleProbeAndEstimateBitrate(
   int cluster_id = packet_feedback.sent_packet.pacing_info.probe_cluster_id;
   RTC_DCHECK_NE(cluster_id, PacedPacketInfo::kNotAProbe);
 
+  if (packet_feedback.ambiguous_receive_time) {
+    return std::nullopt;
+  }
+
   EraseOldClusters(packet_feedback.receive_time);
 
   AggregatedCluster* cluster = &clusters_[cluster_id];
