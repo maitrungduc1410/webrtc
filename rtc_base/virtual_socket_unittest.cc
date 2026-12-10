@@ -1196,5 +1196,39 @@ TEST_F(VirtualSocketServerTest, CreatesStandardDistribution) {
   }
 }
 
+// Updating the delay distribution from one thread while packets are sent on
+// the network thread must not race. Relies on TSan to detect a regression.
+TEST(VirtualSocketServerThreadingTest, UpdateDelayDistributionWhileSending) {
+  constexpr int kIterations = 5000;
+  VirtualSocketServer ss;
+  Thread network_thread(&ss);
+  network_thread.Start();
+
+  std::unique_ptr<Socket> sender;
+  std::unique_ptr<Socket> receiver;
+  network_thread.BlockingCall([&] {
+    sender = ss.Create(AF_INET, SOCK_DGRAM);
+    receiver = ss.Create(AF_INET, SOCK_DGRAM);
+    ASSERT_EQ(0, sender->Bind(SocketAddress("127.0.0.1", 0)));
+    ASSERT_EQ(0, receiver->Bind(SocketAddress("127.0.0.1", 0)));
+  });
+
+  network_thread.PostTask([&] {
+    const SocketAddress receiver_address = receiver->GetLocalAddress();
+    for (int i = 0; i < kIterations; ++i) {
+      sender->SendTo("x", 1, receiver_address);
+    }
+  });
+  for (int i = 0; i < kIterations; ++i) {
+    ss.UpdateDelayDistribution();
+  }
+
+  network_thread.BlockingCall([&] {
+    sender.reset();
+    receiver.reset();
+  });
+  network_thread.Stop();
+}
+
 }  // namespace
 }  // namespace webrtc

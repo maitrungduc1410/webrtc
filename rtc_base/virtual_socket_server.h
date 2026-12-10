@@ -419,7 +419,7 @@ class VirtualSocketServer : public SocketServer {
   // If the delay has been set for the address of the socket, returns the set
   // delay. Otherwise, returns a random transit delay chosen from the
   // appropriate distribution.
-  uint32_t GetTransitDelay(Socket* socket);
+  uint32_t GetTransitDelay(Socket* socket) RTC_LOCKS_EXCLUDED(mutex_);
 
   // Basic operations on functions.
   static std::unique_ptr<Function> Accumulate(std::unique_ptr<Function> f);
@@ -479,7 +479,7 @@ class VirtualSocketServer : public SocketServer {
 
   std::map<IPAddress, int> delay_by_ip_;
   std::map<IPAddress, IPAddress> alternative_address_mapping_;
-  std::unique_ptr<Function> delay_dist_;
+  std::unique_ptr<Function> delay_dist_ RTC_GUARDED_BY(mutex_);
 
   double drop_prob_ RTC_GUARDED_BY(mutex_);
   // The largest UDP payload permitted on this virtual socket server.

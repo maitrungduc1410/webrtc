@@ -1213,6 +1213,7 @@ uint32_t VirtualSocketServer::GetTransitDelay(Socket* socket) {
     return static_cast<uint32_t>(iter->second);
   }
   // Otherwise, use the delay from the distribution distribution.
+  MutexLock lock(&mutex_);
   size_t index = rand() % delay_dist_->size();
   double delay = (*delay_dist_)[index].second;
   // RTC_LOG_F(LS_INFO) << "random[" << index << "] = " << delay;
