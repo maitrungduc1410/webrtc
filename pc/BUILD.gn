@@ -2263,6 +2263,8 @@ rtc_library("datagram_connection_internal") {
   sources = [
     "congestion_control_feedback_block.cc",
     "congestion_control_feedback_block.h",
+    "congestion_control_feedback_interpreter.cc",
+    "congestion_control_feedback_interpreter.h",
     "congestion_control_feedback_report.cc",
     "congestion_control_feedback_report.h",
     "congestion_control_feedback_reporter.cc",
@@ -2289,6 +2291,8 @@ rtc_library("datagram_connection_internal") {
     "../api/task_queue",
     "../api/transport:ecn_marking",
     "../api/transport:enums",
+    "../api/transport:network_control",
+    "../api/units:data_size",
     "../api/units:time_delta",
     "../api/units:timestamp",
     "../call:rtp_interfaces",
@@ -2503,6 +2507,19 @@ if (rtc_include_tests && !build_with_chromium) {
       ":datagram_connection_internal",
       "../api/transport:ecn_marking",
       "../api/units:time_delta",
+      "../test:test_support",
+    ]
+  }
+
+  rtc_cc_test("congestion_control_feedback_interpreter_unittest") {
+    sources = [ "congestion_control_feedback_interpreter_unittest.cc" ]
+    deps = [
+      ":datagram_connection_internal",
+      "../api/transport:ecn_marking",
+      "../api/transport:network_control",
+      "../api/units:data_size",
+      "../api/units:time_delta",
+      "../api/units:timestamp",
       "../test:test_support",
     ]
   }
@@ -3011,6 +3028,7 @@ if (rtc_include_tests && !build_with_chromium) {
       ":codec_vendor_redesign_unittest",
       ":codec_vendor_unittest",
       ":congestion_control_feedback_block_unittest",
+      ":congestion_control_feedback_interpreter_unittest",
       ":congestion_control_feedback_report_unittest",
       ":congestion_control_feedback_reporter_unittest",
       ":datagram_connection_unittest",

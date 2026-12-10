@@ -19,6 +19,7 @@
 #include "api/transport/ecn_marking.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
+#include "pc/congestion_control_feedback_interpreter.h"
 #include "pc/congestion_control_feedback_report.h"
 #include "pc/congestion_control_feedback_reporter.h"
 #include "pc/packet_processor.h"
@@ -78,6 +79,7 @@ class DtlsPacketProcessor : public PacketProcessor {
   const Environment env_;
   TransportPacketSender packet_sender_;
   CongestionControlFeedbackReporter reporter_;
+  CongestionControlFeedbackInterpreter interpreter_;
   uint16_t next_transport_seq_ = 0;
   Timestamp last_feedback_time_;
 };

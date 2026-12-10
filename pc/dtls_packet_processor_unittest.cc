@@ -476,6 +476,26 @@ TEST_F(DtlsPacketProcessorTest, SendsAnOversizedReportOnItsOwn) {
   EXPECT_THAT(DecodeFeedback(0).blocks, SizeIs(kMaxFeedbackBlocksPerPacket));
 }
 
+TEST_F(DtlsPacketProcessorTest,
+       PacketSentFromTheFeedbackSenderIsNumberedFirst) {
+  std::vector<uint8_t> payload(1200, 0xAB);
+  std::optional<CopyOnWriteBuffer> nested;
+  DtlsPacketProcessor processor(env_, [&](CopyOnWriteBuffer /* feedback */) {
+    nested = processor.ProcessOutgoingPacket(payload, clock_.CurrentTime());
+  });
+  processor.ProcessIncomingPacket(DataPacket(0), clock_.CurrentTime(),
+                                  EcnMarking::kNotEct);
+  clock_.AdvanceTime(kMinFeedbackInterval);
+
+  // The full payload leaves no room, so the due feedback is sent on its own.
+  CopyOnWriteBuffer outer =
+      processor.ProcessOutgoingPacket(payload, clock_.CurrentTime());
+
+  ASSERT_TRUE(nested.has_value());
+  EXPECT_EQ(TransportSeq(outer),
+            static_cast<uint16_t>(TransportSeq(*nested) + 1));
+}
+
 TEST_F(DtlsPacketProcessorTest, RecordsTheArrivalOfADataWithFeedbackPacket) {
   CongestionControlFeedbackReport report;
   std::vector<uint8_t> wire(kDataHeaderSize + report.SizeBytes() + 2);

@@ -18,6 +18,7 @@
 
 #include "api/environment/environment.h"
 #include "api/transport/ecn_marking.h"
+#include "api/units/data_size.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
 #include "modules/rtp_rtcp/source/byte_io.h"
@@ -32,6 +33,13 @@ namespace {
 
 // Data header: 1 byte type + 2 byte transport sequence number.
 constexpr size_t kDataHeaderSize = 3;
+
+// Bytes added to each packet below the transport header: a DTLS 1.3 record
+// header (5), content type (1) and AEAD tag (16) as BoringSSL writes them, then
+// UDP (8) and IPv4 (20) headers.
+// TODO(crbug.com/443019066): Plumb real values instead of hardcoding the
+// overhead.
+constexpr DataSize kPacketOverhead = DataSize::Bytes(5 + 1 + 16 + 8 + 20);
 
 // Feedback goes out at least every kMaxFeedbackInterval, even with nothing to
 // report, so that a quiet path is distinguishable from a dead one.
@@ -60,13 +68,14 @@ DtlsPacketProcessor::DtlsPacketProcessor(const Environment& env,
 CopyOnWriteBuffer DtlsPacketProcessor::ProcessOutgoingPacket(
     std::span<const uint8_t> payload,
     Timestamp send_time) {
-  const uint16_t seq = next_transport_seq_++;
   const std::optional<CongestionControlFeedbackReport> report =
       TakeFeedbackToPiggyback(send_time, payload.size());
   if (!report.has_value()) {
     // Feedback that is due but does not fit this packet is sent on its own.
     SendFeedbackIfDue(send_time);
   }
+  // Numbered after sending feedback, which can call back into this method.
+  const uint16_t seq = next_transport_seq_++;
 
   const size_t header_size =
       kDataHeaderSize + (report.has_value() ? report->SizeBytes() : 0);
@@ -80,6 +89,9 @@ CopyOnWriteBuffer DtlsPacketProcessor::ProcessOutgoingPacket(
     report->Encode(header.subspan(kDataHeaderSize));
   }
   out.AppendData(payload.data(), payload.size());
+  // TODO(crbug.com/443019066): Only track packets the socket reports as sent.
+  interpreter_.OnPacketSent(seq, DataSize::Bytes(out.size()) + kPacketOverhead,
+                            send_time);
   return out;
 }
 
@@ -112,6 +124,8 @@ std::optional<CopyOnWriteBuffer> DtlsPacketProcessor::ProcessIncomingPacket(
     transport_seq = ByteReader<uint16_t>::ReadBigEndian(remaining.data());
     remaining = remaining.subspan(sizeof(transport_seq));
   }
+  // Feedback is timed by the clock, not `receive_time`, as in ProcessTimers().
+  const Timestamp now = env_.clock().CurrentTime();
   if (has_feedback) {
     // Decode() bounds-checks the report. A feedback-only packet must hold
     // nothing else.
@@ -124,14 +138,13 @@ std::optional<CopyOnWriteBuffer> DtlsPacketProcessor::ProcessIncomingPacket(
       return std::nullopt;
     }
     remaining = remaining.subspan(report->SizeBytes());
-    // TODO(crbug.com/443019066): Act on the peer's report on our packets.
+    // TODO(crbug.com/443019066): Hand the results to the circuit breaker.
+    interpreter_.OnFeedbackReceived(*report, now);
   }
   if (!has_sequence_number) {
     return std::nullopt;
   }
 
-  // Feedback is timed by the clock, not `receive_time`, as in ProcessTimers().
-  const Timestamp now = env_.clock().CurrentTime();
   reporter_.OnPacketReceived(transport_seq,
                              receive_time.IsFinite() ? receive_time : now, ecn);
   SendFeedbackIfDue(now);
