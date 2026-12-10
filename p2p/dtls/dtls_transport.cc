@@ -673,6 +673,10 @@ bool DtlsTransportInternalImpl::GetSslVersionBytes(int* version) const {
 }
 
 uint16_t DtlsTransportInternalImpl::GetSslGroupId() const {
+  if (dtls_state() != DtlsTransportState::kConnected) {
+    return 0;
+  }
+  RTC_DCHECK(dtls_);
   return dtls_->GetSslGroupId();
 }
 

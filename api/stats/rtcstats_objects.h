@@ -474,6 +474,7 @@ class RTC_EXPORT RTCTransportStats final : public RTCStats {
   std::optional<std::string> local_certificate_id;
   std::optional<std::string> remote_certificate_id;
   std::optional<std::string> tls_version;
+  std::optional<uint32_t> tls_group;
   std::optional<std::string> dtls_cipher;
   std::optional<std::string> dtls_role;
   std::optional<std::string> srtp_cipher;

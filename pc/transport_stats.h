@@ -33,6 +33,7 @@ struct TransportChannelStats {
   int srtp_crypto_suite = webrtc::kSrtpInvalidCryptoSuite;
   int ssl_cipher_suite = webrtc::kTlsNullWithNullNull;
   std::optional<absl::string_view> tls_cipher_suite_name;
+  std::optional<int> tls_group_id;
   std::optional<SSLRole> dtls_role;
   DtlsTransportState dtls_state = DtlsTransportState::kNew;
   IceTransportStats ice_transport_stats;
