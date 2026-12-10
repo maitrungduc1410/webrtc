@@ -1157,8 +1157,13 @@ bool LossBasedBweV2::PushBackObservation(
   Timestamp first_send_time = Timestamp::PlusInfinity();
   for (const PacketResult& packet : packet_results) {
     if (packet.IsReceived()) {
-      partial_observation_.lost_packets.erase(
-          packet.sent_packet.sequence_number);
+      // Only treat a late arrival as reordering recovery when the receive time
+      // is unambiguous. A same-SSRC retransmission reuses the sequence number
+      // of a lost packet and must not erase the recorded loss.
+      if (!packet.ambiguous_receive_time) {
+        partial_observation_.lost_packets.erase(
+            packet.sent_packet.sequence_number);
+      }
     } else {
       partial_observation_.lost_packets.emplace(
           packet.sent_packet.sequence_number, packet.sent_packet.size);

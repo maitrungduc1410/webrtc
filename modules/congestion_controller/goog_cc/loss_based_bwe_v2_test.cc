@@ -1791,6 +1791,71 @@ TEST_F(LossBasedBweV2Test,
       kStartBitrate);
 }
 
+TEST_F(LossBasedBweV2Test,
+       EstimateBacksOffWhenLostPacketRecoveredWithAmbiguousReceiveTime) {
+  FieldTrials key_value_config = ShortObservationConfig("");
+  LossBasedBweV2 loss_based_bandwidth_estimator(&key_value_config);
+  const DataRate kStartBitrate = DataRate::KilobitsPerSec(2500);
+  loss_based_bandwidth_estimator.SetBandwidthEstimate(kStartBitrate);
+
+  std::vector<PacketResult> feedback_1(3);
+  feedback_1[0].sent_packet.sequence_number = 1;
+  feedback_1[0].sent_packet.size = DataSize::Bytes(kPacketSize);
+  feedback_1[0].sent_packet.send_time = Timestamp::Zero();
+  feedback_1[0].receive_time =
+      feedback_1[0].sent_packet.send_time + TimeDelta::Millis(10);
+  feedback_1[1].sent_packet.sequence_number = 2;
+  feedback_1[1].sent_packet.size = DataSize::Bytes(kPacketSize);
+  feedback_1[1].sent_packet.send_time = Timestamp::Zero();
+  // Lost packet that will be retransmitted on the same SSRC.
+  feedback_1[1].receive_time = Timestamp::PlusInfinity();
+
+  feedback_1[2].sent_packet.sequence_number = 3;
+  feedback_1[2].sent_packet.size = DataSize::Bytes(kPacketSize);
+  feedback_1[2].sent_packet.send_time = Timestamp::Zero();
+  feedback_1[2].receive_time =
+      feedback_1[2].sent_packet.send_time + TimeDelta::Millis(10);
+
+  std::vector<PacketResult> feedback_2(3);
+  feedback_2[0].sent_packet.sequence_number = 2;
+  feedback_2[0].sent_packet.size = DataSize::Bytes(kPacketSize);
+  feedback_2[0].sent_packet.send_time = Timestamp::Zero();
+  feedback_2[0].receive_time =
+      feedback_1[0].sent_packet.send_time + TimeDelta::Millis(100);
+  feedback_2[0].ambiguous_receive_time = true;
+  feedback_2[1].sent_packet.sequence_number = 4;
+  feedback_2[1].sent_packet.size = DataSize::Bytes(kPacketSize);
+  feedback_2[1].sent_packet.send_time =
+      Timestamp::Zero() + kObservationDurationLowerBound;
+  feedback_2[1].receive_time =
+      feedback_2[1].sent_packet.send_time + TimeDelta::Millis(10);
+  feedback_2[2].sent_packet.sequence_number = 5;
+  feedback_2[2].sent_packet.size = DataSize::Bytes(kPacketSize);
+  feedback_2[2].sent_packet.send_time = Timestamp::Zero();
+  feedback_2[2].receive_time =
+      feedback_2[2].sent_packet.send_time + TimeDelta::Millis(10);
+
+  loss_based_bandwidth_estimator.UpdateBandwidthEstimate(
+      feedback_1,
+      /*delay_based_estimate=*/kStartBitrate,
+      /*in_alr=*/false);
+  loss_based_bandwidth_estimator.UpdateBandwidthEstimate(
+      feedback_2,
+      /*delay_based_estimate=*/kStartBitrate,
+      /*in_alr=*/false);
+  // Packet 2 was reported lost in feedback_1 and then received in feedback_2
+  // with ambiguous_receive_time set (e.g. a same-SSRC retransmission). Unlike
+  // unambiguous network reordering, the recorded loss must not be erased, so
+  // the observation retains 1 lost packet out of 6 (~16.7% loss) and
+  // LossBasedBweV2 must enter kDecreasing and reduce the estimate below
+  // kStartBitrate.
+  EXPECT_EQ(loss_based_bandwidth_estimator.GetLossBasedResult().state,
+            LossBasedState::kDecreasing);
+  EXPECT_LT(
+      loss_based_bandwidth_estimator.GetLossBasedResult().bandwidth_estimate,
+      kStartBitrate);
+}
+
 TEST_F(LossBasedBweV2Test, SelectHigherCandidateIfHavingSameObjective) {
   FieldTrials key_value_config = ShortObservationConfig("");
   LossBasedBweV2 loss_based_bandwidth_estimator(&key_value_config);
