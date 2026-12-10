@@ -18,7 +18,6 @@ namespace {
 
 constexpr TimeDelta kTimeoutBeforeAck = TimeDelta::Millis(500);
 constexpr TimeDelta kTimeoutAfterAck = TimeDelta::Seconds(5);
-constexpr TimeDelta kRetryDelay = TimeDelta::Seconds(10);
 // Shorter than the largest gap that counts as time spent sending, so that
 // every interval counts in full.
 constexpr TimeDelta kSendInterval = TimeDelta::Millis(100);
@@ -214,53 +213,72 @@ TEST(Ect1PolicyTest, RouteChangeReEnablesEct1AfterEct1PacketsWereDropped) {
   EXPECT_TRUE(policy.ShouldSendEct1());
 }
 
-TEST(Ect1PolicyTest, RetriesEct1AfterTheRetryDelay) {
+TEST(Ect1PolicyTest, DoesNotRetryEct1WithoutFeedback) {
   Ect1Policy policy = CreatePolicyThatDetectedDroppedEct1();
   ASSERT_FALSE(policy.ShouldSendEct1());
-  // Sending continues as Not-ECT while ECT(1) is disabled.
-  policy.OnPacketSent(kDropDetectedTime + kRetryDelay + kSendInterval,
-                      /*sent_as_ect1=*/false);
+  // Sending continues as Not-ECT without any feedback arriving.
+  for (Timestamp now = kDropDetectedTime + kSendInterval;
+       now <= kDropDetectedTime + TimeDelta::Seconds(30);
+       now += kSendInterval) {
+    policy.OnPacketSent(now, /*sent_as_ect1=*/false);
+    EXPECT_FALSE(policy.ShouldSendEct1());
+  }
+}
+
+TEST(Ect1PolicyTest, RetriesEct1AfterReceivingFeedback) {
+  Ect1Policy policy = CreatePolicyThatDetectedDroppedEct1();
+  ASSERT_FALSE(policy.ShouldSendEct1());
+  // Sending Not-ECT for a long time without feedback does not consume the
+  // retry (e.g., before the remote peer starts returning feedback).
+  for (Timestamp now = kDropDetectedTime + kSendInterval;
+       now <= kDropDetectedTime + TimeDelta::Seconds(30);
+       now += kSendInterval) {
+    policy.OnPacketSent(now, /*sent_as_ect1=*/false);
+  }
+  ASSERT_FALSE(policy.ShouldSendEct1());
+
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/false);
   EXPECT_TRUE(policy.ShouldSendEct1());
 }
 
-TEST(Ect1PolicyTest, DoesNotRetryEct1BeforeTheRetryDelay) {
+TEST(Ect1PolicyTest, DoesNotRetryAgainAfterFailedRetry) {
   Ect1Policy policy = CreatePolicyThatDetectedDroppedEct1();
   ASSERT_FALSE(policy.ShouldSendEct1());
-  policy.OnPacketSent(kDropDetectedTime + kRetryDelay - kSendInterval,
-                      /*sent_as_ect1=*/false);
-  EXPECT_FALSE(policy.ShouldSendEct1());
-}
-
-TEST(Ect1PolicyTest, RetriesEct1OnlyOncePerRoute) {
-  Ect1Policy policy = CreatePolicyThatDetectedDroppedEct1();
-  ASSERT_FALSE(policy.ShouldSendEct1());
-  Timestamp retry_time = kDropDetectedTime + kRetryDelay + kSendInterval;
-  policy.OnPacketSent(retry_time, /*sent_as_ect1=*/false);
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/false);
   ASSERT_TRUE(policy.ShouldSendEct1());
 
   // The retry finds that the packets are still dropped.
-  Timestamp detected_again = retry_time + kTimeoutBeforeAck + kSendInterval;
-  SendEct1Packets(retry_time, detected_again, policy);
+  Timestamp retry_start = kDropDetectedTime + kSendInterval;
+  SendEct1Packets(retry_start, retry_start + kTimeoutBeforeAck + kSendInterval,
+                  policy);
   ASSERT_FALSE(policy.ShouldSendEct1());
 
-  policy.OnPacketSent(detected_again + kRetryDelay + kSendInterval,
-                      /*sent_as_ect1=*/false);
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/false);
   EXPECT_FALSE(policy.ShouldSendEct1());
 }
 
 TEST(Ect1PolicyTest, RouteChangeAllowsANewRetry) {
   Ect1Policy policy = CreatePolicyThatDetectedDroppedEct1();
   ASSERT_FALSE(policy.ShouldSendEct1());
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/false);
+  ASSERT_TRUE(policy.ShouldSendEct1());
+  Timestamp retry_start = kDropDetectedTime + kSendInterval;
+  Timestamp retry_failed = retry_start + kTimeoutBeforeAck + kSendInterval;
+  SendEct1Packets(retry_start, retry_failed, policy);
+  ASSERT_FALSE(policy.ShouldSendEct1());
 
   policy.OnNetworkRouteChanged();
 
-  Timestamp start = kDropDetectedTime + kSendInterval;
-  Timestamp detected_again = start + kTimeoutBeforeAck + kSendInterval;
-  SendEct1Packets(start, detected_again, policy);
+  Timestamp start = retry_failed + kSendInterval;
+  SendEct1Packets(start, start + kTimeoutBeforeAck + kSendInterval, policy);
   ASSERT_FALSE(policy.ShouldSendEct1());
 
-  policy.OnPacketSent(detected_again + kRetryDelay + kSendInterval,
-                      /*sent_as_ect1=*/false);
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/false);
   EXPECT_TRUE(policy.ShouldSendEct1());
 }
 
@@ -270,9 +288,93 @@ TEST(Ect1PolicyTest, DoesNotRetryEct1AfterBleaching) {
                            /*has_preserved_ect1=*/true);
   ASSERT_FALSE(policy.ShouldSendEct1());
 
-  policy.OnPacketSent(kStartTime + kRetryDelay + kSendInterval,
-                      /*sent_as_ect1=*/false);
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/false);
   EXPECT_FALSE(policy.ShouldSendEct1());
+}
+
+TEST(Ect1PolicyTest, RetryUsesShortTimeoutAfterMidCallDrop) {
+  Ect1Policy policy = CreateEnabledPolicy();
+  policy.OnPacketSent(kStartTime, /*sent_as_ect1=*/true);
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/true);
+
+  Timestamp outage_start = kStartTime + kSendInterval;
+  Timestamp drop_detected = outage_start + kTimeoutAfterAck + kSendInterval;
+  SendEct1Packets(outage_start, drop_detected, policy);
+  ASSERT_FALSE(policy.ShouldSendEct1());
+
+  // First feedback for Not-ECT triggers a retry.
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/false);
+  ASSERT_TRUE(policy.ShouldSendEct1());
+
+  // If ECT(1) packets are still dropped, the retry fails over after the short
+  // timeout rather than waiting another kTimeoutAfterAck.
+  Timestamp retry_start = drop_detected + kSendInterval;
+  SendEct1Packets(retry_start, retry_start + kTimeoutBeforeAck + kSendInterval,
+                  policy);
+  EXPECT_FALSE(policy.ShouldSendEct1());
+}
+
+TEST(Ect1PolicyTest, PreservedEct1FeedbackRestoresEct1AndAllowsFutureRetry) {
+  Ect1Policy policy = CreatePolicyThatDetectedDroppedEct1();
+  ASSERT_FALSE(policy.ShouldSendEct1());
+
+  // Late feedback arrives confirming an earlier ECT(1) packet was preserved.
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/true);
+  EXPECT_TRUE(policy.ShouldSendEct1());
+
+  // A later outage still gets a retry once feedback resumes.
+  Timestamp outage_start = kDropDetectedTime + kSendInterval;
+  SendEct1Packets(outage_start, outage_start + kTimeoutAfterAck + kSendInterval,
+                  policy);
+  ASSERT_FALSE(policy.ShouldSendEct1());
+
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/false);
+  EXPECT_TRUE(policy.ShouldSendEct1());
+}
+
+TEST(Ect1PolicyTest, SuccessfulRetryAllowsFutureRetryAfterLaterOutage) {
+  Ect1Policy policy = CreatePolicyThatDetectedDroppedEct1();
+  ASSERT_FALSE(policy.ShouldSendEct1());
+
+  // First feedback triggers retry, and the retried ECT(1) packet is preserved.
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/false);
+  ASSERT_TRUE(policy.ShouldSendEct1());
+  Timestamp retry_time = kDropDetectedTime + kSendInterval;
+  policy.OnPacketSent(retry_time, /*sent_as_ect1=*/true);
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/true);
+
+  // A subsequent mid-call outage can still retry once feedback resumes.
+  Timestamp outage_start = retry_time + kSendInterval;
+  SendEct1Packets(outage_start, outage_start + kTimeoutAfterAck + kSendInterval,
+                  policy);
+  ASSERT_FALSE(policy.ShouldSendEct1());
+
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/false);
+  EXPECT_TRUE(policy.ShouldSendEct1());
+}
+
+TEST(Ect1PolicyTest, DoesNotConsumeRetryWhenEcnIsDisabled) {
+  Ect1Policy policy = CreatePolicyThatDetectedDroppedEct1();
+  ASSERT_FALSE(policy.ShouldSendEct1());
+
+  policy.SetFeedbackSupportsEcn(false);
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/false);
+  EXPECT_FALSE(policy.ShouldSendEct1());
+
+  policy.SetFeedbackSupportsEcn(true);
+  EXPECT_FALSE(policy.ShouldSendEct1());
+  policy.OnPacketsFeedback(/*has_bleached_ect1=*/false,
+                           /*has_preserved_ect1=*/false);
+  EXPECT_TRUE(policy.ShouldSendEct1());
 }
 
 TEST(Ect1PolicyTest, RouteChangeRestoresTheShortTimeout) {

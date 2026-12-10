@@ -24,8 +24,9 @@ namespace webrtc {
 // received packets and the congestion controller adapts to ECN. It is disabled
 // until the network route changes if the network path bleaches the marking to
 // Not-ECT, or if feedback stops arriving while packets are sent as ECT(1). The
-// latter can happen when feedback is lost due to temporary network issues, so
-// it is retried once per route.
+// latter can happen when feedback is lost due to temporary network issues or
+// because the remote peer is not yet returning feedback, so ECT(1) is retried
+// once feedback is received again.
 //
 // A path that drops ECT(1) from the start is detected quickly, since no
 // feedback has been received on the route yet. Once ECT(1) is known to work,
@@ -63,9 +64,10 @@ class Ect1Policy {
   bool feedback_supports_ecn_ = false;
   bool congestion_controller_supports_ecn_ = false;
   bool route_bleaches_ect1_ = false;
-  // When the route was judged to drop ECT(1) packets. Unset if it was not.
-  std::optional<Timestamp> ect1_drop_detected_time_;
-  // Whether the single retry allowed on this route has been used.
+  // Whether the route is currently judged to drop ECT(1) packets.
+  bool ect1_drop_detected_ = false;
+  // Whether the single retry allowed since the last preserved ECT(1) packet (or
+  // route change) has been used.
   bool ect1_drop_retried_ = false;
   bool ect1_preserved_on_route_ = false;
   // Does not count time when nothing was sent.

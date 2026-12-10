@@ -10,7 +10,6 @@
 #include "modules/congestion_controller/ect1_policy.h"
 
 #include <algorithm>
-#include <optional>
 
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
@@ -40,12 +39,6 @@ constexpr TimeDelta kMaxCountedSendGap = TimeDelta::Millis(200);
 // sending a packet every kCongestedPacketInterval.
 static_assert(kMaxCountedSendGap < kEct1FeedbackTimeoutBeforeAck);
 
-// Sending ECT(1) is retried once per route this long after the path was judged
-// to drop the marking. A round trip time longer than the timeout used before
-// the first acknowledgement makes that judgement wrong, and the round trip
-// time can also improve during a call.
-constexpr TimeDelta kEct1RetryDelay = TimeDelta::Seconds(10);
-
 }  // namespace
 
 void Ect1Policy::SetFeedbackSupportsEcn(bool supports_ecn) {
@@ -61,7 +54,7 @@ void Ect1Policy::SetCongestionControllerSupportsEcn(bool supports_ecn) {
 void Ect1Policy::OnNetworkRouteChanged() {
   // The new path may handle the ECT(1) marking even if the old one did not.
   route_bleaches_ect1_ = false;
-  ect1_drop_detected_time_ = std::nullopt;
+  ect1_drop_detected_ = false;
   ect1_drop_retried_ = false;
   ect1_preserved_on_route_ = false;
   time_sending_ect1_without_feedback_ = TimeDelta::Zero();
@@ -73,36 +66,39 @@ void Ect1Policy::OnPacketsFeedback(bool has_bleached_ect1,
   // Feedback of any kind proves that packets reach the receiver, so the path
   // is not dropping them and the time spent sending starts over.
   time_sending_ect1_without_feedback_ = TimeDelta::Zero();
-  if (has_preserved_ect1) {
-    ect1_preserved_on_route_ = true;
-  }
   if (has_bleached_ect1 && !route_bleaches_ect1_) {
     route_bleaches_ect1_ = true;
     RTC_LOG(LS_INFO) << "Transport does not preserve the ECT(1) marking. Stop "
                         "sending ECT(1) on this route.";
   }
+  if (has_preserved_ect1) {
+    ect1_preserved_on_route_ = true;
+    if (!route_bleaches_ect1_) {
+      ect1_drop_detected_ = false;
+      ect1_drop_retried_ = false;
+    }
+  } else if (feedback_supports_ecn_ && congestion_controller_supports_ecn_ &&
+             !route_bleaches_ect1_ && ect1_drop_detected_ &&
+             !ect1_drop_retried_) {
+    ect1_drop_retried_ = true;
+    ect1_drop_detected_ = false;
+    // Use the shorter initial timeout for the retry so a path that started
+    // dropping ECT(1) mid call does not incur another long timeout.
+    ect1_preserved_on_route_ = false;
+    RTC_LOG(LS_INFO) << "Retrying ECT(1) on this route.";
+  }
   LogIfDecisionChanged();
 }
 
 void Ect1Policy::OnPacketSent(Timestamp send_time, bool sent_as_ect1) {
-  if (ect1_drop_detected_time_.has_value() && !ect1_drop_retried_ &&
-      send_time - *ect1_drop_detected_time_ > kEct1RetryDelay) {
-    ect1_drop_retried_ = true;
-    // Clearing the drop detection time makes ShouldSendEct1() true again.
-    ect1_drop_detected_time_ = std::nullopt;
-    time_sending_ect1_without_feedback_ = TimeDelta::Zero();
-    RTC_LOG(LS_INFO) << "Retrying ECT(1) on this route.";
-  }
-
   if (sent_as_ect1) {
     if (last_send_time_.has_value()) {
       time_sending_ect1_without_feedback_ +=
           std::min(send_time - *last_send_time_, kMaxCountedSendGap);
     }
     TimeDelta timeout = Ect1FeedbackTimeout();
-    if (!ect1_drop_detected_time_.has_value() &&
-        time_sending_ect1_without_feedback_ > timeout) {
-      ect1_drop_detected_time_ = send_time;
+    if (!ect1_drop_detected_ && time_sending_ect1_without_feedback_ > timeout) {
+      ect1_drop_detected_ = true;
       RTC_LOG(LS_INFO) << "No feedback while sending ECT(1) packets during "
                        << ToString(timeout)
                        << ". Assuming the transport drops them. Stop sending "
@@ -121,7 +117,7 @@ TimeDelta Ect1Policy::Ect1FeedbackTimeout() const {
 
 bool Ect1Policy::ShouldSendEct1() const {
   return feedback_supports_ecn_ && congestion_controller_supports_ecn_ &&
-         !route_bleaches_ect1_ && !ect1_drop_detected_time_.has_value();
+         !route_bleaches_ect1_ && !ect1_drop_detected_;
 }
 
 void Ect1Policy::LogIfDecisionChanged() {
