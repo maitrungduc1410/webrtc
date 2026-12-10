@@ -1424,6 +1424,7 @@ if (rtc_include_tests) {
         "peer_scenario/bwe_integration_tests:overhead_accounting_test",
         "peer_scenario/tests:peer_scenario_quality_test",
         "peer_scenario/tests:remote_estimate_test",
+        "peer_scenario/tests:same_ssrc_retransmission_test",
         "peer_scenario/tests:unsignaled_stream_test",
         "scenario:performance_stats_unittest",
         "scenario:probing_test",

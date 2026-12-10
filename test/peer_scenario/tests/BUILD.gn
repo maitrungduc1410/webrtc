@@ -50,4 +50,33 @@ if (rtc_include_tests) {
       "../../../rtc_base:copy_on_write_buffer",
     ]
   }
+
+  rtc_cc_test("same_ssrc_retransmission_test") {
+    sources = [ "same_ssrc_retransmission_test.cc" ]
+    deps = [
+      "..:peer_scenario",
+      "../..:test_support",
+      "../../../api:audio_options_api",
+      "../../../api:jsep",
+      "../../../api:make_ref_counted",
+      "../../../api:peer_connection_interface",
+      "../../../api:rtc_stats_api",
+      "../../../api:rtp_parameters",
+      "../../../api:rtp_transceiver_interface",
+      "../../../api:scoped_refptr",
+      "../../../api:sequence_checker",
+      "../../../api/test/network_emulation",
+      "../../../api/units:time_delta",
+      "../../../media:codec",
+      "../../../media:media_constants",
+      "../../../media:stream_params",
+      "../../../modules/rtp_rtcp:rtp_rtcp_format",
+      "../../../pc:pc_test_utils",
+      "../../../pc:session_description",
+      "../../../rtc_base:checks",
+      "../../../rtc_base:copy_on_write_buffer",
+      "../../network:emulated_network",
+      "//third_party/abseil-cpp/absl/strings",
+    ]
+  }
 }
