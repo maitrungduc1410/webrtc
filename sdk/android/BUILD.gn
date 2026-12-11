@@ -1970,6 +1970,7 @@ if (is_android) {
     deps = [
       ":base_java",
       ":camera_java",
+      ":generated_base_jni_java",
       ":generated_video_jni_java",
       ":hwcodecs_java",
       ":java_audio_device_module_java",

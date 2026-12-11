@@ -1132,15 +1132,15 @@ public class PeerConnection {
   // Older, non-standard implementation of getStats.
   @Deprecated
   public boolean getStats(StatsObserver observer, @Nullable MediaStreamTrack track) {
-    return callWithNative(
-        () -> {
-          if (track == null) {
-            return PeerConnectionJni.get().oldGetStats(this, observer, 0);
-          }
-          return track.lifecycleLock.callOrDefault(
-              nativeTrack -> PeerConnectionJni.get().oldGetStats(this, observer, nativeTrack),
-              false);
-        },
+    if (track == null) {
+      return callWithNative(() -> PeerConnectionJni.get().oldGetStats(this, observer, 0), false);
+    }
+    // The call blocks on the signaling thread, where track.dispose() may be waiting for the
+    // track's lock. Hold a reference to the track instead of its lock.
+    return track.lifecycleLock.callWithRefOrDefault(
+        nativeTrack ->
+            callWithNative(
+                () -> PeerConnectionJni.get().oldGetStats(this, observer, nativeTrack), false),
         false);
   }
 

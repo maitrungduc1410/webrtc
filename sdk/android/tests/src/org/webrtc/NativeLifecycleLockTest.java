@@ -14,6 +14,7 @@ import static com.google.common.truth.Truth.assertThat;
 import static org.junit.Assert.fail;
 
 import androidx.test.runner.AndroidJUnit4;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -23,6 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -33,10 +35,44 @@ import org.robolectric.annotation.Config;
 public class NativeLifecycleLockTest {
   private static final long FAKE_PTR = 0x12345678L;
   private NativeLifecycleLock lifecycleLock;
+  private final FakeJniCommonNatives jniCommonNatives = new FakeJniCommonNatives();
+
+  /** Counts the references that NativeLifecycleLock takes on FAKE_PTR. */
+  private static class FakeJniCommonNatives implements JniCommon.Natives {
+    final AtomicInteger refCount = new AtomicInteger(0);
+
+    @Override
+    public void addRef(long refCountedPointer) {
+      assertThat(refCountedPointer).isEqualTo(FAKE_PTR);
+      refCount.incrementAndGet();
+    }
+
+    @Override
+    public void releaseRef(long refCountedPointer) {
+      assertThat(refCountedPointer).isEqualTo(FAKE_PTR);
+      refCount.decrementAndGet();
+    }
+
+    @Override
+    public ByteBuffer allocateByteBuffer(int size) {
+      throw new UnsupportedOperationException();
+    }
+
+    @Override
+    public void freeByteBuffer(ByteBuffer buffer) {
+      throw new UnsupportedOperationException();
+    }
+  }
 
   @Before
   public void setUp() {
+    JniCommonJni.setInstanceForTesting(jniCommonNatives);
     lifecycleLock = new NativeLifecycleLock("TestClass", FAKE_PTR);
+  }
+
+  @After
+  public void tearDown() {
+    JniCommonJni.setInstanceForTesting(null);
   }
 
   @Test
@@ -68,6 +104,70 @@ public class NativeLifecycleLockTest {
     lifecycleLock.dispose(ptr -> {});
     assertThat(lifecycleLock.callOrDefault(() -> "alive", "default")).isEqualTo("default");
     assertThat(lifecycleLock.callOrDefault(ptr -> "alive", "default")).isEqualTo("default");
+  }
+
+  @Test
+  public void testCallWithRefOrDefaultHoldsReferenceDuringCall() {
+    String result =
+        lifecycleLock.callWithRefOrDefault(
+            ptr -> {
+              assertThat(ptr).isEqualTo(FAKE_PTR);
+              assertThat(jniCommonNatives.refCount.get()).isEqualTo(1);
+              return "success";
+            },
+            "default");
+    assertThat(result).isEqualTo("success");
+    assertThat(jniCommonNatives.refCount.get()).isEqualTo(0);
+  }
+
+  @Test
+  public void testCallWithRefOrDefaultReleasesReferenceOnException() {
+    try {
+      lifecycleLock.callWithRefOrDefault(
+          ptr -> {
+            throw new IllegalArgumentException();
+          },
+          "default");
+      fail("Expected IllegalArgumentException");
+    } catch (IllegalArgumentException e) {
+      // Expected.
+    }
+    assertThat(jniCommonNatives.refCount.get()).isEqualTo(0);
+  }
+
+  @Test
+  public void testCallWithRefOrDefaultReturnsDefaultAfterDispose() {
+    lifecycleLock.dispose(ptr -> {});
+    assertThat(lifecycleLock.callWithRefOrDefault(ptr -> "alive", "default")).isEqualTo("default");
+    assertThat(jniCommonNatives.refCount.get()).isEqualTo(0);
+  }
+
+  @Test
+  public void testDisposeDoesNotWaitForCallWithRef() throws Exception {
+    CountDownLatch callStarted = new CountDownLatch(1);
+    CountDownLatch allowCallToComplete = new CountDownLatch(1);
+    Thread caller =
+        new Thread(
+            () ->
+                lifecycleLock.callWithRefOrDefault(
+                    ptr -> {
+                      callStarted.countDown();
+                      ThreadUtils.awaitUninterruptibly(allowCallToComplete);
+                      return null;
+                    },
+                    null));
+    caller.start();
+    try {
+      assertThat(callStarted.await(5, TimeUnit.SECONDS)).isTrue();
+      lifecycleLock.dispose(ptr -> {});
+      assertThat(lifecycleLock.isDisposed()).isTrue();
+      // The call still holds its reference.
+      assertThat(jniCommonNatives.refCount.get()).isEqualTo(1);
+    } finally {
+      allowCallToComplete.countDown();
+    }
+    caller.join(5000);
+    assertThat(jniCommonNatives.refCount.get()).isEqualTo(0);
   }
 
   @Test

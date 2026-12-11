@@ -107,6 +107,32 @@ class NativeLifecycleLock {
     }
   }
 
+  /**
+   * Calls {@code callable} with a reference to the native object, which must implement
+   * webrtc::RefCountInterface. Unlike {@link #callOrDefault}, the lock is only held while taking
+   * the reference, so dispose() doesn't wait for the call. Use this for objects that are passed as
+   * arguments to a call that can block on a WebRTC thread.
+   */
+  @Nullable
+  <T> T callWithRefOrDefault(NativePointerCallable<T> callable, @Nullable T defaultValue) {
+    long ptr = callOrDefault(NativeLifecycleLock::addRef, 0L);
+    return ptr == 0 ? defaultValue : callAndRelease(ptr, callable);
+  }
+
+  private static long addRef(long ptr) {
+    JniCommon.nativeAddRef(ptr);
+    return ptr;
+  }
+
+  // Releases the reference that addRef() took, after calling `callable`.
+  private static <T> T callAndRelease(long ptr, NativePointerCallable<T> callable) {
+    try {
+      return callable.call(ptr);
+    } finally {
+      JniCommon.nativeReleaseRef(ptr);
+    }
+  }
+
   void run(NativeRunnable runnable) {
     lock.readLock().lock();
     try {

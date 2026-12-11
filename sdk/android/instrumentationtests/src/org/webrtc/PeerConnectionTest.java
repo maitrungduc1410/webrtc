@@ -18,6 +18,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 
+import android.os.SystemClock;
 import android.util.Base64;
 import androidx.test.InstrumentationRegistry;
 import androidx.test.filters.SmallTest;
@@ -366,6 +367,24 @@ public class PeerConnectionTest {
 
   @Test
   @SmallTest
+  public void testDisposeTrackInCallbackDuringLegacyGetStats() throws Exception {
+    PeerConnectionFactory factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
+    PeerConnection.RTCConfiguration config =
+        new PeerConnection.RTCConfiguration(Collections.emptyList());
+    PeerConnection pc = factory.createPeerConnection(config, new EmptyObserver());
+    assertNotNull(pc);
+    AudioSource source = factory.createAudioSource(new MediaConstraints());
+    AudioTrack track = factory.createAudioTrack("audio", source);
+    assertNotNull(pc.addTrack(track));
+
+    disposeOnSignalingThreadDuringCall(pc, () -> pc.getStats(reports -> {}, track), track::dispose);
+    pc.dispose();
+    source.dispose();
+    factory.dispose();
+  }
+
+  @Test
+  @SmallTest
   public void testDisposeInObserverCallback() throws Exception {
     PeerConnectionFactory factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
     PeerConnection.RTCConfiguration config =
@@ -459,6 +478,31 @@ public class PeerConnectionTest {
       // Waits for the teardown that the callback started.
       factory.dispose();
     }
+  }
+
+  /**
+   * Runs {@code blockingCall} on another thread while the signaling thread is busy in a callback.
+   * The callback gives the call time to reach its blocking call to the signaling thread before it
+   * runs {@code dispose}. Fails if either of them doesn't finish.
+   */
+  private static void disposeOnSignalingThreadDuringCall(
+      PeerConnection pc, Runnable blockingCall, Runnable dispose) throws InterruptedException {
+    CountDownLatch disposed = new CountDownLatch(1);
+    Thread caller = new Thread(blockingCall);
+    pc.createOffer(
+        new FailingSdpObserver() {
+          @Override
+          public void onCreateSuccess(SessionDescription sdp) {
+            caller.start();
+            SystemClock.sleep(100);
+            dispose.run();
+            disposed.countDown();
+          }
+        },
+        new MediaConstraints());
+    assertTrue(disposed.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+    caller.join(TIMEOUT_SECONDS * 1000);
+    assertFalse(caller.isAlive());
   }
 
   /** Creates a TLS server socket on 127.0.0.1 that uses a new self-signed certificate. */
