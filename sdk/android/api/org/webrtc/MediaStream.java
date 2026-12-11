@@ -32,7 +32,7 @@ public class MediaStream {
   public boolean addTrack(AudioTrack track) {
     return lifecycleLock.call(
         nativeStream ->
-            track.lifecycleLock.call(
+            track.lifecycleLock.callWithRef(
                 nativeTrack -> {
                   if (MediaStreamJni.get().addAudioTrackToNativeStream(nativeStream, nativeTrack)) {
                     audioTracks.add(track);
@@ -45,7 +45,7 @@ public class MediaStream {
   public boolean addTrack(VideoTrack track) {
     return lifecycleLock.call(
         nativeStream ->
-            track.lifecycleLock.call(
+            track.lifecycleLock.callWithRef(
                 nativeTrack -> {
                   if (MediaStreamJni.get().addVideoTrackToNativeStream(nativeStream, nativeTrack)) {
                     videoTracks.add(track);
@@ -61,7 +61,7 @@ public class MediaStream {
   public boolean addPreservedTrack(VideoTrack track) {
     return lifecycleLock.call(
         nativeStream ->
-            track.lifecycleLock.call(
+            track.lifecycleLock.callWithRef(
                 nativeTrack -> {
                   if (MediaStreamJni.get().addVideoTrackToNativeStream(nativeStream, nativeTrack)) {
                     preservedVideoTracks.add(track);
@@ -75,7 +75,7 @@ public class MediaStream {
     return lifecycleLock.callOrDefault(
         nativeStream -> {
           audioTracks.remove(track);
-          return track.lifecycleLock.callOrDefault(
+          return track.lifecycleLock.callWithRefOrDefault(
               nativeTrack -> MediaStreamJni.get().removeAudioTrack(nativeStream, nativeTrack),
               false);
         },
@@ -87,7 +87,7 @@ public class MediaStream {
         nativeStream -> {
           videoTracks.remove(track);
           preservedVideoTracks.remove(track);
-          return track.lifecycleLock.callOrDefault(
+          return track.lifecycleLock.callWithRefOrDefault(
               nativeTrack -> MediaStreamJni.get().removeVideoTrack(nativeStream, nativeTrack),
               false);
         },

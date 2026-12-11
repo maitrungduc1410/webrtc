@@ -21,6 +21,10 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * Thread-safe lifecycle lock for WebRTC native object wrappers. Guards native pointer access with a
  * read-lock and destruction with a write-lock, preventing Use-After-Free race conditions between
  * JNI method calls and dispose().
+ *
+ * <p>A call that can block on a WebRTC thread must not hold the lock of another object that it
+ * passes to the native code, since that object may be disposed on the blocked thread. Use {@link
+ * #callWithRef} and its variants for such arguments, which hold a native reference instead.
  */
 class NativeLifecycleLock {
   public interface NativeCallable<T> {
@@ -109,14 +113,41 @@ class NativeLifecycleLock {
 
   /**
    * Calls {@code callable} with a reference to the native object, which must implement
-   * webrtc::RefCountInterface. Unlike {@link #callOrDefault}, the lock is only held while taking
-   * the reference, so dispose() doesn't wait for the call. Use this for objects that are passed as
+   * webrtc::RefCountInterface. Unlike {@link #call}, the lock is only held while taking the
+   * reference, so dispose() doesn't wait for the call. Use this for objects that are passed as
    * arguments to a call that can block on a WebRTC thread.
+   *
+   * @throws IllegalStateException if the object has been disposed.
+   */
+  <T> T callWithRef(NativePointerCallable<T> callable) {
+    return callAndRelease(call(NativeLifecycleLock::addRef), callable);
+  }
+
+  /**
+   * Like {@link #callWithRef}, but returns {@code defaultValue} if the object has been disposed.
    */
   @Nullable
   <T> T callWithRefOrDefault(NativePointerCallable<T> callable, @Nullable T defaultValue) {
     long ptr = callOrDefault(NativeLifecycleLock::addRef, 0L);
     return ptr == 0 ? defaultValue : callAndRelease(ptr, callable);
+  }
+
+  /**
+   * Like {@link #callWithRef}, but returns false without running {@code runnable} if the object has
+   * been disposed.
+   */
+  boolean runWithRefIfAlive(NativePointerRunnable runnable) {
+    long ptr = callOrDefault(NativeLifecycleLock::addRef, 0L);
+    if (ptr == 0) {
+      return false;
+    }
+    callAndRelease(
+        ptr,
+        p -> {
+          runnable.run(p);
+          return null;
+        });
+    return true;
   }
 
   private static long addRef(long ptr) {

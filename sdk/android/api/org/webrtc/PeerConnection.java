@@ -1028,7 +1028,7 @@ public class PeerConnection {
     }
     return lifecycleLock.call(
         () ->
-            track.lifecycleLock.call(
+            track.lifecycleLock.callWithRef(
                 nativeTrack -> {
                   RtpSender newSender =
                       PeerConnectionJni.get().addTrack(this, nativeTrack, streamIds);
@@ -1051,7 +1051,7 @@ public class PeerConnection {
     }
     return callWithNative(
         () ->
-            sender.lifecycleLock.callOrDefault(
+            sender.lifecycleLock.callWithRefOrDefault(
                 nativeSender -> PeerConnectionJni.get().removeTrack(this, nativeSender), false),
         false);
   }
@@ -1094,7 +1094,7 @@ public class PeerConnection {
         (init == null) ? new RtpTransceiver.RtpTransceiverInit() : init;
     return lifecycleLock.call(
         () ->
-            track.lifecycleLock.call(
+            track.lifecycleLock.callWithRef(
                 nativeTrack -> {
                   RtpTransceiver newTransceiver =
                       PeerConnectionJni.get().addTransceiverWithTrack(this, nativeTrack, initCopy);
@@ -1159,7 +1159,7 @@ public class PeerConnection {
   public void getStats(RtpSender sender, RTCStatsCollectorCallback callback) {
     runWithNative(
         () ->
-            sender.lifecycleLock.runIfAlive(
+            sender.lifecycleLock.runWithRefIfAlive(
                 nativeSender ->
                     PeerConnectionJni.get().newGetStatsSender(this, nativeSender, callback)));
   }
@@ -1171,7 +1171,7 @@ public class PeerConnection {
   public void getStats(RtpReceiver receiver, RTCStatsCollectorCallback callback) {
     runWithNative(
         () ->
-            receiver.lifecycleLock.runIfAlive(
+            receiver.lifecycleLock.runWithRefIfAlive(
                 nativeReceiver ->
                     PeerConnectionJni.get().newGetStatsReceiver(this, nativeReceiver, callback)));
   }

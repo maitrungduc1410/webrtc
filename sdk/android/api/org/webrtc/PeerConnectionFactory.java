@@ -463,7 +463,7 @@ public class PeerConnectionFactory {
   public VideoTrack createVideoTrack(String id, VideoSource source) {
     return lifecycleLock.call(
         factory ->
-            source.lifecycleLock.call(
+            source.lifecycleLock.callWithRef(
                 nativeSource ->
                     new VideoTrack(
                         PeerConnectionFactoryJni.get()
@@ -479,7 +479,7 @@ public class PeerConnectionFactory {
   public AudioTrack createAudioTrack(String id, AudioSource source) {
     return lifecycleLock.call(
         factory ->
-            source.lifecycleLock.call(
+            source.lifecycleLock.callWithRef(
                 nativeSource ->
                     new AudioTrack(
                         PeerConnectionFactoryJni.get()

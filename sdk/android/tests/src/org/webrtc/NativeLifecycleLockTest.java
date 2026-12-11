@@ -171,6 +171,56 @@ public class NativeLifecycleLockTest {
   }
 
   @Test
+  public void testCallWithRefHoldsReferenceDuringCall() {
+    String result =
+        lifecycleLock.callWithRef(
+            ptr -> {
+              assertThat(ptr).isEqualTo(FAKE_PTR);
+              assertThat(jniCommonNatives.refCount.get()).isEqualTo(1);
+              return "success";
+            });
+    assertThat(result).isEqualTo("success");
+    assertThat(jniCommonNatives.refCount.get()).isEqualTo(0);
+  }
+
+  @Test
+  public void testCallWithRefAfterDisposeThrowsIllegalStateException() {
+    lifecycleLock.dispose(ptr -> {});
+    try {
+      lifecycleLock.callWithRef(ptr -> "failed");
+      fail("Expected IllegalStateException");
+    } catch (IllegalStateException e) {
+      // Expected.
+    }
+    assertThat(jniCommonNatives.refCount.get()).isEqualTo(0);
+  }
+
+  @Test
+  public void testRunWithRefIfAliveHoldsReferenceDuringCall() {
+    AtomicLong seenPtr = new AtomicLong(0);
+    AtomicInteger refCountDuringCall = new AtomicInteger(0);
+    assertThat(
+            lifecycleLock.runWithRefIfAlive(
+                ptr -> {
+                  seenPtr.set(ptr);
+                  refCountDuringCall.set(jniCommonNatives.refCount.get());
+                }))
+        .isTrue();
+    assertThat(seenPtr.get()).isEqualTo(FAKE_PTR);
+    assertThat(refCountDuringCall.get()).isEqualTo(1);
+    assertThat(jniCommonNatives.refCount.get()).isEqualTo(0);
+  }
+
+  @Test
+  public void testRunWithRefIfAliveReturnsFalseAfterDispose() {
+    lifecycleLock.dispose(ptr -> {});
+    AtomicBoolean executed = new AtomicBoolean(false);
+    assertThat(lifecycleLock.runWithRefIfAlive(ptr -> executed.set(true))).isFalse();
+    assertThat(executed.get()).isFalse();
+    assertThat(jniCommonNatives.refCount.get()).isEqualTo(0);
+  }
+
+  @Test
   public void testRunWithPointerExecutes() {
     AtomicLong seenPtr = new AtomicLong(0);
     lifecycleLock.run(seenPtr::set);

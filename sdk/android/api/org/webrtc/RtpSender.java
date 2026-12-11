@@ -56,7 +56,7 @@ public class RtpSender {
           boolean success =
               (track == null)
                   ? RtpSenderJni.get().setTrack(sender, 0)
-                  : track.lifecycleLock.callOrDefault(
+                  : track.lifecycleLock.callWithRefOrDefault(
                       nativeTrack -> RtpSenderJni.get().setTrack(sender, nativeTrack), false);
           if (!success) {
             return false;

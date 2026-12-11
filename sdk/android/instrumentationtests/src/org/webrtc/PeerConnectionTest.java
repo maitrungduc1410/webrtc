@@ -385,6 +385,28 @@ public class PeerConnectionTest {
 
   @Test
   @SmallTest
+  public void testDisposeTrackInCallbackDuringSetTrack() throws Exception {
+    PeerConnectionFactory factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
+    PeerConnection.RTCConfiguration config =
+        new PeerConnection.RTCConfiguration(Collections.emptyList());
+    PeerConnection pc = factory.createPeerConnection(config, new EmptyObserver());
+    assertNotNull(pc);
+    AudioSource source = factory.createAudioSource(new MediaConstraints());
+    AudioTrack track = factory.createAudioTrack("audio", source);
+    RtpSender sender = pc.addTrack(track);
+    assertNotNull(sender);
+    AudioTrack newTrack = factory.createAudioTrack("audio2", source);
+
+    disposeOnSignalingThreadDuringCall(
+        pc, () -> sender.setTrack(newTrack, /* takeOwnership= */ false), newTrack::dispose);
+    track.dispose();
+    pc.dispose();
+    source.dispose();
+    factory.dispose();
+  }
+
+  @Test
+  @SmallTest
   public void testDisposeInObserverCallback() throws Exception {
     PeerConnectionFactory factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
     PeerConnection.RTCConfiguration config =
