@@ -48,7 +48,8 @@ const wchar_t kDwmapiLibraryName[] = L"dwmapi.dll";
 }  // namespace
 
 ScreenCapturerWinGdi::ScreenCapturerWinGdi(const DesktopCaptureOptions& options)
-    : clock_(options.clock()) {
+    : clock_(options.clock()),
+      stop_on_display_change_(options.stop_on_display_change()) {
   if (options.disable_effects()) {
     // Load dwmapi.dll dynamically since it is not available on XP.
     if (!dwmapi_library_)
@@ -84,6 +85,16 @@ void ScreenCapturerWinGdi::CaptureFrame() {
   TRACE_EVENT0("webrtc", "ScreenCapturerWinGdi::CaptureFrame");
   Timestamp capture_start_time = clock_.CurrentTime();
 
+  // End the capture if the selected screen is not what it was when it was
+  // selected: its output shows another monitor or none, or a display was added
+  // or removed, see ScreenIdentity.
+  if (stop_on_display_change_ && current_identity_.has_value() &&
+      GetScreenIdentity(current_screen_id_) != current_identity_) {
+    RTC_LOG(LS_WARNING) << "The selected screen has changed.";
+    callback_->OnCaptureResult(Result::ERROR_PERMANENT, nullptr);
+    return;
+  }
+
   queue_.MoveToNextFrame();
   if (queue_.current_frame() && queue_.current_frame()->IsShared()) {
     RTC_DLOG(LS_WARNING) << "Overwriting frame that is still shared.";
@@ -118,18 +129,18 @@ bool ScreenCapturerWinGdi::GetSourceList(SourceList* sources) {
 }
 
 bool ScreenCapturerWinGdi::SelectSource(SourceId id) {
-  std::wstring device_key;
-  bool valid = IsScreenValid(id, &device_key);
-  if (valid) {
+  if (id == kFullDesktopScreenId) {
     current_screen_id_ = id;
-    current_device_key_ = device_key;
-  } else {
-    // Select no screen, so that no frame is delivered until a source is
-    // selected successfully: GetScreenRect() has no rect for this id.
-    current_screen_id_ = kInvalidScreenId;
-    current_device_key_ = std::nullopt;
+    current_identity_.reset();
+    return true;
   }
-  return valid;
+
+  current_identity_ = GetScreenIdentity(id);
+  // Without an identity no screen is selected, so that no frame is delivered
+  // until a source is selected successfully: GetScreenRect() has no rect for
+  // kInvalidScreenId.
+  current_screen_id_ = current_identity_.has_value() ? id : kInvalidScreenId;
+  return current_identity_.has_value();
 }
 
 void ScreenCapturerWinGdi::Start(Callback* callback) {
@@ -200,8 +211,12 @@ void ScreenCapturerWinGdi::PrepareCaptureResources() {
 }
 
 bool ScreenCapturerWinGdi::CaptureImage() {
-  DesktopRect screen_rect =
-      GetScreenRect(current_screen_id_, current_device_key_);
+  const DesktopRect desktop_rect = GetFullscreenRect();
+  const std::optional<std::wstring> device_key =
+      !stop_on_display_change_ && current_identity_.has_value()
+          ? std::make_optional(current_identity_->device_key)
+          : std::nullopt;
+  DesktopRect screen_rect = GetScreenRect(current_screen_id_, device_key);
   if (screen_rect.is_empty()) {
     RTC_LOG(LS_WARNING) << "Failed to get screen rect.";
     return false;
@@ -225,7 +240,7 @@ bool ScreenCapturerWinGdi::CaptureImage() {
     queue_.ReplaceCurrentFrame(SharedDesktopFrame::Wrap(std::move(buffer)));
   }
   queue_.current_frame()->set_top_left(
-      screen_rect.top_left().subtract(GetFullscreenRect().top_left()));
+      screen_rect.top_left().subtract(desktop_rect.top_left()));
 
   // Select the target bitmap into the memory dc and copy the rect from desktop
   // to memory.
@@ -247,6 +262,16 @@ bool ScreenCapturerWinGdi::CaptureImage() {
   // Select back the previously selected object to that the device contect
   // could be destroyed independently of the bitmap if needed.
   SelectObject(memory_dc_, previous_object);
+
+  // The display configuration can change after the screen was checked in
+  // CaptureFrame(), and the copied rect then shows something else. Drop the
+  // frame if the rect of the desktop changed in the meantime. The check in
+  // CaptureFrame() ends the capture with the next frame if the screen changed.
+  if (stop_on_display_change_ && result &&
+      !GetFullscreenRect().equals(desktop_rect)) {
+    RTC_LOG(LS_INFO) << "The desktop changed during the capture.";
+    return false;
+  }
 
   return result;
 }

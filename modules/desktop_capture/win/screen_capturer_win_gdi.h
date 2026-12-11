@@ -16,7 +16,6 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
-#include <string>
 
 #include "modules/desktop_capture/desktop_capture_types.h"
 #include "modules/desktop_capture/desktop_capturer.h"
@@ -25,6 +24,7 @@
 #include "modules/desktop_capture/shared_memory.h"
 #include "modules/desktop_capture/win/display_configuration_monitor.h"
 #include "modules/desktop_capture/win/scoped_thread_desktop.h"
+#include "modules/desktop_capture/win/screen_capture_utils.h"
 #include "system_wrappers/include/clock.h"
 
 namespace webrtc {
@@ -66,8 +66,12 @@ class ScreenCapturerWinGdi : public DesktopCapturer {
 
   Callback* callback_ = nullptr;
   std::unique_ptr<SharedMemoryFactory> shared_memory_factory_;
+  // The selected screen and what identified it when it was selected. Without
+  // an identity, the id says what is captured: the whole desktop for
+  // kFullDesktopScreenId, and nothing for kInvalidScreenId, which is set when
+  // SelectSource() fails.
   SourceId current_screen_id_ = kFullDesktopScreenId;
-  std::optional<std::wstring> current_device_key_;
+  std::optional<ScreenIdentity> current_identity_;
 
   ScopedThreadDesktop desktop_;
 
@@ -83,6 +87,7 @@ class ScreenCapturerWinGdi : public DesktopCapturer {
   HMODULE dwmapi_library_ = NULL;
   DwmEnableCompositionFunc composition_func_ = nullptr;
   Clock& clock_;
+  const bool stop_on_display_change_;
 };
 
 }  // namespace webrtc
