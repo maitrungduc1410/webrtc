@@ -105,12 +105,6 @@ void AudioEgress::StopSend() {
 void AudioEgress::SetEncoderQueueSending(bool sending) {
   encoder_queue_->PostTask([this, sending] {
     RTC_DCHECK_RUN_ON(&encoder_queue_checker_);
-    if (!sending) {
-      if (encoder_context_.sending_) {
-        audio_coding_->Reset();
-      }
-      input_audio_level_.ResetLevelFullRange();
-    }
     encoder_context_.sending_ = sending;
   });
 }
