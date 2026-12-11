@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -32,6 +33,7 @@
 #include "modules/desktop_capture/win/screen_capture_utils.h"
 #include "rtc_base/checks.h"
 #include "rtc_base/logging.h"
+#include "rtc_base/string_utils.h"
 #include "rtc_base/time_utils.h"
 #include "rtc_base/trace_event.h"
 #include "system_wrappers/include/metrics.h"
@@ -168,6 +170,34 @@ void ScreenCapturerWinDirectx::CaptureFrame() {
   }
 
   using DuplicateResult = DxgiDuplicatorController::Result;
+  // End the capture if stop_on_display_change() is enabled and the selected
+  // screen is not what it was when it was selected: its output shows another
+  // monitor or none, a display was added or removed (see ScreenIdentity), or
+  // the DXGI output at current_screen_id_ no longer has the same device name
+  // (e.g. after a primary display change or controller reinitialization).
+  // Checked after duplication so a change during reinitialization cannot
+  // deliver a frame from another monitor.
+  if (options_.stop_on_display_change() && current_identity_.has_value()) {
+    if (GetScreenIdentity(current_gdi_screen_id_) != current_identity_) {
+      RTC_LOG(LS_WARNING) << "The selected screen has changed.";
+      callback_->OnCaptureResult(Result::ERROR_PERMANENT, nullptr);
+      return;
+    }
+    if (result == DuplicateResult::SUCCEEDED) {
+      std::vector<std::string> device_names;
+      if (!controller_->GetDeviceNames(&device_names)) {
+        RTC_LOG(LS_WARNING) << "Failed to verify DXGI output device name.";
+        callback_->OnCaptureResult(Result::ERROR_TEMPORARY, nullptr);
+        return;
+      }
+      if (static_cast<size_t>(current_screen_id_) >= device_names.size() ||
+          device_names[current_screen_id_] != current_device_name_) {
+        RTC_LOG(LS_WARNING) << "Selected DXGI output has changed.";
+        callback_->OnCaptureResult(Result::ERROR_PERMANENT, nullptr);
+        return;
+      }
+    }
+  }
   if (result != DuplicateResult::SUCCEEDED) {
     RTC_LOG(LS_ERROR) << "DxgiDuplicatorController failed to capture desktop, "
                          "error code "
@@ -241,24 +271,39 @@ bool ScreenCapturerWinDirectx::GetSourceList(SourceList* sources) {
 bool ScreenCapturerWinDirectx::SelectSource(SourceId id) {
   if (id == kFullDesktopScreenId) {
     current_screen_id_ = id;
+    current_gdi_screen_id_ = kInvalidScreenId;
+    current_identity_.reset();
+    current_device_name_.clear();
     return true;
   }
 
   // Select no screen on failure, so that no frame is delivered until a source
   // is selected successfully.
   current_screen_id_ = kInvalidScreenId;
+  current_gdi_screen_id_ = kInvalidScreenId;
+  current_identity_.reset();
+  current_device_name_.clear();
 
+  std::optional<ScreenIdentity> identity = GetScreenIdentity(id);
+  if (!identity.has_value()) {
+    return false;
+  }
+
+  std::string device_name = ToUtf8(identity->device_name);
   std::vector<std::string> device_names;
   if (!controller_->GetDeviceNames(&device_names)) {
     return false;
   }
-
-  int index = GetIndexFromScreenId(id, device_names);
-  if (index == -1) {
+  const auto it =
+      std::find(device_names.begin(), device_names.end(), device_name);
+  if (it == device_names.end()) {
     return false;
   }
 
-  current_screen_id_ = index;
+  current_screen_id_ = static_cast<SourceId>(it - device_names.begin());
+  current_gdi_screen_id_ = id;
+  current_identity_ = std::move(identity);
+  current_device_name_ = std::move(device_name);
   return true;
 }
 

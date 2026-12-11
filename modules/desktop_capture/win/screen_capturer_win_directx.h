@@ -12,6 +12,7 @@
 #define MODULES_DESKTOP_CAPTURE_WIN_SCREEN_CAPTURER_WIN_DIRECTX_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -24,6 +25,7 @@
 #include "modules/desktop_capture/shared_memory.h"
 #include "modules/desktop_capture/win/dxgi_duplicator_controller.h"
 #include "modules/desktop_capture/win/dxgi_frame.h"
+#include "modules/desktop_capture/win/screen_capture_utils.h"
 #include "rtc_base/system/rtc_export.h"
 
 namespace webrtc {
@@ -100,7 +102,15 @@ class RTC_EXPORT ScreenCapturerWinDirectx : public DesktopCapturer {
       frame_queue_map_;
   std::unique_ptr<SharedMemoryFactory> shared_memory_factory_;
   Callback* callback_ = nullptr;
+  // Index of the selected DXGI output, kFullDesktopScreenId for the whole
+  // desktop, or kInvalidScreenId when SelectSource() failed.
   SourceId current_screen_id_ = kFullDesktopScreenId;
+  // When a single screen is selected (current_screen_id_ >= 0), its GDI screen
+  // id (as passed to SelectSource()), its identity at selection time, and its
+  // utf8 device name in DxgiDuplicatorController.
+  SourceId current_gdi_screen_id_ = kInvalidScreenId;
+  std::optional<ScreenIdentity> current_identity_;
+  std::string current_device_name_;
 };
 
 }  // namespace webrtc
