@@ -5,6 +5,11 @@ ClusterFuzz upload bot to bundle $corpus_dir and upload it.
 The format is simple: one file per test case. Specific notes are
 included below.
 
+Some corpora also contain seeds from generators which build valid
+messages and then contradict one length, count or padding field,
+following the ZForge approach of Project Zero:
+  https://projectzero.google/2026/12/ubiquitous-binary-zlib.html
+
 ### SDP ###
 This corpus was initially assembled manually from the following
 sources:
@@ -25,10 +30,9 @@ with a crash that it found relatively quickly.
 This corpus was initially assembled from the unittests. RTCP was
 minimised first.
 
-There is also rt(c?)p-corpus-with-extra-byte, in which each sample is
-prefixed by the byte 0xff. Some of the rtp fuzzers need to decide
-which header extensions to enable, and the first byte of the fuzz data
-is used for this.
+The RTP fuzzer reads a 4-byte little-endian mask of the header
+extensions to register before the packet, so each sample in
+rtp-corpus starts with it.
 
 
 ### SCTP ###
