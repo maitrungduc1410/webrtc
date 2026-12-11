@@ -171,23 +171,6 @@ std::optional<ScreenIdentity> GetScreenIdentity(
   return identity;
 }
 
-bool IsScreenValid(const DesktopCapturer::SourceId screen,
-                   std::wstring* device_key) {
-  if (screen == kFullDesktopScreenId) {
-    *device_key = L"";
-    return true;
-  }
-
-  DISPLAY_DEVICEW device;
-  device.cb = sizeof(device);
-  BOOL enum_result = EnumDisplayDevicesW(NULL, screen, &device, 0);
-  if (enum_result) {
-    *device_key = device.DeviceKey;
-  }
-
-  return !!enum_result;
-}
-
 DesktopRect GetFullscreenRect() {
   return DesktopRect::MakeXYWH(GetSystemMetrics(SM_XVIRTUALSCREEN),
                                GetSystemMetrics(SM_YVIRTUALSCREEN),
@@ -235,10 +218,10 @@ DesktopRect GetScreenRect(const DesktopCapturer::SourceId screen,
     return DesktopRect();
   }
 
-  // Verifies the device index still maps to the same display device, to make
-  // sure we are capturing the same device when devices are added or removed.
+  // Verifies the device index still maps to the same display device.
   // DeviceKey is documented as reserved, but it actually contains the registry
-  // key for the device and is unique for each monitor, while DeviceID is not.
+  // key for the device. It is unique for each output of a display adapter, and
+  // stays the same when the output shows another monitor.
   if (device_key.has_value() && *device_key != device.DeviceKey) {
     return DesktopRect();
   }

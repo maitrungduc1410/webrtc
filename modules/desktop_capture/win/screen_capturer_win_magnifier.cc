@@ -53,7 +53,8 @@ static wchar_t kMagnifierWindowName[] = L"MagnifierWindow";
 
 ScreenCapturerWinMagnifier::ScreenCapturerWinMagnifier(
     const DesktopCaptureOptions& options)
-    : clock_(options.clock()) {}
+    : clock_(options.clock()),
+      stop_on_display_change_(options.stop_on_display_change()) {}
 ScreenCapturerWinMagnifier::~ScreenCapturerWinMagnifier() {
   // DestroyWindow must be called before MagUninitialize. magnifier_window_ is
   // destroyed automatically when host_window_ is destroyed.
@@ -111,7 +112,20 @@ void ScreenCapturerWinMagnifier::CaptureFrame() {
     desktop_.SetThreadDesktop(input_desktop.release());
   }
 
-  DesktopRect rect = GetScreenRect(current_screen_id_, current_device_key_);
+  // End the capture if the selected screen is not what it was when it was
+  // selected, see ScreenIdentity.
+  if (stop_on_display_change_ && current_identity_.has_value() &&
+      GetScreenIdentity(current_screen_id_) != current_identity_) {
+    RTC_LOG_F(LS_WARNING) << "The selected screen has changed.";
+    callback_->OnCaptureResult(Result::ERROR_PERMANENT, nullptr);
+    return;
+  }
+
+  const std::optional<std::wstring> device_key =
+      !stop_on_display_change_ && current_identity_.has_value()
+          ? std::make_optional(current_identity_->device_key)
+          : std::nullopt;
+  DesktopRect rect = GetScreenRect(current_screen_id_, device_key);
   if (rect.is_empty()) {
     // No screen is selected, or the selected screen is not available.
     RTC_LOG_F(LS_WARNING) << "Failed to get screen rect.";
@@ -148,18 +162,18 @@ bool ScreenCapturerWinMagnifier::GetSourceList(SourceList* sources) {
 }
 
 bool ScreenCapturerWinMagnifier::SelectSource(SourceId id) {
-  std::wstring device_key;
-  bool valid = IsScreenValid(id, &device_key);
-  if (valid) {
+  if (id == kFullDesktopScreenId) {
     current_screen_id_ = id;
-    current_device_key_ = device_key;
-  } else {
-    // Select no screen, so that no frame is delivered until a source is
-    // selected successfully: GetScreenRect() has no rect for this id.
-    current_screen_id_ = kInvalidScreenId;
-    current_device_key_ = std::nullopt;
+    current_identity_.reset();
+    return true;
   }
-  return valid;
+
+  current_identity_ = GetScreenIdentity(id);
+  // Without an identity no screen is selected, so that no frame is delivered
+  // until a source is selected successfully: GetScreenRect() has no rect for
+  // kInvalidScreenId.
+  current_screen_id_ = current_identity_.has_value() ? id : kInvalidScreenId;
+  return current_identity_.has_value();
 }
 
 void ScreenCapturerWinMagnifier::SetExcludedWindow(WindowId excluded_window) {

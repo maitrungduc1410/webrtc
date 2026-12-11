@@ -90,14 +90,6 @@ struct ScreenIdentity {
 std::optional<ScreenIdentity> GetScreenIdentity(
     DesktopCapturer::SourceId screen);
 
-// Returns true if `screen` is a valid screen. The screen device key is
-// returned through `device_key` if the screen is valid. The device key can be
-// used in GetScreenRect to verify the screen matches the previously obtained
-// id. It calls the EnumDisplayDevices API to check if the screen is valid but
-// EnumDisplayDevices is quite slow so the caller of this function should
-// be aware of the performance impact.
-bool IsScreenValid(DesktopCapturer::SourceId screen, std::wstring* device_key);
-
 // Get the rect of the entire system in system coordinate system. I.e. the
 // primary monitor always starts from (0, 0).
 DesktopRect GetFullscreenRect();
@@ -107,6 +99,9 @@ DesktopRect GetFullscreenRect();
 // match `device_key`, or the screen does not exist, or any error happens,
 // an empty rect is returned. That is also the case for kInvalidScreenId, which
 // a capturer selects to capture nothing.
+// `device_key` is the DISPLAY_DEVICE.DeviceKey of the output. It does not tell
+// which monitor the output shows, so it cannot be used to make sure that the
+// same screen is captured; ScreenIdentity is for that.
 RTC_EXPORT DesktopRect
 GetScreenRect(DesktopCapturer::SourceId screen,
               const std::optional<std::wstring>& device_key);

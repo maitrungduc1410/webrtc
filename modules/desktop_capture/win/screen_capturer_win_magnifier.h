@@ -19,7 +19,6 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
-#include <string>
 
 #include "modules/desktop_capture/desktop_capture_types.h"
 #include "modules/desktop_capture/desktop_capturer.h"
@@ -28,6 +27,7 @@
 #include "modules/desktop_capture/shared_desktop_frame.h"
 #include "modules/desktop_capture/shared_memory.h"
 #include "modules/desktop_capture/win/scoped_thread_desktop.h"
+#include "modules/desktop_capture/win/screen_capture_utils.h"
 #include "system_wrappers/include/clock.h"
 
 namespace webrtc {
@@ -110,8 +110,12 @@ class ScreenCapturerWinMagnifier : public DesktopCapturer {
 
   Callback* callback_ = nullptr;
   std::unique_ptr<SharedMemoryFactory> shared_memory_factory_;
+  // The selected screen and what identified it when it was selected. Without
+  // an identity, the id says what is captured: the whole desktop for
+  // kFullDesktopScreenId, and nothing for kInvalidScreenId, which is set when
+  // SelectSource() fails.
   ScreenId current_screen_id_ = kFullDesktopScreenId;
-  std::optional<std::wstring> current_device_key_;
+  std::optional<ScreenIdentity> current_identity_;
   HWND excluded_window_ = NULL;
 
   // Queue of the frames buffers.
@@ -141,6 +145,7 @@ class ScreenCapturerWinMagnifier : public DesktopCapturer {
   // successfully. Reset at the beginning of each CaptureImage call.
   bool magnifier_capture_succeeded_ = true;
   Clock& clock_;
+  const bool stop_on_display_change_;
 };
 
 }  // namespace webrtc
