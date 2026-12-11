@@ -1037,6 +1037,7 @@ void CreateSendSideBweSimulationGraph(const ParsedRtcEventLog& parsed_log,
   SimulatedClock clock(0);
   BitrateObserver observer;
   TransportFeedbackAdapter transport_feedback;
+  RtpSequenceNumberUnwrapper transport_seq_num_unwrapper;
   auto factory = GoogCcNetworkControllerFactory();
   TimeDelta process_interval = factory.GetProcessInterval();
   // TODO(holmer): Log the call config and use that here instead.
@@ -1100,10 +1101,12 @@ void CreateSendSideBweSimulationGraph(const ParsedRtcEventLog& parsed_log,
     if (clock.TimeInMicroseconds() >= NextRtpTime()) {
       RTC_DCHECK_EQ(clock.TimeInMicroseconds(), NextRtpTime());
       const RtpPacketType& rtp_packet = *rtp_iterator->second;
+      std::optional<int64_t> transport_seq_num;
       if (rtp_packet.rtp.header.extension.hasTransportSequenceNumber) {
-        RtpPacketToSend send_packet(/*extensions=*/nullptr);
-        send_packet.set_transport_sequence_number(
+        transport_seq_num = transport_seq_num_unwrapper.Unwrap(
             rtp_packet.rtp.header.extension.transportSequenceNumber);
+        RtpPacketToSend send_packet(/*extensions=*/nullptr);
+        send_packet.set_transport_sequence_number(*transport_seq_num);
         send_packet.SetSsrc(rtp_packet.rtp.header.ssrc);
         send_packet.SetSequenceNumber(rtp_packet.rtp.header.sequenceNumber);
         send_packet.SetPayloadSize(rtp_packet.rtp.total_length -
@@ -1129,9 +1132,8 @@ void CreateSendSideBweSimulationGraph(const ParsedRtcEventLog& parsed_log,
       sent_packet.send_time_ms = rtp_packet.rtp.log_time_ms();
       sent_packet.info.included_in_allocation = true;
       sent_packet.info.packet_size_bytes = rtp_packet.rtp.total_length;
-      if (rtp_packet.rtp.header.extension.hasTransportSequenceNumber) {
-        sent_packet.packet_id =
-            rtp_packet.rtp.header.extension.transportSequenceNumber;
+      if (transport_seq_num.has_value()) {
+        sent_packet.packet_id = *transport_seq_num;
         sent_packet.info.included_in_feedback = true;
       }
       auto sent_msg = transport_feedback.ProcessSentPacket(sent_packet);

@@ -53,8 +53,10 @@ void LogScreamSimulation::OnPacketSent(const LoggedPacketInfo& packet) {
 
   RtpPacketToSend send_packet(/*extensions=*/nullptr);
 
-  int64_t packet_id = packet.has_transport_seq_no ? packet.transport_seq_no
-                                                  : next_ccfb_packet_id_++;
+  int64_t packet_id =
+      packet.has_transport_seq_no
+          ? transport_seq_num_unwrapper_.Unwrap(packet.transport_seq_no)
+          : next_ccfb_packet_id_++;
   send_packet.set_transport_sequence_number(packet_id);
   send_packet.SetSsrc(packet.ssrc);
   send_packet.SetSequenceNumber(packet.stream_seq_no);

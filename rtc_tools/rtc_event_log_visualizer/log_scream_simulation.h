@@ -29,6 +29,7 @@
 #include "modules/congestion_controller/scream/scream_v2.h"
 #include "modules/congestion_controller/scream/scream_v2_parameters.h"
 #include "rtc_base/bitrate_tracker.h"
+#include "rtc_base/numerics/sequence_number_unwrapper.h"
 
 namespace webrtc {
 
@@ -105,6 +106,7 @@ class LogScreamSimulation {
   Timestamp current_time_ = Timestamp::MinusInfinity();
   Timestamp last_process_ = Timestamp::MinusInfinity();
   Timestamp last_log_state_time_ = Timestamp::MinusInfinity();
+  RtpSequenceNumberUnwrapper transport_seq_num_unwrapper_;
   TransportFeedbackAdapter transport_feedback_;
   BitrateTracker send_rate_tracker_;
   State::SendWindowUsage send_window_usage_ = State::kBelowRefWindow;

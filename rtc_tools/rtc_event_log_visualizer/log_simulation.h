@@ -27,6 +27,7 @@
 #include "logging/rtc_event_log/rtc_event_log_parser.h"
 #include "modules/congestion_controller/rtp/transport_feedback_adapter.h"
 #include "modules/rtp_rtcp/source/rtcp_packet/report_block.h"
+#include "rtc_base/numerics/sequence_number_unwrapper.h"
 
 namespace webrtc {
 
@@ -63,6 +64,7 @@ class LogBasedNetworkControllerSimulation {
 
   Timestamp current_time_ = Timestamp::MinusInfinity();
   Timestamp last_process_ = Timestamp::MinusInfinity();
+  RtpSequenceNumberUnwrapper transport_seq_num_unwrapper_;
   TransportFeedbackAdapter transport_feedback_;
   std::deque<ProbingStatus> pending_probes_;
   std::map<uint32_t, rtcp::ReportBlock> last_report_blocks_;

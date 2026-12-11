@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "api/environment/environment.h"
@@ -86,7 +87,10 @@ void LogBasedNetworkControllerSimulation::OnProbeCreated(
 void LogBasedNetworkControllerSimulation::OnPacketSent(
     const LoggedPacketInfo& packet) {
   ProcessUntil(packet.log_packet_time);
+  std::optional<int64_t> transport_seq_num;
   if (packet.has_transport_seq_no) {
+    transport_seq_num =
+        transport_seq_num_unwrapper_.Unwrap(packet.transport_seq_no);
     PacedPacketInfo probe_info;
     if (!pending_probes_.empty() &&
         packet.media_type == LoggedMediaType::kVideo) {
@@ -104,7 +108,7 @@ void LogBasedNetworkControllerSimulation::OnPacketSent(
     }
 
     RtpPacketToSend send_packet(/*extensions=*/nullptr);
-    send_packet.set_transport_sequence_number(packet.transport_seq_no);
+    send_packet.set_transport_sequence_number(*transport_seq_num);
     send_packet.SetSsrc(packet.ssrc);
     send_packet.SetSequenceNumber(packet.transport_seq_no);
     send_packet.SetPayloadSize(packet.size - send_packet.headers_size());
@@ -116,8 +120,8 @@ void LogBasedNetworkControllerSimulation::OnPacketSent(
   sent_packet.send_time_ms = packet.log_packet_time.ms();
   sent_packet.info.included_in_allocation = true;
   sent_packet.info.packet_size_bytes = packet.size + packet.overhead;
-  if (packet.has_transport_seq_no) {
-    sent_packet.packet_id = packet.transport_seq_no;
+  if (transport_seq_num.has_value()) {
+    sent_packet.packet_id = *transport_seq_num;
     sent_packet.info.included_in_feedback = true;
   }
   auto msg = transport_feedback_.ProcessSentPacket(sent_packet);
