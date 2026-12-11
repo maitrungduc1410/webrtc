@@ -2957,9 +2957,6 @@ WebRtcVideoReceiveChannel::WebRtcVideoReceiveChannel(
                            const> on_frame_delivered_callback)
     : MediaChannelUtil(call->network_thread(), config.enable_dscp),
       env_(env),
-      network_thread_safety_(PendingTaskSafetyFlag::CreateAttachedToTaskQueue(
-          /*alive=*/true,
-          call->network_thread())),
       thread_checker_(call->network_thread()),
       receiving_(false),
       call_(call),
@@ -3540,8 +3537,6 @@ void WebRtcVideoReceiveChannel::ReCreateDefaultReceiveStream(
 void WebRtcVideoReceiveChannel::SetInterface(
     MediaChannelNetworkInterface* iface) {
   RTC_DCHECK_RUN_ON(&network_thread_checker_);
-  iface ? network_thread_safety_->SetAlive()
-        : network_thread_safety_->SetNotAlive();
   MediaChannelUtil::SetInterface(iface);
   // Set the RTP recv/send buffer to a bigger size.
   MediaChannelUtil::SetOption(MediaChannelNetworkInterface::ST_RTP,

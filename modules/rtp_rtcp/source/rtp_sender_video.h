@@ -267,9 +267,6 @@ class RTPSenderVideo : public RTPVideoFrameSenderInterface {
   // delay of outgoing video frames.
   const std::optional<VideoPlayoutDelay> forced_playout_delay_;
 
-  // Should never be held when calling out of this class.
-  Mutex mutex_;
-
   const std::optional<int> red_payload_type_;
   std::optional<VideoFecGenerator::FecType> fec_type_;
   const size_t fec_overhead_bytes_;  // Per packet max FEC overhead.

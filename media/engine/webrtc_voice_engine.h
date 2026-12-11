@@ -397,8 +397,6 @@ class WebRtcVoiceReceiveChannel final
 
   void SetInterface(MediaChannelNetworkInterface* iface) override {
     RTC_DCHECK_RUN_ON(&network_thread_checker_);
-    iface ? network_thread_safety_->SetAlive()
-          : network_thread_safety_->SetNotAlive();
     MediaChannelUtil::SetInterface(iface);
   }
   bool SetReceiverParameters(const AudioReceiverParameters& params) override;
@@ -475,7 +473,6 @@ class WebRtcVoiceReceiveChannel final
   const Environment env_;
   TaskQueueBase* const network_thread_;
   ScopedTaskSafety task_safety_;
-  scoped_refptr<PendingTaskSafetyFlag> network_thread_safety_;
   SequenceChecker network_thread_checker_{SequenceChecker::kDetached};
 
   WebRtcVoiceEngine* const engine_ = nullptr;

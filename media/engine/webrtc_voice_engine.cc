@@ -2303,9 +2303,6 @@ WebRtcVoiceReceiveChannel::WebRtcVoiceReceiveChannel(
     : MediaChannelUtil(call->network_thread(), config.enable_dscp),
       env_(env),
       network_thread_(call->network_thread()),
-      network_thread_safety_(PendingTaskSafetyFlag::CreateAttachedToTaskQueue(
-          /*alive=*/true,
-          call->network_thread())),
       engine_(engine),
       options_(options),
       call_(call),
