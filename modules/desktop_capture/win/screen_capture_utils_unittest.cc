@@ -84,4 +84,50 @@ TEST(ScreenCaptureUtilsTest, InvalidDeviceIndexToHmonitor) {
   ASSERT_FALSE(GetHmonitorFromDeviceIndex(kInvalidScreenId, &hmonitor));
 }
 
+TEST(ScreenCaptureUtilsTest, EveryScreenHasAnIdentity) {
+  DesktopCapturer::SourceList screens;
+  ASSERT_TRUE(GetScreenList(&screens));
+
+  for (const DesktopCapturer::Source& screen : screens) {
+    const std::optional<ScreenIdentity> identity = GetScreenIdentity(screen.id);
+    ASSERT_TRUE(identity.has_value()) << screen.id;
+    EXPECT_FALSE(identity->device_name.empty()) << screen.id;
+    // The identity stays the same for as long as the display configuration
+    // does.
+    EXPECT_TRUE(GetScreenIdentity(screen.id) == identity) << screen.id;
+  }
+}
+
+TEST(ScreenCaptureUtilsTest, NoIdentityWithoutAScreen) {
+  EXPECT_FALSE(GetScreenIdentity(kFullDesktopScreenId).has_value());
+  EXPECT_FALSE(GetScreenIdentity(kInvalidScreenId).has_value());
+  // No system has this many display devices.
+  EXPECT_FALSE(GetScreenIdentity(1000000).has_value());
+}
+
+TEST(ScreenCaptureUtilsTest, IdentityDiffersWithMonitorsAndScreenCount) {
+  ScreenIdentity identity;
+  identity.device_name = L"\\\\.\\DISPLAY1";
+  identity.monitor_ids = {L"monitor A"};
+  identity.screen_count = 2;
+
+  ScreenIdentity same = identity;
+  EXPECT_TRUE(same == identity);
+
+  // The output shows another monitor.
+  ScreenIdentity other_monitor = identity;
+  other_monitor.monitor_ids = {L"monitor B"};
+  EXPECT_FALSE(other_monitor == identity);
+
+  // The output shows no monitor.
+  ScreenIdentity no_monitor = identity;
+  no_monitor.monitor_ids.clear();
+  EXPECT_FALSE(no_monitor == identity);
+
+  // A display was added or removed.
+  ScreenIdentity other_count = identity;
+  other_count.screen_count = 1;
+  EXPECT_FALSE(other_count == identity);
+}
+
 }  // namespace webrtc

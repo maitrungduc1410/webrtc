@@ -60,6 +60,36 @@ DesktopRect GetMonitorRect(HMONITOR monitor);
 // or the Windows default DPI (96x96) if the system DPI can't be retrieved.
 DesktopVector GetDpiForMonitor(HMONITOR monitor);
 
+// Identifies a screen that was selected for capture, so that a capturer can
+// tell whether it would still capture what was selected. A capturer gets the
+// identity when the screen is selected, and ends the capture as soon as
+// GetScreenIdentity() returns something else for the screen.
+struct ScreenIdentity {
+  // DISPLAY_DEVICE.DeviceName and DISPLAY_DEVICE.DeviceKey of the output of
+  // the display adapter that shows the screen, e.g. "\\.\DISPLAY1". They do
+  // not tell which monitor the output shows: Windows can make an output show
+  // another monitor when the display configuration changes.
+  std::wstring device_name;
+  std::wstring device_key;
+  // Device interface names of the active monitors that the output shows, in
+  // sorted order. There are several when the output is duplicated on more than
+  // one monitor, and none when the output reports no monitor, as it may in a
+  // remote session.
+  std::vector<std::wstring> monitor_ids;
+  // Number of display monitors on the desktop. Windows can move the windows of
+  // a display that is removed to the remaining ones, so a screen is not
+  // considered the same when a display has been added or removed.
+  int screen_count = 0;
+
+  bool operator==(const ScreenIdentity&) const = default;
+};
+
+// Returns the identity of the screen `screen`, or nullopt if `screen` is not
+// an active screen. This calls EnumDisplayDevices() for the output and for its
+// monitors, which is relatively slow.
+std::optional<ScreenIdentity> GetScreenIdentity(
+    DesktopCapturer::SourceId screen);
+
 // Returns true if `screen` is a valid screen. The screen device key is
 // returned through `device_key` if the screen is valid. The device key can be
 // used in GetScreenRect to verify the screen matches the previously obtained

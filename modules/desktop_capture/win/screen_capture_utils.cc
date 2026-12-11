@@ -13,7 +13,10 @@
 #include <shellscalingapi.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -27,6 +30,31 @@
 #include "rtc_base/win32.h"
 
 namespace webrtc {
+
+namespace {
+
+// Returns the device interface names of the active monitors that show the
+// output `device_name`, in sorted order.
+std::vector<std::wstring> GetMonitorIds(const std::wstring& device_name) {
+  std::vector<std::wstring> monitor_ids;
+  for (DWORD index = 0;; ++index) {
+    DISPLAY_DEVICEW monitor = {};
+    monitor.cb = sizeof(monitor);
+    // With EDD_GET_DEVICE_INTERFACE_NAME, DeviceID is the device interface
+    // name of the monitor. Without it, DeviceID only tells the monitor model.
+    if (!EnumDisplayDevicesW(device_name.c_str(), index, &monitor,
+                             EDD_GET_DEVICE_INTERFACE_NAME)) {
+      break;
+    }
+    if (monitor.StateFlags & DISPLAY_DEVICE_ACTIVE) {
+      monitor_ids.push_back(monitor.DeviceID);
+    }
+  }
+  std::sort(monitor_ids.begin(), monitor_ids.end());
+  return monitor_ids;
+}
+
+}  // namespace
 
 bool HasActiveDisplay() {
   DesktopCapturer::SourceList screens;
@@ -118,6 +146,29 @@ DesktopRect GetMonitorRect(const HMONITOR monitor) {
   return DesktopRect::MakeLTRB(
       monitor_info.rcMonitor.left, monitor_info.rcMonitor.top,
       monitor_info.rcMonitor.right, monitor_info.rcMonitor.bottom);
+}
+
+std::optional<ScreenIdentity> GetScreenIdentity(
+    const DesktopCapturer::SourceId screen) {
+  // This also rejects kFullDesktopScreenId and kInvalidScreenId.
+  if (screen < 0 ||
+      static_cast<uint64_t>(screen) > std::numeric_limits<DWORD>::max()) {
+    return std::nullopt;
+  }
+
+  DISPLAY_DEVICEW device = {};
+  device.cb = sizeof(device);
+  if (!EnumDisplayDevicesW(nullptr, static_cast<DWORD>(screen), &device, 0) ||
+      !(device.StateFlags & DISPLAY_DEVICE_ACTIVE)) {
+    return std::nullopt;
+  }
+
+  ScreenIdentity identity;
+  identity.device_name = device.DeviceName;
+  identity.device_key = device.DeviceKey;
+  identity.monitor_ids = GetMonitorIds(identity.device_name);
+  identity.screen_count = GetSystemMetrics(SM_CMONITORS);
+  return identity;
 }
 
 bool IsScreenValid(const DesktopCapturer::SourceId screen,

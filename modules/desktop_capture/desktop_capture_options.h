@@ -191,6 +191,16 @@ class RTC_EXPORT DesktopCaptureOptions {
     allow_directx_capturer_ = enabled;
   }
 
+  // When true, a single-screen capturer ends the capture with
+  // Result::ERROR_PERMANENT if the display configuration changes after
+  // SelectSource() (the output shows another monitor or none, a display is
+  // added or removed, or DXGI outputs are reordered). When false, the capturer
+  // keeps running across display changes.
+  bool stop_on_display_change() const { return stop_on_display_change_; }
+  void set_stop_on_display_change(bool stop_on_display_change) {
+    stop_on_display_change_ = stop_on_display_change;
+  }
+
   // Flag that may be set to allow use of the cropping window capturer (which
   // captures the screen & crops that to the window region in some cases). An
   // advantage of using this is significantly higher capture frame rates than
@@ -341,6 +351,7 @@ class RTC_EXPORT DesktopCaptureOptions {
   bool enumerate_current_process_windows_ = true;
   bool allow_directx_capturer_ = false;
   bool allow_cropping_window_capturer_ = false;
+  bool stop_on_display_change_ = false;
 #if defined(RTC_ENABLE_WIN_WGC)
   bool allow_wgc_screen_capturer_ = false;
   bool allow_wgc_window_capturer_ = false;
