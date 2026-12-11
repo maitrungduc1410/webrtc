@@ -69,6 +69,9 @@ class TransportFeedbackAdapter {
  public:
   TransportFeedbackAdapter();
 
+  // `packet.transport_sequence_number()` must be set to a monotonically
+  // increasing 64-bit sequence number for newly sent packets (non-RTX
+  // retransmissions may reuse the original packet's sequence number).
   void AddPacket(const RtpPacketToSend& packet,
                  const PacedPacketInfo& pacing_info,
                  size_t overhead_bytes,
@@ -121,6 +124,7 @@ class TransportFeedbackAdapter {
   // Sequence numbers are never negative, using -1 as it always < a real
   // sequence number.
   int64_t last_ack_seq_num_ = -1;
+  std::optional<int64_t> highest_added_seq_num_;
   InFlightBytesTracker in_flight_;
   NetworkRoute network_route_;
 

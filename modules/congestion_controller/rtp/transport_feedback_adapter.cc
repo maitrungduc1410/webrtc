@@ -120,24 +120,8 @@ void TransportFeedbackAdapter::AddPacket(const RtpPacketToSend& packet_to_send,
                                          size_t overhead_bytes,
                                          Timestamp creation_time) {
   RTC_DCHECK(packet_to_send.transport_sequence_number());
-  PacketFeedback feedback;
-
-  feedback.creation_time = creation_time;
-  // Note, if transport sequence number header extension is used, transport
-  // sequence numbers are wrapped to 16 bit. See
-  // RtpSenderEgress::CompleteSendPacket.
-  feedback.sent.sequence_number = seq_num_unwrapper_.Unwrap(
-      packet_to_send.transport_sequence_number().value_or(0));
-  feedback.sent.size = DataSize::Bytes(packet_to_send.size() + overhead_bytes);
-  feedback.sent.audio =
-      packet_to_send.packet_type() == RtpPacketMediaType::kAudio;
-  feedback.network_route = network_route_;
-  feedback.sent.pacing_info = pacing_info;
-  feedback.ssrc = packet_to_send.Ssrc();
-  feedback.rtp_sequence_number = packet_to_send.SequenceNumber();
-  feedback.is_retransmission =
-      packet_to_send.packet_type() == RtpPacketMediaType::kRetransmission;
-  feedback.sent_with_ect1 = packet_to_send.send_as_ect1();
+  const int64_t transport_seq_num =
+      packet_to_send.transport_sequence_number().value_or(0);
 
   while (!history_.empty() &&
          creation_time - history_.begin()->second.creation_time >
@@ -152,6 +136,42 @@ void TransportFeedbackAdapter::AddPacket(const RtpPacketToSend& packet_to_send,
          .rtp_sequence_number = packet.rtp_sequence_number});
     history_.erase(history_.begin());
   }
+
+  if (highest_added_seq_num_.has_value() &&
+      transport_seq_num <= *highest_added_seq_num_) {
+    // Reused/non-monotonic transport sequence number (e.g. a non-RTX
+    // retransmission reusing its original sequence number). Mark any matching
+    // entry still in `history_` as ambiguous without re-inserting into
+    // `history_` or advancing/rewinding `seq_num_unwrapper_`.
+    if (auto it = history_.find(transport_seq_num);
+        it != history_.end() && it->second.ssrc == packet_to_send.Ssrc() &&
+        it->second.rtp_sequence_number == packet_to_send.SequenceNumber()) {
+      it->second.ambiguous_receive_time = true;
+    }
+    return;
+  }
+
+  PacketFeedback feedback;
+  feedback.creation_time = creation_time;
+  // Advance `seq_num_unwrapper_` with the 16-bit sequence number so 16-bit
+  // packet IDs in ProcessSentPacket() (see RtpSenderEgress::CompleteSendPacket)
+  // and TWCC feedback in ProcessTransportFeedback() PeekUnwrap() to the same
+  // 64-bit `sequence_number` key stored in `history_`.
+  feedback.sent.sequence_number =
+      seq_num_unwrapper_.Unwrap(static_cast<uint16_t>(transport_seq_num));
+  RTC_DCHECK_EQ(feedback.sent.sequence_number, transport_seq_num);
+  highest_added_seq_num_ = feedback.sent.sequence_number;
+  feedback.sent.size = DataSize::Bytes(packet_to_send.size() + overhead_bytes);
+  feedback.sent.audio =
+      packet_to_send.packet_type() == RtpPacketMediaType::kAudio;
+  feedback.network_route = network_route_;
+  feedback.sent.pacing_info = pacing_info;
+  feedback.ssrc = packet_to_send.Ssrc();
+  feedback.rtp_sequence_number = packet_to_send.SequenceNumber();
+  feedback.is_retransmission =
+      packet_to_send.packet_type() == RtpPacketMediaType::kRetransmission;
+  feedback.sent_with_ect1 = packet_to_send.send_as_ect1();
+
   // Note that it can happen that the same SSRC and sequence number is sent
   // again, e.g., audio retransmission. Delay metrics from such packets are
   // ambiguous, since it is not specified which of the two packets was
@@ -185,13 +205,20 @@ std::optional<SentPacket> TransportFeedbackAdapter::ProcessSentPacket(
   // TODO(srte): Only use one way to indicate that packet feedback is used.
   if (sent_packet.info.included_in_feedback || sent_packet.packet_id != -1) {
     int64_t unwrapped_seq_num =
-        seq_num_unwrapper_.Unwrap(sent_packet.packet_id);
+        seq_num_unwrapper_.PeekUnwrap(sent_packet.packet_id);
     auto it = history_.find(unwrapped_seq_num);
     if (it != history_.end()) {
       bool packet_retransmit = it->second.sent.send_time.IsFinite();
+      if (packet_retransmit) {
+        // A retransmission that reuses the original transport sequence number
+        // (i.e. a non-RTX retransmission). Preserve the original `send_time` in
+        // `history_` and do not consume `pending_untracked_size_`.
+        // Note: Such retransmissions are not re-added to `in_flight_`, so
+        // `data_in_flight` may be too low while they are in flight.
+        return std::nullopt;
+      }
       it->second.sent.send_time = send_time;
       last_send_time_ = std::max(last_send_time_, send_time);
-      // TODO(srte): Don't do this on retransmit.
       if (!pending_untracked_size_.IsZero()) {
         if (send_time < last_untracked_send_time_)
           RTC_LOG(LS_WARNING)
@@ -200,12 +227,10 @@ std::optional<SentPacket> TransportFeedbackAdapter::ProcessSentPacket(
         it->second.sent.prior_unacked_data += pending_untracked_size_;
         pending_untracked_size_ = DataSize::Zero();
       }
-      if (!packet_retransmit) {
-        if (it->second.sent.sequence_number > last_ack_seq_num_)
-          in_flight_.AddInFlightPacketBytes(it->second);
-        it->second.sent.data_in_flight = GetOutstandingData();
-        return it->second.sent;
-      }
+      if (it->second.sent.sequence_number > last_ack_seq_num_)
+        in_flight_.AddInFlightPacketBytes(it->second);
+      it->second.sent.data_in_flight = GetOutstandingData();
+      return it->second.sent;
     }
   } else if (sent_packet.info.included_in_allocation) {
     if (send_time < last_send_time_) {
@@ -255,7 +280,7 @@ TransportFeedbackAdapter::ProcessTransportFeedback(
 
   feedback.ForAllPackets([&](uint16_t sequence_number,
                              TimeDelta delta_since_base) {
-    int64_t seq_num = seq_num_unwrapper_.Unwrap(sequence_number);
+    int64_t seq_num = seq_num_unwrapper_.PeekUnwrap(sequence_number);
     std::optional<PacketFeedback> packet_feedback = RetrievePacketFeedback(
         seq_num, /*received=*/delta_since_base.IsFinite());
     if (!packet_feedback) {
@@ -391,7 +416,8 @@ TransportFeedbackAdapter::ProcessCongestionControlFeedback(
     result.ecn = packet_info.ecn;
     result.sent_with_ect1 = packet_feedback->sent_with_ect1;
     result.reported_recovered_for_the_first_time =
-        packet_info.received() && packet_feedback->previously_reported_lost;
+        packet_info.received() && packet_feedback->previously_reported_lost &&
+        !packet_feedback->ambiguous_receive_time;
     result.reported_lost_for_the_first_time =
         !packet_info.received() && !packet_feedback->previously_reported_lost;
 
@@ -489,6 +515,13 @@ std::optional<PacketFeedback> TransportFeedbackAdapter::RetrievePacketFeedback(
 std::optional<PacketFeedback> TransportFeedbackAdapter::RetrievePacketFeedback(
     int64_t transport_seq_num,
     bool received) {
+  if (!highest_added_seq_num_.has_value() ||
+      transport_seq_num > *highest_added_seq_num_) {
+    RTC_LOG(LS_INFO) << "Failed to lookup send time for packet with "
+                     << transport_seq_num
+                     << ". Sequence number exceeds highest added packet.";
+    return std::nullopt;
+  }
   if (transport_seq_num > last_ack_seq_num_) {
     // Starts at history_.begin() if last_ack_seq_num_ < 0, since any
     // valid sequence number is >= 0.

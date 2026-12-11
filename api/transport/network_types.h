@@ -190,7 +190,9 @@ struct RTC_EXPORT PacketResult {
   bool reported_lost_for_the_first_time = false;
 
   // Indicates if packet was recovered, i.e., previously feedback report marked
-  // this packet as lost, but current report marks it as received.
+  // this packet as lost, but current report marks it as received. Not set when
+  // `ambiguous_receive_time` is true (e.g. same-SSRC retransmission), since a
+  // retransmission cannot be distinguished from network reordering.
   bool reported_recovered_for_the_first_time = false;
 
   // Indicates if the packet receive time is ambiguous (e.g. because the packet

@@ -1271,73 +1271,227 @@ TEST(TransportFeedbackAdapterTest, VideoRtxIsNotAmbiguous) {
 }
 
 TEST_P(TransportFeedbackAdapterTest,
-       AmbiguousReceiveTimeForUnchangedResendWithSameTransportSequenceNumber) {
+       UnchangedResendKeepsOriginalSendTimeAndIsNotReportedRecovered) {
   TransportFeedbackAdapter adapter;
-
-  std::vector<PacketTemplate> feedback_1 = {
-      {.ssrc = 1234,
-       .transport_sequence_number = 1,
-       .rtp_sequence_number = 100,
-       .send_timestamp = Timestamp::Millis(100),
-       .receive_timestamp = Timestamp::Millis(120)},
-      {.ssrc = 1234,
-       .transport_sequence_number = 2,
-       .rtp_sequence_number = 101,
-       .send_timestamp = Timestamp::Millis(110)},  // Lost.
-      {.ssrc = 1234,
-       .transport_sequence_number = 3,
-       .rtp_sequence_number = 102,
-       .send_timestamp = Timestamp::Millis(120),
-       .receive_timestamp = Timestamp::Millis(140)},
-  };
-  for (const PacketTemplate& packet : feedback_1) {
+  std::vector<PacketTemplate> packets = CreatePacketTemplates(
+      /*number_of_ssrcs=*/1, /*packets_per_ssrc=*/4,
+      /*first_transport_sequence_number=*/1);
+  packets[1].receive_timestamp = Timestamp::MinusInfinity();  // Lost.
+  std::span<const PacketTemplate> initial_packets = std::span(packets).first(3);
+  for (const PacketTemplate& packet : initial_packets) {
     adapter.AddPacket(CreatePacketToSend(packet), packet.pacing_info,
                       /*overhead_bytes=*/0u, packet.send_timestamp);
-    adapter.ProcessSentPacket(SentPacketInfo(packet.transport_sequence_number,
-                                             packet.send_timestamp.ms()));
+    ASSERT_TRUE(
+        adapter
+            .ProcessSentPacket(SentPacketInfo(packet.transport_sequence_number,
+                                              packet.send_timestamp.ms()))
+            .has_value());
   }
   ASSERT_TRUE(
-      CreateAndProcessFeedback(feedback_1, adapter, Timestamp::Millis(150))
+      CreateAndProcessFeedback(initial_packets, adapter, Timestamp::Millis(250))
           .has_value());
 
-  PacketTemplate resend = feedback_1[1];
-  resend.send_timestamp = Timestamp::Millis(160);
-  resend.receive_timestamp = Timestamp::Millis(180);
+  // Resend lost packet 2 using the same transport and RTP sequence numbers.
+  PacketTemplate resend = packets[1];
+  resend.send_timestamp = packets[2].send_timestamp + TimeDelta::Millis(40);
+  resend.receive_timestamp =
+      packets[2].receive_timestamp + TimeDelta::Millis(40);
   RtpPacketToSend resend_packet = CreatePacketToSend(resend);
   resend_packet.set_packet_type(RtpPacketMediaType::kRetransmission);
   resend_packet.set_original_ssrc(resend.ssrc);
   adapter.AddPacket(resend_packet, resend.pacing_info,
                     /*overhead_bytes=*/0u, resend.send_timestamp);
-  adapter.ProcessSentPacket(SentPacketInfo(resend.transport_sequence_number,
-                                           resend.send_timestamp.ms()));
+  EXPECT_FALSE(
+      adapter
+          .ProcessSentPacket(SentPacketInfo(resend.transport_sequence_number,
+                                            resend.send_timestamp.ms()))
+          .has_value());
 
-  PacketTemplate next = {
-      .ssrc = 1234,
-      .transport_sequence_number = 4,
-      .rtp_sequence_number = 103,
-      .send_timestamp = Timestamp::Millis(170),
-      .receive_timestamp = Timestamp::Millis(190),
-  };
+  PacketTemplate next = packets[3];
+  next.send_timestamp = resend.send_timestamp + TimeDelta::Millis(10);
+  next.receive_timestamp = resend.receive_timestamp + TimeDelta::Millis(10);
   adapter.AddPacket(CreatePacketToSend(next), next.pacing_info,
                     /*overhead_bytes=*/0u, next.send_timestamp);
-  adapter.ProcessSentPacket(
+  std::optional<SentPacket> sent_next = adapter.ProcessSentPacket(
       SentPacketInfo(next.transport_sequence_number, next.send_timestamp.ms()));
+  ASSERT_TRUE(sent_next.has_value());
+  EXPECT_EQ(sent_next->sequence_number, next.transport_sequence_number);
 
-  std::vector<PacketTemplate> feedback_2 = {resend, next};
-  std::optional<TransportPacketsFeedback> result =
-      CreateAndProcessFeedback(feedback_2, adapter, Timestamp::Millis(200));
+  std::optional<TransportPacketsFeedback> result = CreateAndProcessFeedback(
+      {{resend, next}}, adapter, Timestamp::Millis(300));
   ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->data_in_flight, DataSize::Zero());
   ASSERT_THAT(result->packet_feedbacks, SizeIs(2));
-  EXPECT_TRUE(result->packet_feedbacks[0].IsReceived());
-  EXPECT_TRUE(result->packet_feedbacks[0].ambiguous_receive_time);
-  EXPECT_EQ(result->packet_feedbacks[0].sent_packet.send_time,
-            resend.send_timestamp);
-  if (UseRfc8888CongestionControlFeedback()) {
-    EXPECT_TRUE(
-        result->packet_feedbacks[0].reported_recovered_for_the_first_time);
+
+  const PacketResult& resend_fb = result->packet_feedbacks[0];
+  EXPECT_TRUE(resend_fb.IsReceived());
+  EXPECT_TRUE(resend_fb.ambiguous_receive_time);
+  EXPECT_EQ(resend_fb.sent_packet.send_time, packets[1].send_timestamp);
+  EXPECT_FALSE(resend_fb.reported_recovered_for_the_first_time);
+
+  const PacketResult& next_fb = result->packet_feedbacks[1];
+  EXPECT_TRUE(next_fb.IsReceived());
+  EXPECT_FALSE(next_fb.ambiguous_receive_time);
+  EXPECT_EQ(next_fb.sent_packet.send_time, next.send_timestamp);
+}
+
+TEST_P(TransportFeedbackAdapterTest,
+       ResendOfAlreadyAckedPacketIsNotDoubleReported) {
+  TransportFeedbackAdapter adapter;
+  PacketTemplate packet = CreatePacketTemplates(
+      /*number_of_ssrcs=*/1, /*packets_per_ssrc=*/1,
+      /*first_transport_sequence_number=*/1)[0];
+  adapter.AddPacket(CreatePacketToSend(packet), packet.pacing_info,
+                    /*overhead_bytes=*/0u, packet.send_timestamp);
+  ASSERT_TRUE(
+      adapter
+          .ProcessSentPacket(SentPacketInfo(packet.transport_sequence_number,
+                                            packet.send_timestamp.ms()))
+          .has_value());
+  ASSERT_TRUE(
+      CreateAndProcessFeedback({{packet}}, adapter, Timestamp::Millis(250))
+          .has_value());
+
+  // Packet 1 was erased from history when acknowledged above. A subsequent
+  // non-RTX resend reusing the same transport and RTP sequence numbers must
+  // not be re-inserted into history or reported a second time.
+  PacketTemplate resend = packet;
+  resend.send_timestamp = packet.send_timestamp + TimeDelta::Millis(60);
+  resend.receive_timestamp = packet.receive_timestamp + TimeDelta::Millis(60);
+  RtpPacketToSend resend_packet = CreatePacketToSend(resend);
+  resend_packet.set_packet_type(RtpPacketMediaType::kRetransmission);
+  resend_packet.set_original_ssrc(resend.ssrc);
+  adapter.AddPacket(resend_packet, resend.pacing_info,
+                    /*overhead_bytes=*/0u, resend.send_timestamp);
+  EXPECT_FALSE(
+      adapter
+          .ProcessSentPacket(SentPacketInfo(resend.transport_sequence_number,
+                                            resend.send_timestamp.ms()))
+          .has_value());
+  EXPECT_FALSE(
+      CreateAndProcessFeedback({{resend}}, adapter, Timestamp::Millis(300))
+          .has_value());
+}
+
+TEST_P(TransportFeedbackAdapterTest,
+       OldResendDoesNotRewindSequenceNumberUnwrapper) {
+  TransportFeedbackAdapter adapter;
+  std::vector<PacketTemplate> packets = {
+      {.transport_sequence_number = 1,
+       .rtp_sequence_number = 100,
+       .send_timestamp = Timestamp::Millis(100)},
+      {.transport_sequence_number = 20000,
+       .rtp_sequence_number = 200,
+       .send_timestamp = Timestamp::Millis(110)},
+      {.transport_sequence_number = 32000,
+       .rtp_sequence_number = 300,
+       .send_timestamp = Timestamp::Millis(120)},
+  };
+  for (const PacketTemplate& packet : packets) {
+    adapter.AddPacket(CreatePacketToSend(packet), packet.pacing_info,
+                      /*overhead_bytes=*/0u, packet.send_timestamp);
+    ASSERT_TRUE(
+        adapter
+            .ProcessSentPacket(SentPacketInfo(packet.transport_sequence_number,
+                                              packet.send_timestamp.ms()))
+            .has_value());
   }
-  EXPECT_TRUE(result->packet_feedbacks[1].IsReceived());
-  EXPECT_FALSE(result->packet_feedbacks[1].ambiguous_receive_time);
+
+  // Resend packet 1 (far behind 32000) and receive feedback for it.
+  PacketTemplate resend = packets[0];
+  resend.send_timestamp = Timestamp::Millis(130);
+  resend.receive_timestamp = Timestamp::Millis(140);
+  RtpPacketToSend resend_packet = CreatePacketToSend(resend);
+  resend_packet.set_packet_type(RtpPacketMediaType::kRetransmission);
+  resend_packet.set_original_ssrc(resend.ssrc);
+  adapter.AddPacket(resend_packet, resend.pacing_info,
+                    /*overhead_bytes=*/0u, resend.send_timestamp);
+  EXPECT_FALSE(
+      adapter
+          .ProcessSentPacket(SentPacketInfo(resend.transport_sequence_number,
+                                            resend.send_timestamp.ms()))
+          .has_value());
+  std::optional<TransportPacketsFeedback> resend_feedback =
+      CreateAndProcessFeedback({{resend}}, adapter, Timestamp::Millis(145));
+  ASSERT_TRUE(resend_feedback.has_value());
+  ASSERT_THAT(resend_feedback->packet_feedbacks, SizeIs(1));
+  EXPECT_EQ(resend_feedback->packet_feedbacks[0].sent_packet.sequence_number,
+            1);
+  EXPECT_TRUE(resend_feedback->packet_feedbacks[0].ambiguous_receive_time);
+
+  // Sequence number 35000 (> 32768 ahead of 1, 3000 ahead of 32000) must unwrap
+  // forward to 35000 rather than wrapping backwards.
+  PacketTemplate next = {.transport_sequence_number = 35000,
+                         .rtp_sequence_number = 400,
+                         .send_timestamp = Timestamp::Millis(150)};
+  adapter.AddPacket(CreatePacketToSend(next), next.pacing_info,
+                    /*overhead_bytes=*/0u, next.send_timestamp);
+  std::optional<SentPacket> sent_next = adapter.ProcessSentPacket(
+      SentPacketInfo(next.transport_sequence_number, next.send_timestamp.ms()));
+  ASSERT_TRUE(sent_next.has_value());
+  EXPECT_EQ(sent_next->sequence_number, 35000);
+}
+
+TEST(TransportFeedbackAdapterTest,
+     VeryOldResendAndFutureTwccFeedbackDoNotCorruptState) {
+  TransportFeedbackAdapter adapter;
+  std::vector<PacketTemplate> packets = {
+      {.transport_sequence_number = 1,
+       .rtp_sequence_number = 100,
+       .packet_size = DataSize::Bytes(500),
+       .send_timestamp = Timestamp::Millis(100)},
+      {.transport_sequence_number = 20000,
+       .rtp_sequence_number = 200,
+       .packet_size = DataSize::Bytes(500),
+       .send_timestamp = Timestamp::Millis(110)},
+      {.transport_sequence_number = 33000,
+       .rtp_sequence_number = 300,
+       .packet_size = DataSize::Bytes(500),
+       .send_timestamp = Timestamp::Millis(120)},
+  };
+  for (const PacketTemplate& packet : packets) {
+    adapter.AddPacket(CreatePacketToSend(packet), packet.pacing_info,
+                      /*overhead_bytes=*/0u, packet.send_timestamp);
+    ASSERT_TRUE(
+        adapter
+            .ProcessSentPacket(SentPacketInfo(packet.transport_sequence_number,
+                                              packet.send_timestamp.ms()))
+            .has_value());
+  }
+  EXPECT_EQ(adapter.GetOutstandingData(), DataSize::Bytes(1500));
+
+  // Resend packet 1 (> 32,767 packets behind 33000). AddPacket compares the
+  // full 64-bit transport sequence number (1 <= 33000), so it must not advance
+  // `seq_num_unwrapper_` or `highest_added_seq_num_`.
+  PacketTemplate resend = packets[0];
+  resend.send_timestamp = Timestamp::Millis(130);
+  resend.receive_timestamp = Timestamp::Millis(140);
+  RtpPacketToSend resend_packet = CreatePacketToSend(resend);
+  resend_packet.set_packet_type(RtpPacketMediaType::kRetransmission);
+  resend_packet.set_original_ssrc(resend.ssrc);
+  adapter.AddPacket(resend_packet, resend.pacing_info,
+                    /*overhead_bytes=*/0u, resend.send_timestamp);
+
+  // TWCC feedback for seq 1 unwraps forward to 65537 (> 33000) and must be
+  // ignored without wiping `data_in_flight` or jumping `last_ack_seq_num_`.
+  EXPECT_FALSE(adapter
+                   .ProcessTransportFeedback(
+                       BuildRtcpTransportFeedbackPacket({{resend}}),
+                       Timestamp::Millis(145))
+                   .has_value());
+  EXPECT_EQ(adapter.GetOutstandingData(), DataSize::Bytes(1500));
+
+  PacketTemplate next = {.transport_sequence_number = 33001,
+                         .rtp_sequence_number = 301,
+                         .packet_size = DataSize::Bytes(500),
+                         .send_timestamp = Timestamp::Millis(150)};
+  adapter.AddPacket(CreatePacketToSend(next), next.pacing_info,
+                    /*overhead_bytes=*/0u, next.send_timestamp);
+  std::optional<SentPacket> sent_next = adapter.ProcessSentPacket(
+      SentPacketInfo(next.transport_sequence_number, next.send_timestamp.ms()));
+  ASSERT_TRUE(sent_next.has_value());
+  EXPECT_EQ(sent_next->sequence_number, 33001);
+  EXPECT_EQ(sent_next->data_in_flight, DataSize::Bytes(2000));
 }
 
 }  // namespace webrtc
