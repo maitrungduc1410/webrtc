@@ -29,7 +29,7 @@ TEST(PacketArrivalMapTest, IsConsistentWhenEmpty) {
 TEST(PacketArrivalMapTest, InsertsFirstItemIntoMap) {
   PacketArrivalTimeMap map;
 
-  map.AddPacket(42, Timestamp::Millis(10));
+  EXPECT_TRUE(map.AddPacket(42, Timestamp::Millis(10)));
   EXPECT_EQ(map.begin_sequence_number(), 42);
   EXPECT_EQ(map.end_sequence_number(), 43);
 
@@ -45,8 +45,8 @@ TEST(PacketArrivalMapTest, InsertsFirstItemIntoMap) {
 TEST(PacketArrivalMapTest, InsertsWithGaps) {
   PacketArrivalTimeMap map;
 
-  map.AddPacket(42, Timestamp::Zero());
-  map.AddPacket(45, Timestamp::Millis(11));
+  EXPECT_TRUE(map.AddPacket(42, Timestamp::Zero()));
+  EXPECT_TRUE(map.AddPacket(45, Timestamp::Millis(11)));
   EXPECT_EQ(map.begin_sequence_number(), 42);
   EXPECT_EQ(map.end_sequence_number(), 46);
 
@@ -87,11 +87,11 @@ TEST(PacketArrivalMapTest, FindNextAtOrAfterWithGaps) {
 TEST(PacketArrivalMapTest, InsertsWithinBuffer) {
   PacketArrivalTimeMap map;
 
-  map.AddPacket(42, Timestamp::Millis(10));
-  map.AddPacket(45, Timestamp::Millis(11));
+  EXPECT_TRUE(map.AddPacket(42, Timestamp::Millis(10)));
+  EXPECT_TRUE(map.AddPacket(45, Timestamp::Millis(11)));
 
-  map.AddPacket(43, Timestamp::Millis(12));
-  map.AddPacket(44, Timestamp::Millis(13));
+  EXPECT_TRUE(map.AddPacket(43, Timestamp::Millis(12)));
+  EXPECT_TRUE(map.AddPacket(44, Timestamp::Millis(13)));
 
   EXPECT_EQ(map.begin_sequence_number(), 42);
   EXPECT_EQ(map.end_sequence_number(), 46);
@@ -113,11 +113,11 @@ TEST(PacketArrivalMapTest, GrowsBufferAndRemoveOld) {
   PacketArrivalTimeMap map;
 
   constexpr int64_t kLargeSeq = 42 + PacketArrivalTimeMap::kMaxNumberOfPackets;
-  map.AddPacket(42, Timestamp::Millis(10));
-  map.AddPacket(43, Timestamp::Millis(11));
-  map.AddPacket(44, Timestamp::Millis(12));
-  map.AddPacket(45, Timestamp::Millis(13));
-  map.AddPacket(kLargeSeq, Timestamp::Millis(12));
+  EXPECT_TRUE(map.AddPacket(42, Timestamp::Millis(10)));
+  EXPECT_TRUE(map.AddPacket(43, Timestamp::Millis(11)));
+  EXPECT_TRUE(map.AddPacket(44, Timestamp::Millis(12)));
+  EXPECT_TRUE(map.AddPacket(45, Timestamp::Millis(13)));
+  EXPECT_TRUE(map.AddPacket(kLargeSeq, Timestamp::Millis(12)));
 
   EXPECT_EQ(map.begin_sequence_number(), 43);
   EXPECT_EQ(map.end_sequence_number(), kLargeSeq + 1);
@@ -139,8 +139,8 @@ TEST(PacketArrivalMapTest, SequenceNumberJumpsDeletesAll) {
 
   constexpr int64_t kLargeSeq =
       42 + 2 * PacketArrivalTimeMap::kMaxNumberOfPackets;
-  map.AddPacket(42, Timestamp::Millis(10));
-  map.AddPacket(kLargeSeq, Timestamp::Millis(12));
+  EXPECT_TRUE(map.AddPacket(42, Timestamp::Millis(10)));
+  EXPECT_TRUE(map.AddPacket(kLargeSeq, Timestamp::Millis(12)));
 
   EXPECT_EQ(map.begin_sequence_number(), kLargeSeq);
   EXPECT_EQ(map.end_sequence_number(), kLargeSeq + 1);
@@ -153,8 +153,8 @@ TEST(PacketArrivalMapTest, SequenceNumberJumpsDeletesAll) {
 TEST(PacketArrivalMapTest, ExpandsBeforeBeginning) {
   PacketArrivalTimeMap map;
 
-  map.AddPacket(42, Timestamp::Millis(10));
-  map.AddPacket(-1000, Timestamp::Millis(13));
+  EXPECT_TRUE(map.AddPacket(42, Timestamp::Millis(10)));
+  EXPECT_TRUE(map.AddPacket(-1000, Timestamp::Millis(13)));
 
   EXPECT_EQ(map.begin_sequence_number(), -1000);
   EXPECT_EQ(map.end_sequence_number(), 43);
@@ -169,10 +169,12 @@ TEST(PacketArrivalMapTest, ExpandsBeforeBeginning) {
 TEST(PacketArrivalMapTest, ExpandingBeforeBeginningKeepsReceived) {
   PacketArrivalTimeMap map;
 
-  map.AddPacket(42, Timestamp::Millis(10));
+  EXPECT_TRUE(map.AddPacket(42, Timestamp::Millis(10)));
+  EXPECT_FALSE(map.AddPacket(42 - PacketArrivalTimeMap::kMaxNumberOfPackets,
+                             Timestamp::Millis(12)));
   constexpr int64_t kSmallSeq =
       static_cast<int64_t>(42) - 2 * PacketArrivalTimeMap::kMaxNumberOfPackets;
-  map.AddPacket(kSmallSeq, Timestamp::Millis(13));
+  EXPECT_FALSE(map.AddPacket(kSmallSeq, Timestamp::Millis(13)));
 
   EXPECT_EQ(map.begin_sequence_number(), 42);
   EXPECT_EQ(map.end_sequence_number(), 43);

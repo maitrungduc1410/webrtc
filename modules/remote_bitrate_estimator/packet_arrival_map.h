@@ -93,8 +93,9 @@ class PacketArrivalTimeMap {
   void EraseTo(int64_t sequence_number);
 
   // Records the fact that a packet with `sequence_number` arrived at
-  // `arrival_time_ms`.
-  void AddPacket(int64_t sequence_number, Timestamp arrival_time);
+  // `arrival_time`. Returns true if the packet was recorded, or false if it
+  // was ignored because it is too old to fit within `kMaxNumberOfPackets`.
+  bool AddPacket(int64_t sequence_number, Timestamp arrival_time);
 
   // Removes packets from the beginning of the map as long as they are received
   // before `sequence_number` and with an age older than `arrival_time_limit`

@@ -22,6 +22,7 @@
 #include "api/units/data_size.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
+#include "modules/remote_bitrate_estimator/packet_arrival_map.h"
 #include "modules/rtp_rtcp/include/rtp_header_extension_map.h"
 #include "modules/rtp_rtcp/source/rtcp_packet.h"
 #include "modules/rtp_rtcp/source/rtcp_packet/transport_feedback.h"
@@ -206,6 +207,140 @@ TEST_F(TransportSequenceNumberFeedbackGeneneratorTest, DuplicatedPackets) {
 }
 
 TEST_F(TransportSequenceNumberFeedbackGeneneratorTest,
+       DuplicatePacketAfterFeedbackDoesNotResendFeedback) {
+  IncomingPacket(kBaseSeq, kBaseTime);
+  IncomingPacket(kBaseSeq + 1, kBaseTime + TimeDelta::Millis(10));
+
+  EXPECT_CALL(feedback_sender_, Call)
+      .WillOnce(
+          [](std::vector<std::unique_ptr<rtcp::RtcpPacket>> feedback_packets) {
+            rtcp::TransportFeedback* feedback_packet =
+                static_cast<rtcp::TransportFeedback*>(
+                    feedback_packets[0].get());
+            EXPECT_EQ(kBaseSeq, feedback_packet->GetBaseSequence());
+            EXPECT_THAT(SequenceNumbers(*feedback_packet),
+                        ElementsAre(kBaseSeq, kBaseSeq + 1));
+          });
+  Process();
+
+  // Duplicate of an already-reported packet must not pull back the periodic
+  // feedback window or trigger redundant feedback.
+  IncomingPacket(kBaseSeq, kBaseTime + TimeDelta::Millis(100));
+  EXPECT_CALL(feedback_sender_, Call).Times(0);
+  Process();
+
+  // Subsequent feedback should start at the next new packet, not the duplicate.
+  IncomingPacket(kBaseSeq + 2, kBaseTime + TimeDelta::Millis(200));
+  EXPECT_CALL(feedback_sender_, Call)
+      .WillOnce(
+          [](std::vector<std::unique_ptr<rtcp::RtcpPacket>> feedback_packets) {
+            rtcp::TransportFeedback* feedback_packet =
+                static_cast<rtcp::TransportFeedback*>(
+                    feedback_packets[0].get());
+            EXPECT_EQ(kBaseSeq + 2, feedback_packet->GetBaseSequence());
+            EXPECT_THAT(SequenceNumbers(*feedback_packet),
+                        ElementsAre(kBaseSeq + 2));
+            EXPECT_THAT(Timestamps(*feedback_packet),
+                        ElementsAre(kBaseTime + TimeDelta::Millis(200)));
+          });
+  Process();
+}
+
+TEST_F(TransportSequenceNumberFeedbackGeneneratorTest,
+       DuplicatePacketDoesNotPullBackNextFeedbackWindow) {
+  IncomingPacket(kBaseSeq, kBaseTime);
+  IncomingPacket(kBaseSeq + 1, kBaseTime + TimeDelta::Millis(10));
+  EXPECT_CALL(feedback_sender_, Call);
+  Process();
+
+  // Receive a duplicate alongside a new packet before the next Process().
+  IncomingPacket(kBaseSeq, kBaseTime + TimeDelta::Millis(50));
+  IncomingPacket(kBaseSeq + 2, kBaseTime + TimeDelta::Millis(60));
+  EXPECT_CALL(feedback_sender_, Call)
+      .WillOnce(
+          [](std::vector<std::unique_ptr<rtcp::RtcpPacket>> feedback_packets) {
+            rtcp::TransportFeedback* feedback_packet =
+                static_cast<rtcp::TransportFeedback*>(
+                    feedback_packets[0].get());
+            EXPECT_EQ(kBaseSeq + 2, feedback_packet->GetBaseSequence());
+            EXPECT_THAT(SequenceNumbers(*feedback_packet),
+                        ElementsAre(kBaseSeq + 2));
+            EXPECT_THAT(Timestamps(*feedback_packet),
+                        ElementsAre(kBaseTime + TimeDelta::Millis(60)));
+          });
+  Process();
+}
+
+TEST_F(TransportSequenceNumberFeedbackGeneneratorTest,
+       TooOldPacketDroppedByArrivalMapDoesNotPullBackWindow) {
+  // Use a sequence number >= 32768 so `kHighSeq - kMaxNumberOfPackets` unwraps
+  // to `kHighSeq - 32768` rather than `+32768`, making `end - seq == 32769 >
+  // kMaxNumberOfPackets`.
+  constexpr uint16_t kHighSeq = 40000;
+  IncomingPacket(kHighSeq - 1000, kBaseTime);
+  IncomingPacket(kHighSeq, kBaseTime + TimeDelta::Millis(10));
+  EXPECT_CALL(feedback_sender_, Call);
+  Process();
+
+  // A packet further back than kMaxNumberOfPackets from the highest received
+  // sequence number is dropped by PacketArrivalTimeMap::AddPacket and must
+  // neither pull periodic_window_start_seq_ back nor rewind the unwrapper.
+  IncomingPacket(static_cast<uint16_t>(
+                     kHighSeq - PacketArrivalTimeMap::kMaxNumberOfPackets),
+                 kBaseTime + TimeDelta::Millis(20));
+  EXPECT_CALL(feedback_sender_, Call).Times(0);
+  Process();
+
+  // The next in-order packet must still unwrap forward and be reported.
+  IncomingPacket(kHighSeq + 1, kBaseTime + TimeDelta::Millis(30));
+  EXPECT_CALL(feedback_sender_, Call)
+      .WillOnce(
+          [](std::vector<std::unique_ptr<rtcp::RtcpPacket>> feedback_packets) {
+            rtcp::TransportFeedback* feedback_packet =
+                static_cast<rtcp::TransportFeedback*>(
+                    feedback_packets[0].get());
+            EXPECT_EQ(kHighSeq + 1, feedback_packet->GetBaseSequence());
+            EXPECT_THAT(SequenceNumbers(*feedback_packet),
+                        ElementsAre(kHighSeq + 1));
+            EXPECT_THAT(Timestamps(*feedback_packet),
+                        ElementsAre(kBaseTime + TimeDelta::Millis(30)));
+          });
+  Process();
+}
+
+TEST_F(TransportSequenceNumberFeedbackGeneneratorTest,
+       ReorderedPacketDoesNotRewindUnwrapper) {
+  IncomingPacket(kBaseSeq, kBaseTime);
+  IncomingPacket(kBaseSeq + 1000, kBaseTime + TimeDelta::Millis(10));
+  EXPECT_CALL(feedback_sender_, Call);
+  Process();
+
+  // Reordered packet within kMaxNumberOfPackets (32768) expands the arrival
+  // map backwards and is reported without rewinding the unwrapper.
+  IncomingPacket(static_cast<uint16_t>(kBaseSeq - 30000),
+                 kBaseTime + TimeDelta::Millis(20));
+  EXPECT_CALL(feedback_sender_, Call);
+  Process();
+
+  // A packet more than 32768 ahead of the reordered packet, but shortly ahead
+  // of the highest seen packet, must still unwrap forward and be reported.
+  IncomingPacket(kBaseSeq + 6000, kBaseTime + TimeDelta::Millis(30));
+  EXPECT_CALL(feedback_sender_, Call)
+      .WillOnce(
+          [](std::vector<std::unique_ptr<rtcp::RtcpPacket>> feedback_packets) {
+            rtcp::TransportFeedback* feedback_packet =
+                static_cast<rtcp::TransportFeedback*>(
+                    feedback_packets[0].get());
+            EXPECT_EQ(kBaseSeq + 1001, feedback_packet->GetBaseSequence());
+            EXPECT_THAT(SequenceNumbers(*feedback_packet),
+                        ElementsAre(kBaseSeq + 6000));
+            EXPECT_THAT(Timestamps(*feedback_packet),
+                        ElementsAre(kBaseTime + TimeDelta::Millis(30)));
+          });
+  Process();
+}
+
+TEST_F(TransportSequenceNumberFeedbackGeneneratorTest,
        FeedbackWithMissingStart) {
   // First feedback.
   IncomingPacket(kBaseSeq, kBaseTime);
@@ -355,9 +490,11 @@ TEST_F(TransportSequenceNumberFeedbackGeneneratorTest,
 
 TEST_F(TransportSequenceNumberFeedbackGeneneratorTest,
        HandlesBackwardsWrappingSequenceNumbers) {
-  // This test is like HandlesMalformedSequenceNumbers but for negative wrap
-  // arounds. Test that we only send feedback for the packets with highest
-  // sequence numbers.  Test for regression found in chromium:949020.
+  // This test is like HandlesMalformedSequenceNumbers with backwards-jumping
+  // sequence numbers. Because the unwrapper only advances on new highest
+  // sequence numbers, packets cannot wrap backwards, and we only send a single
+  // feedback packet for the highest sequence numbers. Test for regression found
+  // in chromium:949020.
   const TimeDelta kDelta = TimeDelta::Seconds(1);
   for (int i = 0; i < 10; ++i) {
     IncomingPacket(kBaseSeq + i, kBaseTime + 3 * i * kDelta);
@@ -365,19 +502,22 @@ TEST_F(TransportSequenceNumberFeedbackGeneneratorTest,
     IncomingPacket(kBaseSeq + 20000 + i, kBaseTime + (3 * i + 2) * kDelta);
   }
 
-  // Only expect feedback for the first two packets.
+  // Only expect feedback for the packets with the highest unwrapped sequence
+  // numbers.
   EXPECT_CALL(feedback_sender_, Call)
       .WillOnce(
           [&](std::vector<std::unique_ptr<rtcp::RtcpPacket>> feedback_packets) {
             rtcp::TransportFeedback* feedback_packet =
                 static_cast<rtcp::TransportFeedback*>(
                     feedback_packets[0].get());
-            EXPECT_EQ(kBaseSeq + 40000, feedback_packet->GetBaseSequence());
             EXPECT_EQ(kMediaSsrc, feedback_packet->media_ssrc());
             EXPECT_THAT(SequenceNumbers(*feedback_packet),
-                        ElementsAre(kBaseSeq + 40000, kBaseSeq));
-            EXPECT_THAT(Timestamps(*feedback_packet),
-                        ElementsAre(kBaseTime + kDelta, kBaseTime));
+                        ElementsAre(kBaseSeq + 20008, kBaseSeq + 20009,
+                                    kBaseSeq + 40009));
+            EXPECT_THAT(
+                Timestamps(*feedback_packet),
+                ElementsAre(kBaseTime + 26 * kDelta, kBaseTime + 29 * kDelta,
+                            kBaseTime + 28 * kDelta));
           });
 
   Process();

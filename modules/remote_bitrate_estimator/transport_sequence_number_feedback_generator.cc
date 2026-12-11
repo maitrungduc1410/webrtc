@@ -84,7 +84,9 @@ void TransportSequenceNumberFeedbackGenenerator::OnReceivedPacket(
 
   uint16_t seqnum = 0;
   std::optional<FeedbackRequest> feedback_request;
-  if (!packet.GetExtension<TransportSequenceNumber>(&seqnum) &&
+  const bool send_periodic_feedback =
+      packet.GetExtension<TransportSequenceNumber>(&seqnum);
+  if (!send_periodic_feedback &&
       !packet.GetExtension<TransportSequenceNumberV2>(&seqnum,
                                                       &feedback_request)) {
     // This function expected to be called only for packets that have
@@ -97,33 +99,40 @@ void TransportSequenceNumberFeedbackGenenerator::OnReceivedPacket(
   }
 
   MutexLock lock(&lock_);
-  send_periodic_feedback_ = packet.HasExtension<TransportSequenceNumber>();
+  send_periodic_feedback_ = send_periodic_feedback;
 
   media_ssrc_ = packet.Ssrc();
-  int64_t seq = unwrapper_.Unwrap(seqnum);
-
-  if (send_periodic_feedback_) {
-    MaybeCullOldPackets(seq, packet.arrival_time());
-
-    if (!periodic_window_start_seq_ || seq < *periodic_window_start_seq_) {
-      periodic_window_start_seq_ = seq;
-    }
-  }
+  int64_t seq = unwrapper_.PeekUnwrap(seqnum);
 
   // We are only interested in the first time a packet is received.
   if (packet_arrival_times_.has_received(seq)) {
     return;
   }
 
-  packet_arrival_times_.AddPacket(seq, packet.arrival_time());
-
-  // Limit the range of sequence numbers to send feedback for.
-  if (periodic_window_start_seq_ <
-      packet_arrival_times_.begin_sequence_number()) {
-    periodic_window_start_seq_ = packet_arrival_times_.begin_sequence_number();
+  if (send_periodic_feedback_) {
+    MaybeCullOldPackets(seq, packet.arrival_time());
+  }
+  if (!packet_arrival_times_.AddPacket(seq, packet.arrival_time())) {
+    return;
   }
 
-  if (feedback_request.has_value()) {
+  // Only advance `unwrapper_` on new highest sequence numbers so out-of-order
+  // packets cannot rewind it and break wrap-around detection.
+  if (seq + 1 >= packet_arrival_times_.end_sequence_number()) {
+    unwrapper_.Unwrap(seqnum);
+  }
+
+  if (send_periodic_feedback_) {
+    if (!periodic_window_start_seq_ || seq < *periodic_window_start_seq_) {
+      periodic_window_start_seq_ = seq;
+    }
+    // Limit the range of sequence numbers to send feedback for.
+    if (periodic_window_start_seq_ <
+        packet_arrival_times_.begin_sequence_number()) {
+      periodic_window_start_seq_ =
+          packet_arrival_times_.begin_sequence_number();
+    }
+  } else if (feedback_request.has_value()) {
     // Send feedback packet immediately.
     SendFeedbackOnRequest(seq, *feedback_request);
   }

@@ -17,7 +17,7 @@
 
 namespace webrtc {
 
-void PacketArrivalTimeMap::AddPacket(int64_t sequence_number,
+bool PacketArrivalTimeMap::AddPacket(int64_t sequence_number,
                                      Timestamp arrival_time) {
   RTC_DCHECK_GE(arrival_time, Timestamp::Zero());
   if (!has_seen_packet()) {
@@ -26,14 +26,14 @@ void PacketArrivalTimeMap::AddPacket(int64_t sequence_number,
     begin_sequence_number_ = sequence_number;
     end_sequence_number_ = sequence_number + 1;
     arrival_times_[Index(sequence_number)] = arrival_time;
-    return;
+    return true;
   }
 
   if (sequence_number >= begin_sequence_number() &&
       sequence_number < end_sequence_number()) {
     // The packet is within the buffer - no need to expand it.
     arrival_times_[Index(sequence_number)] = arrival_time;
-    return;
+    return true;
   }
 
   if (sequence_number < begin_sequence_number()) {
@@ -43,14 +43,14 @@ void PacketArrivalTimeMap::AddPacket(int64_t sequence_number,
     if (new_size > kMaxNumberOfPackets) {
       // Don't expand the buffer further, as that would remove newly received
       // packets.
-      return;
+      return false;
     }
     AdjustToSize(new_size);
 
     arrival_times_[Index(sequence_number)] = arrival_time;
     SetNotReceived(sequence_number + 1, begin_sequence_number_);
     begin_sequence_number_ = sequence_number;
-    return;
+    return true;
   }
 
   // The packet goes after the buffer.
@@ -62,7 +62,7 @@ void PacketArrivalTimeMap::AddPacket(int64_t sequence_number,
     begin_sequence_number_ = sequence_number;
     end_sequence_number_ = new_end_sequence_number;
     arrival_times_[Index(sequence_number)] = arrival_time;
-    return;
+    return true;
   }
 
   if (begin_sequence_number_ < new_end_sequence_number - kMaxNumberOfPackets) {
@@ -78,6 +78,7 @@ void PacketArrivalTimeMap::AddPacket(int64_t sequence_number,
   SetNotReceived(end_sequence_number_, sequence_number);
   end_sequence_number_ = new_end_sequence_number;
   arrival_times_[Index(sequence_number)] = arrival_time;
+  return true;
 }
 
 void PacketArrivalTimeMap::SetNotReceived(
