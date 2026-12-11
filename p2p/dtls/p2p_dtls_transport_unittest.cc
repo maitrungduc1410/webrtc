@@ -82,9 +82,11 @@ bool IsRtpLeadByte(uint8_t b) {
 
 // `modify_digest` is used to set modified fingerprints that are meant to fail
 // validation.
-void SetRemoteFingerprintFromCert(DtlsTransportInternalImpl* transport,
-                                  const scoped_refptr<RTCCertificate>& cert,
-                                  bool modify_digest = false) {
+void SetRemoteFingerprintFromCert(
+    DtlsTransportInternalImpl* transport,
+    const scoped_refptr<RTCCertificate>& cert,
+    bool modify_digest = false,
+    std::optional<IceParameters> remote_ice_parameters = std::nullopt) {
   std::unique_ptr<SSLFingerprint> fingerprint =
       SSLFingerprint::CreateFromCertificate(*cert);
   if (modify_digest) {
@@ -97,8 +99,16 @@ void SetRemoteFingerprintFromCert(DtlsTransportInternalImpl* transport,
           ->SetRemoteParameters(
               fingerprint->algorithm,
               reinterpret_cast<const uint8_t*>(fingerprint->digest.data()),
-              fingerprint->digest.size(), std::nullopt)
+              fingerprint->digest.size(), std::nullopt,
+              std::move(remote_ice_parameters))
           .ok());
+}
+
+void SetRemoteFingerprintFromCert(DtlsTransportInternalImpl* transport,
+                                  const scoped_refptr<RTCCertificate>& cert,
+                                  const IceParameters& remote_ice_parameters) {
+  SetRemoteFingerprintFromCert(transport, cert, /*modify_digest=*/false,
+                               remote_ice_parameters);
 }
 
 class DtlsTestClient {
@@ -2668,6 +2678,318 @@ INSTANTIATE_TEST_SUITE_P(DtlsTransportLastHandshakePacket13Test,
                          DtlsTransportLastHandshakePacketTest,
                          ::testing::Values(std::make_tuple(Vanilla13(true),
                                                            Vanilla13(false))));
+
+// Verifies that when WebRTC-InvalidateRemoteIceOnDtlsFingerprintChange is
+// disabled (default), changing the remote DTLS fingerprint preserves legacy
+// behavior and does not ask the ICE transport to invalidate remote credentials.
+TEST_F(DtlsTransportInternalImplTest,
+       FingerprintChangeDoesNotInvalidateRemoteIceWhenDisabled) {
+  PrepareDtls(KT_DEFAULT);
+  ASSERT_TRUE(Connect(/*client1_server=*/false));
+
+  const IceParameters peer2_ice("ufr2", "pwd222222222222222222222", false);
+  const IceParameters peer3_ice("ufr3", "pwd333333333333333333333", false);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(),
+                               client2_.certificate(), peer2_ice);
+  DtlsTestClient client3("P3");
+  client3.CreateCertificate(KT_DEFAULT);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(), client3.certificate(),
+                               peer3_ice);
+
+  EXPECT_TRUE(client1_.fake_ice_transport()
+                  ->invalidated_remote_ice_parameters()
+                  .empty());
+  EXPECT_EQ(client1_.dtls_transport()->dtls_state(),
+            DtlsTransportState::kConnecting);
+}
+
+// Verifies that re-applying an identical remote fingerprint (e.g. during a
+// same-peer ICE restart) does not tear down DTLS or invalidate remote ICE
+// credentials, and that a later fingerprint change invalidates all ICE
+// credentials previously associated with the superseded fingerprint.
+TEST_F(DtlsTransportInternalImplTest,
+       SameFingerprintTracksIceRestartsAndInvalidatesAllOnPeerSwitch) {
+  const Environment enabled_env = CreateTestEnvironment(
+      {.field_trials =
+           "WebRTC-InvalidateRemoteIceOnDtlsFingerprintChange/Enabled/",
+       .time = &time_controller_});
+  const IceParameters peer2_ice_v1("ufr2", "pwd2a2222222222222222222", false);
+  const IceParameters peer2_ice_v2("ufr3", "pwd2b2222222222222222222", false);
+  const IceParameters peer3_ice("ufr4", "pwd333333333333333333333", false);
+
+  PrepareDtls(KT_DEFAULT);
+  client1_.SetupTransports(enabled_env, ICEROLE_CONTROLLING);
+  client2_.SetupTransports(enabled_env, ICEROLE_CONTROLLED);
+  client1_.dtls_transport()->SetDtlsRole(SSL_CLIENT);
+  client2_.dtls_transport()->SetDtlsRole(SSL_SERVER);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(),
+                               client2_.certificate(), peer2_ice_v1);
+  SetRemoteFingerprintFromCert(client2_.dtls_transport(),
+                               client1_.certificate());
+  ASSERT_TRUE(client1_.Connect(&client2_, false));
+  ASSERT_TRUE(WaitUntil([&] {
+    return client1_.dtls_transport()->writable() &&
+           client2_.dtls_transport()->writable();
+  }));
+
+  // Same fingerprint with restarted remote ICE credentials must not invalidate
+  // ICE or tear down DTLS.
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(),
+                               client2_.certificate(), peer2_ice_v2);
+  EXPECT_TRUE(client1_.fake_ice_transport()
+                  ->invalidated_remote_ice_parameters()
+                  .empty());
+  EXPECT_EQ(client1_.dtls_transport()->dtls_state(),
+            DtlsTransportState::kConnected);
+  EXPECT_TRUE(client1_.dtls_transport()->writable());
+
+  // Switching to a new fingerprint invalidates both ICE credential sets from
+  // the superseded peer.
+  DtlsTestClient client3("P3");
+  client3.CreateCertificate(KT_DEFAULT);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(), client3.certificate(),
+                               peer3_ice);
+  EXPECT_THAT(
+      client1_.fake_ice_transport()->invalidated_remote_ice_parameters(),
+      ::testing::UnorderedElementsAre(peer2_ice_v1, peer2_ice_v2));
+}
+
+// Verifies that a same-peer DTLS restart where the fingerprint changes while
+// the remote ICE credentials remain unchanged does not invalidate ICE.
+TEST_F(DtlsTransportInternalImplTest,
+       FingerprintChangeWithSameIceCredentialsDoesNotInvalidateRemoteIce) {
+  const Environment enabled_env = CreateTestEnvironment(
+      {.field_trials =
+           "WebRTC-InvalidateRemoteIceOnDtlsFingerprintChange/Enabled/",
+       .time = &time_controller_});
+  const IceParameters same_peer_ice("ufr2", "pwd222222222222222222222", false);
+
+  PrepareDtls(KT_DEFAULT);
+  client1_.SetupTransports(enabled_env, ICEROLE_CONTROLLING);
+  client2_.SetupTransports(enabled_env, ICEROLE_CONTROLLED);
+  client1_.dtls_transport()->SetDtlsRole(SSL_CLIENT);
+  client2_.dtls_transport()->SetDtlsRole(SSL_SERVER);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(),
+                               client2_.certificate(), same_peer_ice);
+  SetRemoteFingerprintFromCert(client2_.dtls_transport(),
+                               client1_.certificate());
+  ASSERT_TRUE(client1_.Connect(&client2_, false));
+  ASSERT_TRUE(WaitUntil([&] {
+    return client1_.dtls_transport()->writable() &&
+           client2_.dtls_transport()->writable();
+  }));
+
+  DtlsTestClient new_cert_holder("P2-restarted");
+  new_cert_holder.CreateCertificate(KT_DEFAULT);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(),
+                               new_cert_holder.certificate(), same_peer_ice);
+
+  EXPECT_TRUE(client1_.fake_ice_transport()
+                  ->invalidated_remote_ice_parameters()
+                  .empty());
+  EXPECT_EQ(client1_.dtls_transport()->dtls_state(),
+            DtlsTransportState::kConnecting);
+}
+
+// Verifies that when the remote fingerprint and remote ICE credentials change
+// with the field trial enabled:
+// 1. The existing DTLS session is torn down first while the superseded peer's
+//    ICE connection is still active so close_notify is transmitted before ICE
+//    invalidates the superseded credentials.
+// 2. InvalidateRemoteIceParameters() is invoked with the previous peer's
+//    IceParameters before SetupDtls(), so once ICE becomes unwritable, client1
+//    stays in kNew without transmitting a second ClientHello to client2.
+// 3. Once client1's ICE transport becomes writable to client3, the new DTLS
+//    handshake completes cleanly.
+TEST_F(DtlsTransportInternalImplTest,
+       FingerprintChangeTearsDownDtlsBeforeInvalidatingRemoteIce) {
+  const Environment enabled_env = CreateTestEnvironment(
+      {.field_trials =
+           "WebRTC-InvalidateRemoteIceOnDtlsFingerprintChange/Enabled/",
+       .time = &time_controller_});
+  const IceParameters peer2_ice("ufr2", "pwd222222222222222222222", false);
+  const IceParameters peer3_ice("ufr3", "pwd333333333333333333333", false);
+
+  PrepareDtls(KT_DEFAULT);
+  client1_.SetupTransports(enabled_env, ICEROLE_CONTROLLING);
+  client2_.SetupTransports(enabled_env, ICEROLE_CONTROLLED);
+  client1_.dtls_transport()->SetDtlsRole(SSL_CLIENT);
+  client2_.dtls_transport()->SetDtlsRole(SSL_SERVER);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(),
+                               client2_.certificate(), peer2_ice);
+  SetRemoteFingerprintFromCert(client2_.dtls_transport(),
+                               client1_.certificate());
+  ASSERT_TRUE(client1_.Connect(&client2_, false));
+  ASSERT_TRUE(WaitUntil([&] {
+    return client1_.dtls_transport()->writable() &&
+           client2_.dtls_transport()->writable();
+  }));
+  const int client_hellos_received_by_client2 =
+      client2_.received_dtls_client_hellos();
+
+  constexpr uint8_t kDtlsAlertContentType = 21;
+  int packets_sent_after_connected = 0;
+  int alerts_sent_before_invalidate = 0;
+  client1_.fake_ice_transport()->set_packet_send_filter(
+      [&](const char* data, size_t len, const AsyncSocketPacketOptions&, int) {
+        ++packets_sent_after_connected;
+        if (len > 0 && static_cast<uint8_t>(data[0]) == kDtlsAlertContentType) {
+          ++alerts_sent_before_invalidate;
+        }
+        return false;
+      });
+
+  DtlsTransportState client1_state_at_invalidate =
+      DtlsTransportState::kConnected;
+  bool client1_writable_at_invalidate = true;
+  int alerts_observed_at_invalidate = 0;
+  client1_.fake_ice_transport()->set_on_invalidate_remote_ice_parameters(
+      [&](const IceParameters& invalidated) {
+        EXPECT_EQ(invalidated, peer2_ice);
+        client1_state_at_invalidate = client1_.dtls_transport()->dtls_state();
+        client1_writable_at_invalidate = client1_.dtls_transport()->writable();
+        alerts_observed_at_invalidate = alerts_sent_before_invalidate;
+        // Simulate tearing down the superseded peer's ICE connection.
+        client1_.fake_ice_transport()->SetDestination(nullptr);
+        client2_.fake_ice_transport()->SetDestination(nullptr);
+      });
+
+  DtlsTestClient client3("P3");
+  client3.CreateCertificate(KT_DEFAULT);
+  client3.SetupTransports(enabled_env, ICEROLE_CONTROLLED);
+  client3.dtls_transport()->SetDtlsRole(SSL_SERVER);
+  SetRemoteFingerprintFromCert(client3.dtls_transport(),
+                               client1_.certificate());
+
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(), client3.certificate(),
+                               peer3_ice);
+
+  EXPECT_THAT(
+      client1_.fake_ice_transport()->invalidated_remote_ice_parameters(),
+      ::testing::ElementsAre(peer2_ice));
+  // DTLS teardown must happen before ICE invalidates the connection so
+  // BoringSSL transmits its close_notify alert while the old destination is
+  // still set.
+  EXPECT_EQ(client1_state_at_invalidate, DtlsTransportState::kNew);
+  EXPECT_FALSE(client1_writable_at_invalidate);
+  EXPECT_EQ(alerts_observed_at_invalidate, 1);
+  // Because ICE became unwritable before SetupDtls(), client1 must wait in kNew
+  // and must not have sent a second ClientHello after close_notify.
+  EXPECT_EQ(client1_.dtls_transport()->dtls_state(), DtlsTransportState::kNew);
+  EXPECT_EQ(packets_sent_after_connected, 1);
+  EXPECT_EQ(client2_.received_dtls_client_hellos(),
+            client_hellos_received_by_client2);
+  client1_.fake_ice_transport()->set_packet_send_filter(nullptr);
+
+  // Connecting ICE to client3 starts and completes the new DTLS handshake.
+  ASSERT_TRUE(client1_.Connect(&client3, false));
+  EXPECT_TRUE(WaitUntil([&] {
+    return client1_.dtls_transport()->writable() &&
+           client3.dtls_transport()->writable();
+  }));
+}
+
+// Verifies that an early ClientHello cached while in DtlsTransportState::kNew
+// from a superseded peer is cleared on fingerprint change so it is not replayed
+// into the new DTLS server session when ICE becomes writable.
+TEST_F(DtlsTransportInternalImplTest,
+       FingerprintChangeClearsCachedClientHelloFromSupersededPeer) {
+  const Environment enabled_env = CreateTestEnvironment(
+      {.field_trials =
+           "WebRTC-InvalidateRemoteIceOnDtlsFingerprintChange/Enabled/",
+       .time = &time_controller_});
+  const IceParameters peer2_ice("ufr2", "pwd222222222222222222222", false);
+  const IceParameters peer3_ice("ufr3", "pwd333333333333333333333", false);
+
+  PrepareDtls(KT_DEFAULT);
+  client1_.SetupTransports(enabled_env, ICEROLE_CONTROLLING);
+  client2_.SetupTransports(enabled_env, ICEROLE_CONTROLLED);
+  client1_.dtls_transport()->SetDtlsRole(SSL_SERVER);
+  client2_.dtls_transport()->SetDtlsRole(SSL_CLIENT);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(),
+                               client2_.certificate(), peer2_ice);
+  SetRemoteFingerprintFromCert(client2_.dtls_transport(),
+                               client1_.certificate());
+
+  // Make client2 writable asymmetrically so client2 sends an early ClientHello
+  // while client1's ICE transport is still unwritable (`dtls_state() == kNew`),
+  // caching client2's ClientHello inside client1.
+  ASSERT_TRUE(client2_.Connect(&client1_, /*asymmetric=*/true));
+  ASSERT_TRUE(
+      WaitUntil([&] { return client1_.received_dtls_client_hellos() == 1; }));
+  ASSERT_EQ(client1_.dtls_transport()->dtls_state(), DtlsTransportState::kNew);
+  client2_.fake_ice_transport()->SetDestination(nullptr);
+
+  // Switch client1 to client3's fingerprint before ICE becomes writable.
+  DtlsTestClient client3("P3");
+  client3.CreateCertificate(KT_DEFAULT);
+  client3.SetupTransports(enabled_env, ICEROLE_CONTROLLED);
+  client3.dtls_transport()->SetDtlsRole(SSL_CLIENT);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(), client3.certificate(),
+                               peer3_ice);
+
+  // Make client1 asymmetrically writable to client3 before client3 starts DTLS.
+  // Because client2's cached ClientHello was cleared, client1 must not emit a
+  // ServerHello in response to the stale ClientHello.
+  ASSERT_TRUE(client1_.Connect(&client3, /*asymmetric=*/true));
+  time_controller_.AdvanceTime(TimeDelta::Millis(200));
+  EXPECT_EQ(client3.received_dtls_server_hellos(), 0);
+
+  // Now let client3 start DTLS and finish connecting with client1.
+  SetRemoteFingerprintFromCert(client3.dtls_transport(),
+                               client1_.certificate());
+  ASSERT_TRUE(client3.Connect(&client1_, /*asymmetric=*/true));
+  EXPECT_TRUE(WaitUntil([&] {
+    return client1_.dtls_transport()->writable() &&
+           client3.dtls_transport()->writable();
+  }));
+}
+
+// Verifies that changing the remote DTLS fingerprint without new remote ICE
+// credentials (std::nullopt from 4-arg callers or empty legacy IceParameters)
+// does not invalidate tracked credentials, since a peer switch cannot be
+// distinguished from a same-peer DTLS-only restart.
+TEST_F(DtlsTransportInternalImplTest,
+       FingerprintChangeWithEmptyRemoteIceDoesNotInvalidate) {
+  const Environment enabled_env = CreateTestEnvironment(
+      {.field_trials =
+           "WebRTC-InvalidateRemoteIceOnDtlsFingerprintChange/Enabled/",
+       .time = &time_controller_});
+  const IceParameters peer2_ice("ufr2", "pwd222222222222222222222", false);
+
+  PrepareDtls(KT_DEFAULT);
+  client1_.SetupTransports(enabled_env, ICEROLE_CONTROLLING);
+  client2_.SetupTransports(enabled_env, ICEROLE_CONTROLLED);
+  client1_.dtls_transport()->SetDtlsRole(SSL_CLIENT);
+  client2_.dtls_transport()->SetDtlsRole(SSL_SERVER);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(),
+                               client2_.certificate(), peer2_ice);
+  SetRemoteFingerprintFromCert(client2_.dtls_transport(),
+                               client1_.certificate());
+  ASSERT_TRUE(client1_.Connect(&client2_, false));
+  ASSERT_TRUE(WaitUntil([&] {
+    return client1_.dtls_transport()->writable() &&
+           client2_.dtls_transport()->writable();
+  }));
+
+  DtlsTestClient client3("P3");
+  client3.CreateCertificate(KT_DEFAULT);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(), client3.certificate(),
+                               /*modify_digest=*/false, std::nullopt);
+  EXPECT_TRUE(client1_.fake_ice_transport()
+                  ->invalidated_remote_ice_parameters()
+                  .empty());
+
+  // Re-establish tracked credentials, then change fingerprint with empty
+  // IceParameters (ufrag/pwd both empty).
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(),
+                               client2_.certificate(), peer2_ice);
+  SetRemoteFingerprintFromCert(client1_.dtls_transport(), client3.certificate(),
+                               IceParameters("", "", false));
+  EXPECT_TRUE(client1_.fake_ice_transport()
+                  ->invalidated_remote_ice_parameters()
+                  .empty());
+}
 
 }  // namespace
 }  // namespace webrtc

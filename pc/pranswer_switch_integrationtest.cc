@@ -12,16 +12,22 @@
 // to a different callee between PR-Answer and Answer.
 
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "api/data_channel_interface.h"
+#include "api/dtls_transport_interface.h"
 #include "api/jsep.h"
 #include "api/peer_connection_interface.h"
 #include "api/rtc_error.h"
 #include "api/test/rtc_error_matchers.h"
+#include "p2p/base/connection_info.h"
+#include "p2p/base/transport_description.h"
+#include "p2p/base/transport_info.h"
 #include "p2p/test/test_turn_server.h"
 #include "pc/peer_connection.h"
 #include "pc/test/fake_rtc_certificate_generator.h"
@@ -326,5 +332,254 @@ TEST_F(PeerConnectionPrAnswerSwitchTest, MediaWithCcfbFirstThenTwcc) {
                   Gt(0)),
               IsRtcOk());
 }
+
+#ifdef WEBRTC_HAVE_SCTP
+// Verifies switching from a provisional answerer to a final answerer over TURN
+// when the caller is the active DTLS client using DTLS 1.3 + ML-KEM768 (PQC)
+// and the first callee's ServerHello is already in flight on the wire.
+TEST_F(PeerConnectionPrAnswerSwitchTest,
+       Dtls13PqcActiveCallerSwitchWhileServerHelloInFlight) {
+  std::atomic<int> caller_sent_on_dc(0);
+  std::atomic<int> callee2_sent_on_dc(0);
+
+  constexpr char kPqcFieldTrials[] =
+      "WebRTC-ForceDtls13/Enabled/WebRTC-EnableDtlsPqc/Enabled/"
+      "WebRTC-InvalidateRemoteIceOnDtlsFingerprintChange/Enabled/";
+  SetFieldTrials(kPqcFieldTrials);
+  SetFieldTrials("Callee2", kPqcFieldTrials);
+
+  virtual_socket_server()->set_delay_mean(100);
+  virtual_socket_server()->UpdateDelayDistribution();
+
+  auto callee2 = SetupCallee2AndDc(/* addTurn= */ true);
+  std::string saved_offer;
+  caller()->SetGeneratedSdpMunger(
+      [&](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        sdp->ToString(&saved_offer);
+      });
+  // Have both callees see setup:active on the incoming offer so CreateAnswer
+  // naturally negotiates setup:passive and the caller takes SSL_CLIENT.
+  auto set_offer_active =
+      [](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        for (TransportInfo& transport_info :
+             sdp->description()->transport_infos()) {
+          transport_info.description.connection_role = CONNECTIONROLE_ACTIVE;
+        }
+      };
+  callee()->SetReceivedSdpMunger(set_offer_active);
+  callee2->SetReceivedSdpMunger(set_offer_active);
+  callee()->SetGeneratedSdpMunger(
+      [](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        SetSdpType(sdp, SdpType::kPrAnswer);
+      });
+
+  caller()->set_connection_change_callback([&](auto) {
+    SendOnDatachannelWhenConnectedCallback(caller(), "KESO", caller_sent_on_dc);
+  });
+  caller()->data_observer()->set_state_change_callback([&](auto) {
+    SendOnDatachannelWhenConnectedCallback(caller(), "KESO", caller_sent_on_dc);
+  });
+  callee2->set_connection_change_callback([&](auto) {
+    SendOnDatachannelWhenConnectedCallback(callee2.get(), "KENT",
+                                           callee2_sent_on_dc);
+  });
+  callee2->data_observer()->set_state_change_callback([&](auto) {
+    SendOnDatachannelWhenConnectedCallback(callee2.get(), "KENT",
+                                           callee2_sent_on_dc);
+  });
+
+  caller()->CreateAndSetAndSignalOffer();
+  ASSERT_THAT(WaitUntil([&] { return caller()->pc()->signaling_state(); },
+                        Eq(PeerConnectionInterface::kHaveRemotePrAnswer)),
+              IsRtcOk());
+
+  // Wait until callee1 receives caller's ~1.3 KB ML-KEM768 ClientHello and
+  // places its ServerHello flight onto the delayed TURN path, then immediately
+  // apply callee2's final answer while ServerHello #1 is still in flight.
+  ASSERT_THAT(
+      WaitUntil(
+          [&] {
+            auto sctp_transport_name =
+                callee()->pc_internal()->sctp_transport_name();
+            if (!sctp_transport_name.has_value()) {
+              return uint64_t{0};
+            }
+            uint64_t bytes_received = 0;
+            SendTask(network_thread(), [&] {
+              auto stats_map =
+                  callee()->pc_internal()->GetTransportStatsByNames(
+                      {*sctp_transport_name});
+              auto it = stats_map.find(*sctp_transport_name);
+              if (it != stats_map.end() && !it->second.channel_stats.empty()) {
+                bytes_received = it->second.channel_stats[0]
+                                     .ice_transport_stats.bytes_received;
+              }
+            });
+            return bytes_received;
+          },
+          Gt(1000u)),
+      IsRtcOk());
+
+  callee2->ReceiveSdpMessage(SdpType::kOffer, saved_offer);
+  WaitConnectedAndDcOpen(/* prAnswer= */ false, caller(), callee2.get());
+  VerifyReceivedDcMessages(caller(), "KENT", callee2_sent_on_dc);
+  VerifyReceivedDcMessages(callee2.get(), "KESO", caller_sent_on_dc);
+}
+
+namespace {
+
+class HeldSignalingReceiver : public SignalingMessageReceiver {
+ public:
+  void ReceiveSdpMessage(SdpType type, const std::string& msg) override {
+    sdp_type = type;
+    sdp = msg;
+  }
+  void ReceiveIceMessage(const std::string& sdp_mid,
+                         int sdp_mline_index,
+                         const std::string& msg) override {
+    candidates.push_back({sdp_mid, sdp_mline_index, msg});
+  }
+
+  struct HeldCandidate {
+    std::string sdp_mid;
+    int sdp_mline_index;
+    std::string msg;
+  };
+
+  SdpType sdp_type = SdpType::kAnswer;
+  std::string sdp;
+  std::vector<HeldCandidate> candidates;
+};
+
+}  // namespace
+
+// Verifies switching to a second callee that received the offer concurrently
+// and sent early STUN checks whose peer-reflexive connection was pruned while
+// the first callee was selected.
+TEST_F(PeerConnectionPrAnswerSwitchTest,
+       SwitchCalleeAfterEarlyPrflxConnectionPruned) {
+  std::atomic<int> caller_sent_on_dc(0);
+  std::atomic<int> callee2_sent_on_dc(0);
+
+  SetFieldTrials("WebRTC-InvalidateRemoteIceOnDtlsFingerprintChange/Enabled/");
+
+  HeldSignalingReceiver held_callee2_signaling;
+  auto callee2 = SetupCallee2AndDc(/* addTurn= */ false);
+  callee2->set_signaling_message_receiver(&held_callee2_signaling);
+
+  std::string saved_offer;
+  caller()->SetGeneratedSdpMunger(
+      [&](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        sdp->ToString(&saved_offer);
+      });
+  callee()->SetGeneratedSdpMunger(
+      [](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        SetSdpType(sdp, SdpType::kPrAnswer);
+      });
+
+  caller()->CreateAndSetAndSignalOffer();
+  WaitConnectedAndDcOpen(/* prAnswer= */ true, caller(), callee());
+
+  // Deliver the offer and caller's gathered candidates to callee2 while
+  // holding callee2's answer/candidates from caller, simulating a second
+  // ringing endpoint sending early STUN binding requests.
+  callee2->ReceiveSdpMessage(SdpType::kOffer, saved_offer);
+  ASSERT_THAT(
+      WaitUntil([&] { return !held_callee2_signaling.sdp.empty(); }, IsTrue()),
+      IsRtcOk());
+  const SessionDescriptionInterface* caller_local =
+      caller()->pc()->local_description();
+  ASSERT_NE(caller_local, nullptr);
+  for (size_t i = 0; i < caller_local->number_of_mediasections(); ++i) {
+    const IceCandidateCollection* section_candidates =
+        caller_local->candidates(i);
+    for (size_t j = 0; j < section_candidates->count(); ++j) {
+      std::string cand_sdp;
+      ASSERT_TRUE(section_candidates->at(j)->ToString(&cand_sdp));
+      callee2->ReceiveIceMessage(section_candidates->at(j)->sdp_mid(),
+                                 section_candidates->at(j)->sdp_mline_index(),
+                                 cand_sdp);
+    }
+  }
+
+  // Wait until caller creates and prunes (timeout == true) the peer-reflexive
+  // connection from callee2's early STUN checks.
+  ASSERT_THAT(
+      WaitUntil(
+          [&] {
+            auto sctp_transport_name =
+                caller()->pc_internal()->sctp_transport_name();
+            if (!sctp_transport_name.has_value()) {
+              return false;
+            }
+            bool has_pruned_prflx = false;
+            SendTask(network_thread(), [&] {
+              auto stats_map =
+                  caller()->pc_internal()->GetTransportStatsByNames(
+                      {*sctp_transport_name});
+              auto it = stats_map.find(*sctp_transport_name);
+              if (it == stats_map.end() || it->second.channel_stats.empty()) {
+                return;
+              }
+              for (const ConnectionInfo& info :
+                   it->second.channel_stats[0]
+                       .ice_transport_stats.connection_infos) {
+                if (info.remote_candidate.is_prflx() && info.timeout) {
+                  has_pruned_prflx = true;
+                  break;
+                }
+              }
+            });
+            return has_pruned_prflx;
+          },
+          IsTrue()),
+      IsRtcOk());
+
+  caller()->set_connection_change_callback([&](auto) {
+    SendOnDatachannelWhenConnectedCallback(caller(), "KESO", caller_sent_on_dc);
+  });
+  caller()->data_observer()->set_state_change_callback([&](auto) {
+    SendOnDatachannelWhenConnectedCallback(caller(), "KESO", caller_sent_on_dc);
+  });
+  callee2->set_connection_change_callback([&](auto) {
+    SendOnDatachannelWhenConnectedCallback(callee2.get(), "KENT",
+                                           callee2_sent_on_dc);
+  });
+  callee2->data_observer()->set_state_change_callback([&](auto) {
+    SendOnDatachannelWhenConnectedCallback(callee2.get(), "KENT",
+                                           callee2_sent_on_dc);
+  });
+
+  // Now deliver callee2's final answer and candidates to caller.
+  callee2->set_signaling_message_receiver(caller());
+  caller()->ReceiveSdpMessage(held_callee2_signaling.sdp_type,
+                              held_callee2_signaling.sdp);
+  for (const auto& cand : held_callee2_signaling.candidates) {
+    caller()->ReceiveIceMessage(cand.sdp_mid, cand.sdp_mline_index, cand.msg);
+  }
+
+  WaitConnectedAndDcOpen(/* prAnswer= */ false, caller(), callee2.get());
+  VerifyReceivedDcMessages(caller(), "KENT", callee2_sent_on_dc);
+  VerifyReceivedDcMessages(callee2.get(), "KESO", caller_sent_on_dc);
+  // Superseded callee1 should receive DTLS close_notify and close its DTLS and
+  // data channel transports.
+  EXPECT_THAT(WaitUntil(
+                  [&] {
+                    DtlsTransportState state = DtlsTransportState::kNew;
+                    SendTask(network_thread(), [&] {
+                      auto sctp = callee()->pc()->GetSctpTransport();
+                      if (sctp && sctp->dtls_transport()) {
+                        state = sctp->dtls_transport()->Information().state();
+                      }
+                    });
+                    return state;
+                  },
+                  Eq(DtlsTransportState::kClosed)),
+              IsRtcOk());
+  EXPECT_THAT(WaitUntil([&] { return callee()->data_channel()->state(); },
+                        Eq(DataChannelInterface::kClosed)),
+              IsRtcOk());
+}
+#endif  // WEBRTC_HAVE_SCTP
 
 }  // namespace webrtc

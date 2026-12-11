@@ -352,11 +352,12 @@ void JsepTransport::SetRemoteIceParameters(
 RTCError JsepTransport::SetNegotiatedDtlsParameters(
     DtlsTransportInternal* dtls_transport,
     std::optional<SSLRole> dtls_role,
-    SSLFingerprint* remote_fingerprint) {
+    SSLFingerprint* remote_fingerprint,
+    const IceParameters& remote_ice_parameters) {
   RTC_DCHECK(dtls_transport);
   return dtls_transport->SetRemoteParameters(
       remote_fingerprint->algorithm, remote_fingerprint->digest.cdata(),
-      remote_fingerprint->digest.size(), dtls_role);
+      remote_fingerprint->digest.size(), dtls_role, remote_ice_parameters);
 }
 
 bool JsepTransport::SetRtcpMux(bool enable,
@@ -496,15 +497,19 @@ RTCError JsepTransport::NegotiateAndSetDtlsParameters(
     }
   }
 
+  const IceParameters remote_ice_parameters =
+      remote_description_->transport_desc.GetIceParameters();
   RTCError error = SetNegotiatedDtlsParameters(
-      rtp_dtls_transport(), negotiated_dtls_role, remote_fingerprint.get());
+      rtp_dtls_transport(), negotiated_dtls_role, remote_fingerprint.get(),
+      remote_ice_parameters);
   if (!error.ok()) {
     return error;
   }
 
   if (rtcp_dtls_transport()) {
     error = SetNegotiatedDtlsParameters(
-        rtcp_dtls_transport(), negotiated_dtls_role, remote_fingerprint.get());
+        rtcp_dtls_transport(), negotiated_dtls_role, remote_fingerprint.get(),
+        remote_ice_parameters);
   }
 
   return error;

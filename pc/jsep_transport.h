@@ -222,7 +222,8 @@ class JsepTransport {
   static RTCError SetNegotiatedDtlsParameters(
       DtlsTransportInternal* dtls_transport,
       std::optional<SSLRole> dtls_role,
-      SSLFingerprint* remote_fingerprint);
+      SSLFingerprint* remote_fingerprint,
+      const IceParameters& remote_ice_parameters);
 
   bool GetTransportStats(DtlsTransportInternal* dtls_transport,
                          int component,

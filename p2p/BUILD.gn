@@ -265,6 +265,7 @@ rtc_library("dtls_transport") {
     ":dtls_utils",
     ":ice_transport_internal",
     ":packet_transport_internal",
+    ":transport_description",
     "../api:dtls_transport_interface",
     "../api:field_trials_view",
     "../api:ice_transport_interface",
@@ -294,6 +295,7 @@ rtc_library("dtls_transport") {
     "../rtc_base:stream",
     "../rtc_base:stringutils",
     "../rtc_base:threading",
+    "../rtc_base/containers:flat_set",
     "../rtc_base/network:received_packet",
     "../rtc_base/network:sent_packet",
     "../rtc_base/system:no_unique_address",
@@ -323,6 +325,7 @@ rtc_library("dtls_transport_internal") {
   deps = [
     ":ice_transport_internal",
     ":packet_transport_internal",
+    ":transport_description",
     "../api:dtls_transport_interface",
     "../api:rtc_error",
     "../api:scoped_refptr",

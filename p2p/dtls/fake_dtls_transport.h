@@ -182,6 +182,7 @@ class FakeDtlsTransport : public DtlsTransportInternal {
   const std::string& transport_name() const override { return transport_name_; }
   int component() const override { return component_; }
   const SSLFingerprint& dtls_fingerprint() const { return dtls_fingerprint_; }
+  using DtlsTransportInternal::SetRemoteParameters;
   RTCError SetRemoteParameters(absl::string_view alg,
                                const uint8_t* digest,
                                size_t digest_len,

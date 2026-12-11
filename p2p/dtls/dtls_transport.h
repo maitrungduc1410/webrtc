@@ -18,6 +18,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "absl/functional/any_invocable.h"
@@ -33,12 +34,14 @@
 #include "api/units/timestamp.h"
 #include "p2p/base/ice_transport_internal.h"
 #include "p2p/base/packet_transport_internal.h"
+#include "p2p/base/transport_description.h"
 #include "p2p/dtls/dtls_stun_piggyback_controller.h"
 #include "p2p/dtls/dtls_transport_internal.h"
 #include "p2p/dtls/dtls_utils.h"
 #include "rtc_base/async_packet_socket.h"
 #include "rtc_base/buffer.h"
 #include "rtc_base/buffer_queue.h"
+#include "rtc_base/containers/flat_set.h"
 #include "rtc_base/network/received_packet.h"
 #include "rtc_base/network/sent_packet.h"
 #include "rtc_base/network_route.h"
@@ -176,7 +179,7 @@ class DtlsTransportInternalImpl : public DtlsTransportInternal {
   bool IsDtlsActive() const override;
 
   // SetLocalCertificate is what makes DTLS active. It must be called before
-  // SetRemoteFinterprint.
+  // SetRemoteFingerprint.
   // TODO(deadbeef): Once DtlsTransportInternalImpl no longer has the concept of
   // being "active" or not (acting as a passthrough if not active), just require
   // this certificate on construction or "Start".
@@ -188,6 +191,12 @@ class DtlsTransportInternalImpl : public DtlsTransportInternal {
                                const uint8_t* digest,
                                size_t digest_len,
                                std::optional<SSLRole> role) override;
+  RTCError SetRemoteParameters(
+      absl::string_view digest_alg,
+      const uint8_t* digest,
+      size_t digest_len,
+      std::optional<SSLRole> role,
+      std::optional<IceParameters> remote_ice_parameters) override;
 
   // Called to send a packet (via DTLS, if turned on).
   int SendPacket(const char* data,
@@ -306,10 +315,12 @@ class DtlsTransportInternalImpl : public DtlsTransportInternal {
   // TODO(deadbeef): Rename to "Start" like in ORTC?
   bool SetRemoteFingerprint(absl::string_view digest_alg,
                             const uint8_t* digest,
-                            size_t digest_len);
+                            size_t digest_len,
+                            std::optional<IceParameters> remote_ice_parameters);
 
   SslStreamFactory ssl_stream_factory_;
   const Environment env_;
+  const bool invalidate_remote_ice_on_dtls_fingerprint_change_;
   RTC_NO_UNIQUE_ADDRESS SequenceChecker thread_checker_;
 
   const int component_;
@@ -330,6 +341,14 @@ class DtlsTransportInternalImpl : public DtlsTransportInternal {
   const SSLProtocolVersion ssl_max_version_;
   Buffer remote_fingerprint_value_;
   std::string remote_fingerprint_algorithm_;
+  struct IceParametersLess {
+    bool operator()(const IceParameters& lhs, const IceParameters& rhs) const {
+      return std::tie(lhs.ufrag, lhs.pwd) < std::tie(rhs.ufrag, rhs.pwd);
+    }
+  };
+  // Remote ICE credentials associated with the current remote fingerprint
+  // (multiple entries if the same peer performed an ICE restart).
+  flat_set<IceParameters, IceParametersLess> remote_ice_parameters_;
 
   // Cached DTLS ClientHello packet that was received before we started the
   // DTLS handshake. This could happen if the hello was received before the

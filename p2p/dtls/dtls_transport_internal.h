@@ -25,6 +25,7 @@
 #include "api/task_queue/task_queue_base.h"
 #include "p2p/base/ice_transport_internal.h"
 #include "p2p/base/packet_transport_internal.h"
+#include "p2p/base/transport_description.h"
 #include "rtc_base/buffer.h"
 #include "rtc_base/callback_list.h"
 #include "rtc_base/checks.h"
@@ -104,10 +105,24 @@ class DtlsTransportInternal : public PacketTransportInternal {
   virtual void MaybeStartDtlsInStun() = 0;
 
   // Set DTLS remote fingerprint and role. Must be after local identity set.
+  // TODO: b/595071048 - Migrate remaining callers to the 5-arg overload and
+  // remove this overload.
   virtual RTCError SetRemoteParameters(absl::string_view digest_alg,
                                        const uint8_t* digest,
                                        size_t digest_len,
                                        std::optional<SSLRole> role) = 0;
+
+  // Variant that also receives the remote ICE parameters associated with the
+  // remote fingerprint so superseded remote ICE credentials can be invalidated
+  // on the underlying IceTransportInternal when the fingerprint changes.
+  virtual RTCError SetRemoteParameters(
+      absl::string_view digest_alg,
+      const uint8_t* digest,
+      size_t digest_len,
+      std::optional<SSLRole> role,
+      std::optional<IceParameters> /* remote_ice_parameters */) {
+    return SetRemoteParameters(digest_alg, digest, digest_len, role);
+  }
 
   // Expose the underneath IceTransport.
   virtual IceTransportInternal* ice_transport() = 0;

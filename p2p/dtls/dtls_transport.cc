@@ -25,6 +25,7 @@
 #include "api/crypto/crypto_options.h"
 #include "api/dtls_transport_interface.h"
 #include "api/environment/environment.h"
+#include "api/field_trials_view.h"
 #include "api/ice_transport_interface.h"
 #include "api/rtc_error.h"
 #include "api/rtc_event_log/rtc_event_log.h"
@@ -37,6 +38,7 @@
 #include "logging/rtc_event_log/events/rtc_event_dtls_writable_state.h"
 #include "p2p/base/ice_transport_internal.h"
 #include "p2p/base/packet_transport_internal.h"
+#include "p2p/base/transport_description.h"
 #include "p2p/dtls/dtls_stun_piggyback_callbacks.h"
 #include "p2p/dtls/dtls_stun_piggyback_controller.h"
 #include "p2p/dtls/dtls_transport_internal.h"
@@ -44,6 +46,7 @@
 #include "rtc_base/async_packet_socket.h"
 #include "rtc_base/buffer.h"
 #include "rtc_base/checks.h"
+#include "rtc_base/containers/flat_set.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/network/received_packet.h"
 #include "rtc_base/network/sent_packet.h"
@@ -71,6 +74,13 @@ HistogramDtlsVersion ToHistogramDtlsVersion(int version_bytes) {
     default:
       return HistogramDtlsVersion::kUnknown;
   }
+}
+
+// 4-arg SetRemoteParameters() callers pass std::nullopt, and
+// IceParameters::Validate() allows empty legacy credentials.
+bool IsEmpty(const std::optional<IceParameters>& parameters) {
+  return !parameters.has_value() || parameters->ufrag.empty() ||
+         parameters->pwd.empty();
 }
 
 }  // namespace
@@ -242,6 +252,9 @@ DtlsTransportInternalImpl::DtlsTransportInternalImpl(
     SslStreamFactory ssl_stream_factory)
     : ssl_stream_factory_(std::move(ssl_stream_factory)),
       env_(env),
+      invalidate_remote_ice_on_dtls_fingerprint_change_(
+          env_.field_trials().IsEnabled(
+              "WebRTC-InvalidateRemoteIceOnDtlsFingerprintChange")),
       component_(ice_transport->internal()->component()),
       ice_transport_(std::move(ice_transport)),
       downward_(nullptr),
@@ -385,6 +398,16 @@ RTCError DtlsTransportInternalImpl::SetRemoteParameters(
     const uint8_t* digest,
     size_t digest_len,
     std::optional<SSLRole> role) {
+  return SetRemoteParameters(digest_alg, digest, digest_len, role,
+                             std::nullopt);
+}
+
+RTCError DtlsTransportInternalImpl::SetRemoteParameters(
+    absl::string_view digest_alg,
+    const uint8_t* digest,
+    size_t digest_len,
+    std::optional<SSLRole> role,
+    std::optional<IceParameters> remote_ice_parameters) {
   Buffer remote_fingerprint_value(digest, digest_len);
   bool is_dtls_restart =
       dtls_active_ && remote_fingerprint_value_ != remote_fingerprint_value;
@@ -404,7 +427,8 @@ RTCError DtlsTransportInternalImpl::SetRemoteParameters(
     }
   }
   // Apply remote fingerprint.
-  if (!SetRemoteFingerprint(digest_alg, digest, digest_len)) {
+  if (!SetRemoteFingerprint(digest_alg, digest, digest_len,
+                            std::move(remote_ice_parameters))) {
     return RTCError(RTCErrorType::INVALID_PARAMETER,
                     "Failed to apply remote fingerprint.");
   }
@@ -414,8 +438,17 @@ RTCError DtlsTransportInternalImpl::SetRemoteParameters(
 bool DtlsTransportInternalImpl::SetRemoteFingerprint(
     absl::string_view digest_alg,
     const uint8_t* digest,
-    size_t digest_len) {
+    size_t digest_len,
+    std::optional<IceParameters> remote_ice_parameters) {
   Buffer remote_fingerprint_value(digest, digest_len);
+
+  // Track remote ICE credentials associated with this DTLS session (including
+  // across same-peer ICE restarts where the fingerprint is unchanged) so all
+  // superseded credentials can be invalidated if the fingerprint changes.
+  if (invalidate_remote_ice_on_dtls_fingerprint_change_ && dtls_active_ &&
+      !digest_alg.empty() && !IsEmpty(remote_ice_parameters)) {
+    remote_ice_parameters_.insert(*remote_ice_parameters);
+  }
 
   // Once we have the local certificate, the same remote fingerprint can be set
   // multiple times.
@@ -473,10 +506,34 @@ bool DtlsTransportInternalImpl::SetRemoteFingerprint(
 
   // If the fingerprint is changing, we'll tear down the DTLS association and
   // create a new one, resetting our state.
-  if (dtls_ && fingerprint_changing) {
-    dtls_.reset(nullptr);
-    set_dtls_state(DtlsTransportState::kNew);
-    set_writable(false);
+  if (fingerprint_changing) {
+    if (dtls_) {
+      // Clear `downward_` before destroying `dtls_` (which owns the stream) so
+      // `downward_` is never dangling across teardown, callbacks, or if
+      // SetupDtls() fails before reassigning it.
+      downward_ = nullptr;
+      dtls_.reset(nullptr);
+      set_dtls_state(DtlsTransportState::kNew);
+      set_writable(false);
+    }
+    if (invalidate_remote_ice_on_dtls_fingerprint_change_) {
+      // Drop any cached early ClientHello from the previous peer so stale
+      // handshake flights cannot interfere with the new handshake.
+      cached_client_hello_.clear();
+      auto ice_parameters_to_clear = std::exchange(remote_ice_parameters_, {});
+      if (!IsEmpty(remote_ice_parameters)) {
+        // Keep active credentials intact (for the new peer or a same-peer
+        // DTLS-only restart where the fingerprint changes without an ICE
+        // restart) and invalidate superseded credentials. Skip invalidation
+        // when new credentials are empty because a peer switch cannot be
+        // distinguished from a DTLS-only restart.
+        ice_parameters_to_clear.erase(*remote_ice_parameters);
+        remote_ice_parameters_.insert(*remote_ice_parameters);
+        for (const IceParameters& params : ice_parameters_to_clear) {
+          ice_transport()->InvalidateRemoteIceParameters(params);
+        }
+      }
+    }
   }
 
   if (!SetupDtls()) {
