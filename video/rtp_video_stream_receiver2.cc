@@ -784,7 +784,9 @@ RtpVideoStreamReceiver2::ParsePacketHeaderExtensions(
     video_header.playout_delay = rtp_packet.GetExtension<PlayoutDelayLimits>();
   }
 
-  if (!rtp_packet.recovered()) {
+  // Sframe packets update the receive timestamps on arrival, before the Sframe
+  // packet buffer releases their frame.
+  if (!rtp_packet.recovered() && !sframe_required_by_negotiation_) {
     UpdatePacketReceiveTimestamps(
         rtp_packet, video_header.frame_type == VideoFrameType::kVideoFrameKey);
   }
@@ -1433,6 +1435,13 @@ void RtpVideoStreamReceiver2::InsertSframePacket(
                         << sframe_packet.error().message()
                         << ", ssrc: " << rtp_packet.Ssrc();
     return;
+  }
+
+  // The Sframe packet buffer may hold the packet until the rest of its frame
+  // arrives, so the receive timestamps are updated now. Only the dependency
+  // descriptor tells before decryption whether the packet starts a key frame.
+  if (!rtp_packet.recovered()) {
+    UpdatePacketReceiveTimestamps(rtp_packet, StartsKeyFrame(rtp_packet));
   }
 
   std::visit(absl::Overload(
