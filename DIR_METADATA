@@ -1,3 +1,6 @@
 monorail {
   project: "webrtc"
 }
+
+# Agentic code review rules distilled from historical WebRTC code reviews.
+mixins: "//knowledge_base/COMMON_METADATA"
