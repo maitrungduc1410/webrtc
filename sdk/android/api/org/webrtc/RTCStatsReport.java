@@ -54,9 +54,9 @@ public class RTCStatsReport {
   }
 
   // TODO(bugs.webrtc.org/8557) Use ctor directly with full Map type.
-  @SuppressWarnings({"unchecked", "UnusedMethod"})
+  @SuppressWarnings("UnusedMethod")
   @CalledByNative
-  private static RTCStatsReport create(long timestampUs, Map stats) {
+  private static RTCStatsReport create(long timestampUs, Map<String, RTCStats> stats) {
     return new RTCStatsReport(timestampUs, stats);
   }
 }

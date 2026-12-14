@@ -24,7 +24,6 @@ import android.system.Os;
 import android.util.Log;
 
 import org.jni_zero.JNINamespace;
-import org.jni_zero.JniType;
 import org.jni_zero.NativeMethods;
 
 import org.webrtc.native_test.StrictModeContext;

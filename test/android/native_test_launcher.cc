@@ -67,11 +67,12 @@ static void JNI_NativeTestWebrtc_RunTests(
     const jni_zero::JavaRef<jstring>& jstdout_file_path,
     const jni_zero::JavaRef<jstring>& jtest_data_dir) {
   std::string command_line_flags =
-      jcommand_line_flags.ConvertTo<std::string>(env);
+      ASCIIJavaStringToUTF8(env, jcommand_line_flags.obj());
   std::string command_line_file_path =
-      jcommand_line_file_path.ConvertTo<std::string>(env);
-  std::string stdout_file_path = jstdout_file_path.ConvertTo<std::string>(env);
-  std::string test_data_dir = jtest_data_dir.ConvertTo<std::string>(env);
+      ASCIIJavaStringToUTF8(env, jcommand_line_file_path.obj());
+  std::string stdout_file_path =
+      ASCIIJavaStringToUTF8(env, jstdout_file_path.obj());
+  std::string test_data_dir = ASCIIJavaStringToUTF8(env, jtest_data_dir.obj());
 
   AndroidLog(
       ANDROID_LOG_INFO,

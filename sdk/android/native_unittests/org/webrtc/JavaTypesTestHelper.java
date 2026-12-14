@@ -15,7 +15,7 @@ import java.util.Map;
 
 public class JavaTypesTestHelper {
   @CalledByNative
-  public static Map createTestStringMap() {
+  public static Map<String, String> createTestStringMap() {
     Map<String, String> testMap = new HashMap<String, String>();
     testMap.put("one", "1");
     testMap.put("two", "2");

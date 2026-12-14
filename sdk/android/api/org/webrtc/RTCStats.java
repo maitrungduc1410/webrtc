@@ -105,9 +105,8 @@ public class RTCStats {
   }
 
   // TODO(bugs.webrtc.org/8557) Use ctor directly with full Map type.
-  @SuppressWarnings("unchecked")
   @CalledByNative
-  static RTCStats create(long timestampUs, String type, String id, Map members) {
+  static RTCStats create(long timestampUs, String type, String id, Map<String, Object> members) {
     return new RTCStats(timestampUs, type, id, members);
   }
 }

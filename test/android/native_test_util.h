@@ -12,11 +12,10 @@
 #define TEST_ANDROID_NATIVE_TEST_UTIL_H_
 
 #include <android/log.h>
+#include <jni.h>
 
 #include <string>
 #include <vector>
-
-#include "third_party/jni_zero/jni_zero.h"
 
 // Helper methods for setting up environment for running gtest tests
 // inside an APK.
@@ -50,14 +49,5 @@ class ScopedMainEntryLogger {
 }  // namespace android
 }  // namespace test
 }  // namespace webrtc
-
-namespace jni_zero {
-template <>
-inline std::string FromJniType<std::string>(JNIEnv* env,
-                                            const JavaRef<jobject>& input) {
-  return webrtc::test::android::ASCIIJavaStringToUTF8(
-      env, static_cast<jstring>(input.obj()));
-}
-}  // namespace jni_zero
 
 #endif  // TEST_ANDROID_NATIVE_TEST_UTIL_H_
