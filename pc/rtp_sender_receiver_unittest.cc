@@ -39,6 +39,7 @@
 #include "api/rtp_packet_infos.h"
 #include "api/rtp_parameters.h"
 #include "api/rtp_receiver_interface.h"
+#include "api/rtp_sender_interface.h"
 #include "api/scoped_refptr.h"
 #include "api/sframe/sframe_decryptor_interface.h"
 #include "api/sframe/sframe_encryptor_interface.h"
@@ -2425,6 +2426,90 @@ TEST_F(RtpSenderReceiverTest, SetParametersAsyncCompletionAfterSsrcChange) {
   EXPECT_EQ(video_rtp_sender_->GetParameters(), channel_params);
 
   DestroyVideoRtpSender();
+}
+
+namespace {
+
+class DeferredSetParametersVideoMediaSendChannel
+    : public FakeVideoMediaSendChannel {
+ public:
+  DeferredSetParametersVideoMediaSendChannel(const VideoOptions& options,
+                                             TaskQueueBase* network_thread)
+      : FakeVideoMediaSendChannel(options, network_thread) {}
+
+  RTCError SetRtpSendParameters(uint32_t ssrc,
+                                const RtpParameters& parameters,
+                                SetParametersCallback callback) override {
+    if (callback) {
+      pending_callback_ = std::move(callback);
+      return RTCError::OK();
+    }
+    return FakeVideoMediaSendChannel::SetRtpSendParameters(ssrc, parameters,
+                                                           std::move(callback));
+  }
+
+  SetParametersCallback TakePendingCallback() {
+    return std::move(pending_callback_);
+  }
+
+ private:
+  SetParametersCallback pending_callback_;
+};
+
+class RtpSenderReceiverDeferredSetParametersTest
+    : public RtpSenderReceiverTest {
+ protected:
+  SetParametersCallback StartSetParametersAsyncAndDestroySender(
+      SetParametersCallback user_callback) {
+    auto channel = std::make_unique<DeferredSetParametersVideoMediaSendChannel>(
+        VideoOptions(), network_thread_.get());
+    DeferredSetParametersVideoMediaSendChannel* channel_ptr = channel.get();
+    channel_ptr->AddSendStream(StreamParams::CreateLegacy(kVideoSsrc));
+    video_media_send_channel_ = std::move(channel);
+
+    CreateVideoRtpSender();
+
+    RtpParameters params = video_rtp_sender_->GetParameters();
+    EXPECT_EQ(1u, params.encodings.size());
+    params.encodings[0].max_bitrate_bps = 100000;
+
+    video_rtp_sender_->SetParametersAsync(params, std::move(user_callback));
+    FlushNetwork();
+
+    DestroyVideoRtpSender();
+
+    return network_thread_->BlockingCall(
+        [&] { return channel_ptr->TakePendingCallback(); });
+  }
+};
+
+}  // namespace
+
+TEST_F(RtpSenderReceiverDeferredSetParametersTest,
+       CallbackAfterSenderDestroyedOnOtherThread) {
+  MockFunction<void(RTCError)> callback;
+  EXPECT_CALL(callback, Call).Times(0);
+  SetParametersCallback pending_callback =
+      StartSetParametersAsyncAndDestroySender(callback.AsStdFunction());
+  ASSERT_TRUE(pending_callback);
+
+  // Invoked off the network thread (e.g. from the encoder queue) after the
+  // sender has been destroyed.
+  std::move(pending_callback)(RTCError::OK());
+  FlushNetwork();
+}
+
+TEST_F(RtpSenderReceiverDeferredSetParametersTest,
+       CallbackAfterSenderDestroyedOnNetworkThread) {
+  MockFunction<void(RTCError)> callback;
+  EXPECT_CALL(callback, Call).Times(0);
+  SetParametersCallback pending_callback =
+      StartSetParametersAsyncAndDestroySender(callback.AsStdFunction());
+  ASSERT_TRUE(pending_callback);
+
+  network_thread_->BlockingCall(
+      [&] { std::move(pending_callback)(RTCError::OK()); });
+  FlushNetwork();
 }
 
 // The parameters are read back when the sender is attached to a send stream,

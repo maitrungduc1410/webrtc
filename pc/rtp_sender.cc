@@ -526,7 +526,8 @@ RTCError RtpSenderBase::SetParametersInternal(const RtpParameters& parameters,
   // Note: The callback might be invoked on a thread other than the network
   // thread (e.g. the encoder queue). In that case, we must post a task back
   // to the network thread to safely access `media_channel_`.
-  auto callback_wrapper = [this, blocking, &blocking_applied_parameters,
+  auto callback_wrapper = [this, network_thread = network_thread_, blocking,
+                           &blocking_applied_parameters,
                            signaling_safety = signaling_safety_.flag(),
                            network_safety_flag = network_safety_,
                            input_parameters = parameters,
@@ -578,11 +579,13 @@ RTCError RtpSenderBase::SetParametersInternal(const RtpParameters& parameters,
           }
         };
 
-    if (network_thread_->IsCurrent()) {
-      on_network_thread();
+    if (network_thread->IsCurrent()) {
+      if (blocking || network_safety_flag->alive()) {
+        on_network_thread();
+      }
     } else {
-      network_thread_->PostTask(SafeTask(std::move(network_safety_flag),
-                                         std::move(on_network_thread)));
+      network_thread->PostTask(SafeTask(std::move(network_safety_flag),
+                                        std::move(on_network_thread)));
     }
   };
 
