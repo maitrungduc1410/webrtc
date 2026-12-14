@@ -13,12 +13,15 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <ostream>
 #include <set>
 #include <span>
+#include <string>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -29,6 +32,7 @@
 #include "api/scoped_refptr.h"
 #include "api/test/create_frame_generator.h"
 #include "api/test/frame_generator_interface.h"
+#include "api/transport/rtp/dependency_descriptor.h"
 #include "api/units/data_rate.h"
 #include "api/units/data_size.h"
 #include "api/units/time_delta.h"
@@ -44,6 +48,9 @@
 #include "api/video/video_frame.h"
 #include "api/video/video_frame_buffer.h"
 #include "api/video_codecs/libaom_av1_encoder_factory.h"
+#include "api/video_codecs/reference_structure_controller.h"
+#include "api/video_codecs/scalability_mode.h"
+#include "api/video_codecs/scalability_mode_reference_structure_controller_factory.h"
 #include "api/video_codecs/test/video_codec_test_utils.h"
 #include "api/video_codecs/video_decoder_factory.h"
 #include "api/video_codecs/video_encoder_builders.h"
@@ -573,6 +580,159 @@ class VideoEncoderFunctionalTest
                 TemporalUnitSettings(Timestamp::Millis(100)),
                 std::move(frame_settings));
     return outs;
+  }
+
+  // Drives the encoder with
+  // `ScalabilityModeReferenceStructureControllerFactory` for single-spatial-
+  // layer `mode` at `resolution` (including a mid-stream keyframe restart) and
+  // verifies that every decode target signaled by `FrameDescriptor` decodes
+  // bit-exact identically to decoding the full stream.
+  void VerifyScalabilityModeDecodability(ScalabilityMode mode,
+                                         Resolution resolution) {
+    const Capabilities capabilities = factory_->GetEncoderCapabilities();
+    const PredictionConstraints& constraints =
+        capabilities.prediction_constraints();
+    std::unique_ptr<ReferenceStructureController> controller =
+        ScalabilityModeReferenceStructureControllerFactory(mode).Create(
+            constraints);
+    ASSERT_THAT(controller, NotNull());
+    ASSERT_EQ(controller->num_spatial_layers(), 1);
+
+    TestConfig config = CreateTestConfig(capabilities);
+    StaticEncoderSettings static_settings =
+        StaticEncoderSettingsBuilder()
+            .MaxEncodeDimensions(resolution)
+            .EncodingFormat(config.static_settings.encoding_format())
+            .RcMode(config.static_settings.rc_mode())
+            .MaxNumberOfThreads(config.static_settings.max_number_of_threads())
+            .Build();
+    std::unique_ptr<VideoEncoderInterface> enc =
+        factory_->CreateEncoder(static_settings, {});
+    ASSERT_THAT(enc, NotNull());
+
+    struct EncodedLayerFrame {
+      int spatial_id = 0;
+      FrameType requested_type = FrameType::kDeltaFrame;
+      Resolution resolution;
+      std::vector<uint8_t> bitstream;
+      VideoEncoderInterface::EncodeResult result;
+      ReferenceStructureController::FrameDescriptor descriptor;
+    };
+    struct CaptureFrameOutput final
+        : public VideoEncoderInterface::FrameOutput {
+      explicit CaptureFrameOutput(EncodedLayerFrame& frame) : frame_(frame) {}
+      std::span<uint8_t> GetBitstreamOutputBuffer(DataSize size) override {
+        frame_.bitstream.resize(size.bytes());
+        return frame_.bitstream;
+      }
+      void EncodeComplete(
+          const VideoEncoderInterface::EncodeResult& result) override {
+        frame_.result = result;
+      }
+      EncodedLayerFrame& frame_;
+    };
+
+    std::unique_ptr<test::FrameGeneratorInterface> frame_generator =
+        test::CreateSquareFrameGenerator(
+            resolution.width, resolution.height,
+            test::FrameGeneratorInterface::OutputType::kI420,
+            /*num_squares=*/10);
+
+    constexpr int kNumTemporalUnits = 16;
+    constexpr int kRestartAt = 9;
+    constexpr TimeDelta kFrameDuration = TimeDelta::Millis(33);
+    const FrameDependencyStructure dep_structure =
+        controller->DependencyStructure();
+
+    std::deque<EncodedLayerFrame> frames;
+    Timestamp timestamp = Timestamp::Seconds(1);
+    for (int tu = 0; tu < kNumTemporalUnits; ++tu) {
+      const TemporalUnitSettings tu_settings(timestamp);
+      const ReferenceStructureController::TemporalUnitType tu_type =
+          tu == kRestartAt
+              ? ReferenceStructureController::TemporalUnitType::kKeyframe
+              : ReferenceStructureController::TemporalUnitType::kRegular;
+      std::vector<ReferenceStructureController::LayerFrame> layer_frames =
+          controller->NextTemporalUnit(tu_settings, tu_type);
+      ASSERT_EQ(layer_frames.size(), 1u);
+
+      ReferenceStructureController::LayerFrame& layer_frame = layer_frames[0];
+      ASSERT_EQ(layer_frame.settings.spatial_id(), 0);
+      layer_frame.settings.set_resolution(resolution);
+      std::visit(
+          [&](const auto& rate) {
+            using T = std::decay_t<decltype(rate)>;
+            if constexpr (std::is_same_v<T, Cbr>) {
+              layer_frame.settings.set_cbr_options(kFrameDuration,
+                                                   rate.target_bitrate);
+            } else if constexpr (std::is_same_v<T, Cqp>) {
+              layer_frame.settings.set_cqp_options(rate.target_qp);
+            }
+          },
+          config.rate_options);
+
+      EncodedLayerFrame& out = frames.emplace_back();
+      out.spatial_id = 0;
+      out.requested_type = layer_frame.settings.frame_type();
+      out.resolution = resolution;
+      layer_frame.settings.set_frame_output(
+          std::make_unique<CaptureFrameOutput>(out));
+
+      std::vector<FrameEncodeSettings> settings;
+      settings.push_back(std::move(layer_frame.settings));
+      enc->Encode(frame_generator->NextFrame().buffer, tu_settings,
+                  std::move(settings));
+
+      const size_t i = frames.size() - 1;
+      ASSERT_FALSE(frames[i].bitstream.empty()) << "Frame " << i;
+      const auto* data = std::get_if<EncodedData>(&frames[i].result);
+      ASSERT_NE(data, nullptr) << "Frame " << i;
+      EXPECT_EQ(data->frame_type, frames[i].requested_type) << "Frame " << i;
+      std::optional<ReferenceStructureController::FrameDescriptor> desc =
+          controller->OnEncodeDone(frames[i].spatial_id, frames[i].result);
+      ASSERT_TRUE(desc.has_value()) << "Frame " << i;
+      EXPECT_EQ(desc->frame_dependencies.spatial_id, frames[i].spatial_id);
+      EXPECT_EQ(static_cast<int>(
+                    desc->frame_dependencies.decode_target_indications.size()),
+                dep_structure.num_decode_targets);
+      frames[i].descriptor = std::move(*desc);
+      timestamp += kFrameDuration;
+    }
+
+    TestDecoder ref_decoder(env_, decoder_factory_.get(),
+                            factory_->CodecName());
+    ASSERT_TRUE(ref_decoder.IsSupported())
+        << "No matching decoder found for codec: " << factory_->CodecName();
+
+    std::vector<VideoFrame> ref_decoded;
+    ref_decoded.reserve(frames.size());
+    for (size_t i = 0; i < frames.size(); ++i) {
+      ref_decoded.push_back(ref_decoder.Decode(frames[i].bitstream));
+      EXPECT_EQ(GetResolution(ref_decoded.back()), frames[i].resolution)
+          << "Frame " << i;
+    }
+
+    for (int dt = 0; dt < dep_structure.num_decode_targets; ++dt) {
+      TestDecoder dt_decoder(env_, decoder_factory_.get(),
+                             factory_->CodecName());
+      ASSERT_TRUE(dt_decoder.IsSupported());
+      int num_decoded = 0;
+      for (size_t i = 0; i < frames.size(); ++i) {
+        if (frames[i]
+                .descriptor.frame_dependencies.decode_target_indications[dt] ==
+            DecodeTargetIndication::kNotPresent) {
+          continue;
+        }
+        VideoFrame decoded = dt_decoder.Decode(frames[i].bitstream);
+        EXPECT_EQ(GetResolution(decoded), frames[i].resolution)
+            << "Frame " << i << " dt " << dt;
+        EXPECT_TRUE(test::FrameBufsEqual(decoded.video_frame_buffer(),
+                                         ref_decoded[i].video_frame_buffer()))
+            << "Frame " << i << " dt " << dt;
+        ++num_decoded;
+      }
+      EXPECT_GT(num_decoded, 1) << "dt " << dt;
+    }
   }
 
   Environment env_;
@@ -3530,6 +3690,49 @@ TEST_P(VideoEncoderFunctionalTest, PsnrOnNonReferenceFrame) {
       }
     }
   }
+}
+
+TEST_P(VideoEncoderFunctionalTest,
+       ScalabilityModesEachDecodeTargetIsDecodable) {
+  const Capabilities capabilities = factory_->GetEncoderCapabilities();
+  const PredictionConstraints& constraints =
+      capabilities.prediction_constraints();
+  const int alignment = capabilities.input_constraints().pixel_alignment();
+
+  constexpr std::array<ScalabilityMode, 3> kModes = {
+      ScalabilityMode::kL1T1,
+      ScalabilityMode::kL1T2,
+      ScalabilityMode::kL1T3,
+  };
+  constexpr std::array<Resolution, 2> kCandidateResolutions = {{
+      {.width = 320, .height = 192},
+      {.width = 640, .height = 384},
+  }};
+
+  std::optional<Resolution> resolution;
+  for (const Resolution& candidate : kCandidateResolutions) {
+    Resolution aligned = Scale(candidate, Rational(1, 1), alignment);
+    if (FitsWithin(aligned, capabilities.input_constraints())) {
+      resolution = aligned;
+      break;
+    }
+  }
+  ASSERT_TRUE(resolution.has_value())
+      << "No candidate resolution fits encoder input constraints.";
+
+  int tested_modes = 0;
+  for (ScalabilityMode mode : kModes) {
+    SCOPED_TRACE(std::string(ScalabilityModeToString(mode)));
+    if (ScalabilityModeReferenceStructureControllerFactory(mode).Create(
+            constraints) == nullptr) {
+      continue;
+    }
+    VerifyScalabilityModeDecodability(mode, *resolution);
+    ++tested_modes;
+  }
+
+  EXPECT_GT(tested_modes, 0)
+      << "No scalability modes were supported by this encoder.";
 }
 
 std::unique_ptr<VideoEncoderFactoryInterface> CreateLibaomAv1EncoderFactory() {

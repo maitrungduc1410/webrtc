@@ -143,6 +143,9 @@ if (rtc_include_tests) {
     deps = [
       ":video_codec_test_utils",
       "..:libaom_av1_encoder_factory",
+      "..:reference_structure_controller",
+      "..:scalability_mode",
+      "..:scalability_mode_reference_structure_controller_factory",
       "..:video_codecs_api",
       "..:video_encoder_factory_interface",
       "..:video_encoder_interface",
@@ -164,6 +167,7 @@ if (rtc_include_tests) {
       "../../../test:test_support",
       "../../../test:video_test_support",
       "../../environment",
+      "../../transport/rtp:dependency_descriptor",
       "../../video:resolution",
       "../../video:video_frame",
       "../../video:video_frame_i010",

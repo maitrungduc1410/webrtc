@@ -346,6 +346,33 @@ rtc_library("buffer_level_rate_controller_factory") {
   ]
 }
 
+rtc_source_set("reference_structure_controller") {
+  visibility = [ "*" ]
+  sources = [ "reference_structure_controller.h" ]
+
+  deps = [
+    ":video_encoder_factory_interface",
+    ":video_encoder_interface",
+    "../transport/rtp:dependency_descriptor",
+    "../video:video_bitrate_allocation",
+  ]
+}
+
+rtc_library("scalability_mode_reference_structure_controller_factory") {
+  visibility = [ "*" ]
+  sources = [
+    "scalability_mode_reference_structure_controller_factory.cc",
+    "scalability_mode_reference_structure_controller_factory.h",
+  ]
+
+  deps = [
+    ":reference_structure_controller",
+    ":scalability_mode",
+    "../../modules/video_coding/svc:scalable_video_controller_adapter",
+    "../../rtc_base/system:rtc_export",
+  ]
+}
+
 rtc_library("video_encoder_factory_interface") {
   visibility = [ "*" ]
   sources = [

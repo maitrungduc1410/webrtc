@@ -81,6 +81,32 @@ rtc_library("reference_buffer_manager") {
   ]
 }
 
+rtc_library("scalable_video_controller_adapter") {
+  sources = [
+    "scalable_video_controller_adapter.cc",
+    "scalable_video_controller_adapter.h",
+  ]
+  deps = [
+    ":reference_buffer_manager",
+    ":scalability_structures",
+    ":scalable_video_controller",
+    "..:chain_diff_calculator",
+    "..:frame_dependencies_calculator",
+    "../../../api/transport/rtp:dependency_descriptor",
+    "../../../api/units:timestamp",
+    "../../../api/video:video_bitrate_allocation",
+    "../../../api/video:video_codec_constants",
+    "../../../api/video_codecs:reference_structure_controller",
+    "../../../api/video_codecs:scalability_mode",
+    "../../../api/video_codecs:video_encoder_factory_interface",
+    "../../../api/video_codecs:video_encoder_interface",
+    "../../../common_video/generic_frame_descriptor",
+    "../../../rtc_base:checks",
+    "../../../rtc_base:logging",
+    "//third_party/abseil-cpp/absl/container:inlined_vector",
+  ]
+}
+
 rtc_library("svc_rate_allocator") {
   sources = [
     "svc_rate_allocator.cc",
@@ -132,6 +158,32 @@ if (rtc_include_tests) {
       "../../../api/video_codecs:video_encoder_interface",
       "../../../rtc_base:checks",
       "../../../test:test_support",
+    ]
+  }
+
+  rtc_cc_test("scalable_video_controller_adapter_unittest") {
+    sources = [ "scalable_video_controller_adapter_unittest.cc" ]
+    deps = [
+      ":scalability_mode_util",
+      ":scalability_structure_test_helpers",
+      ":scalability_structures",
+      ":scalable_video_controller",
+      ":scalable_video_controller_adapter",
+      "..:chain_diff_calculator",
+      "..:frame_dependencies_calculator",
+      "../../../api/transport/rtp:dependency_descriptor",
+      "../../../api/units:time_delta",
+      "../../../api/units:timestamp",
+      "../../../api/video:video_bitrate_allocation",
+      "../../../api/video:video_codec_constants",
+      "../../../api/video_codecs:reference_structure_controller",
+      "../../../api/video_codecs:scalability_mode",
+      "../../../api/video_codecs:scalability_mode_reference_structure_controller_factory",
+      "../../../api/video_codecs:video_encoder_interface",
+      "../../../common_video/generic_frame_descriptor",
+      "../../../test:test_support",
+      "//third_party/abseil-cpp/absl/algorithm:container",
+      "//third_party/abseil-cpp/absl/strings:string_view",
     ]
   }
 
