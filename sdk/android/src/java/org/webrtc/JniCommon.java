@@ -32,6 +32,11 @@ public class JniCommon {
     JniCommonJni.get().freeByteBuffer(buffer);
   }
 
+  /** Returns true on a WebRTC thread, where dispose() methods must not wait for the teardown. */
+  static boolean isOnWebRtcThread() {
+    return JniCommonJni.get().isOnWebRtcThread();
+  }
+
   @NativeMethods
   interface Natives {
     void addRef(long refCountedPointer);
@@ -41,5 +46,7 @@ public class JniCommon {
     ByteBuffer allocateByteBuffer(int size);
 
     void freeByteBuffer(ByteBuffer buffer);
+
+    boolean isOnWebRtcThread();
   }
 }

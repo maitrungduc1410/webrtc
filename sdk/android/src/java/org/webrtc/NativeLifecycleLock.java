@@ -12,9 +12,10 @@ package org.webrtc;
 
 import androidx.annotation.Nullable;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
@@ -28,6 +29,10 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  *
  * <p>Once a dispose has started, new calls behave as if the object had been disposed instead of
  * waiting for it, since the dispose waits for calls in progress.
+ *
+ * <p>For the same reason, a dispose must not wait on a WebRTC thread. Wrappers of objects that can
+ * be disposed on such a thread use {@link #dispose(NativeDisposer, boolean)} or {@link
+ * #disposeOnTeardownThread}.
  */
 class NativeLifecycleLock {
   public interface NativeCallable<T> {
@@ -50,7 +55,9 @@ class NativeLifecycleLock {
     void dispose(long nativePointer);
   }
 
-  // Runs disposeOnTeardownThread() requests in order on a thread that exits when idle.
+  // Runs disposeOnTeardownThread() and deferred dispose(NativeDisposer, boolean) requests on a
+  // thread that exits when idle. Requests run in order, except that disposeOnTeardownThreadLast()
+  // requests run after all other queued requests.
   private static final ThreadPoolExecutor teardownExecutor = createTeardownExecutor();
 
   private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
@@ -249,6 +256,24 @@ class NativeLifecycleLock {
   }
 
   /**
+   * Like {@link #dispose(NativeDisposer)}, but queues the disposal on the shared teardown thread
+   * and returns right away if {@code onWebRtcThread} is true or the current thread is in a call on
+   * this object. A WebRTC thread must not wait for calls in progress, since they may be waiting for
+   * that thread, and a call can't wait for itself. New calls fail once this returns.
+   */
+  void dispose(NativeDisposer disposer, boolean onWebRtcThread) {
+    if (!onWebRtcThread && lock.getReadHoldCount() == 0) {
+      dispose(disposer);
+      return;
+    }
+    if (disposeCompleted || disposing) {
+      return;
+    }
+    disposing = true;
+    queueTeardown(() -> dispose(disposer), /* runLast= */ false);
+  }
+
+  /**
    * Disposes the native object on a shared teardown thread, which handles requests in order.
    *
    * <p>On that thread, this waits for in-flight calls to finish, marks this lock as disposed and
@@ -261,6 +286,20 @@ class NativeLifecycleLock {
    *     the current thread holds the read lock, since waiting would then deadlock.
    */
   void disposeOnTeardownThread(NativeDisposer disposer, boolean waitForCompletion) {
+    disposeOnTeardownThread(disposer, waitForCompletion, /* runLast= */ false);
+  }
+
+  /**
+   * Like {@link #disposeOnTeardownThread(NativeDisposer, boolean)}, but the request runs after all
+   * other queued teardown requests, including ones queued while it waits. Used for the object that
+   * owns the WebRTC threads, since the other requests may need those threads.
+   */
+  void disposeOnTeardownThreadLast(NativeDisposer disposer, boolean waitForCompletion) {
+    disposeOnTeardownThread(disposer, waitForCompletion, /* runLast= */ true);
+  }
+
+  private void disposeOnTeardownThread(
+      NativeDisposer disposer, boolean waitForCompletion, boolean runLast) {
     boolean wait = waitForCompletion && lock.getReadHoldCount() == 0;
     // `disposing` is already set while an earlier request is pending or its disposer runs. A
     // request that waits is then queued anyway; requests run in order, so it completes once the
@@ -271,7 +310,7 @@ class NativeLifecycleLock {
     // New calls fail from now on, even while the teardown thread is busy with other requests.
     disposing = true;
     CountDownLatch disposed = new CountDownLatch(1);
-    teardownExecutor.execute(
+    queueTeardown(
         () -> {
           try {
             long ptr = detach();
@@ -282,7 +321,8 @@ class NativeLifecycleLock {
             disposeCompleted = true;
             disposed.countDown();
           }
-        });
+        },
+        runLast);
     if (wait) {
       ThreadUtils.awaitUninterruptibly(disposed);
     }
@@ -336,6 +376,38 @@ class NativeLifecycleLock {
     }
   }
 
+  private static void queueTeardown(Runnable runnable, boolean runLast) {
+    teardownExecutor.execute(new TeardownRequest(runnable, runLast));
+  }
+
+  // A request for the teardown thread. Requests run in the order they were queued, except that
+  // `runLast` requests run after all others.
+  private static final class TeardownRequest implements Runnable, Comparable<TeardownRequest> {
+    private static final AtomicLong nextSequenceNumber = new AtomicLong();
+
+    private final Runnable runnable;
+    private final boolean runLast;
+    private final long sequenceNumber = nextSequenceNumber.getAndIncrement();
+
+    TeardownRequest(Runnable runnable, boolean runLast) {
+      this.runnable = runnable;
+      this.runLast = runLast;
+    }
+
+    @Override
+    public void run() {
+      runnable.run();
+    }
+
+    @Override
+    public int compareTo(TeardownRequest other) {
+      if (runLast != other.runLast) {
+        return runLast ? 1 : -1;
+      }
+      return Long.compare(sequenceNumber, other.sequenceNumber);
+    }
+  }
+
   private static ThreadPoolExecutor createTeardownExecutor() {
     ThreadPoolExecutor executor =
         new ThreadPoolExecutor(
@@ -343,7 +415,8 @@ class NativeLifecycleLock {
             /* maximumPoolSize= */ 1,
             /* keepAliveTime= */ 10,
             TimeUnit.SECONDS,
-            new LinkedBlockingQueue<>(),
+            // Only holds TeardownRequests, see queueTeardown().
+            new PriorityBlockingQueue<>(),
             runnable -> {
               Thread thread = new Thread(runnable, "WebRtcTeardown");
               thread.setDaemon(true);

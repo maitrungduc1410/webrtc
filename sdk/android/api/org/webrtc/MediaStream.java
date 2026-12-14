@@ -94,6 +94,10 @@ public class MediaStream {
         false);
   }
 
+  /**
+   * Releases the native stream. On a WebRTC thread, for example in an observer callback, this
+   * returns without waiting and the stream is released on a background thread.
+   */
   @CalledByNative
   public void dispose() {
     lifecycleLock.dispose(
@@ -114,7 +118,8 @@ public class MediaStream {
             removeTrack(preservedVideoTracks.get(0 /* index */));
           }
           JniCommon.nativeReleaseRef(nativeStream);
-        });
+        },
+        JniCommon.isOnWebRtcThread());
   }
 
   public String getId() {

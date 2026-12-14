@@ -227,6 +227,10 @@ public class RtpTransceiver {
     lifecycleLock.run(transceiver -> RtpTransceiverJni.get().stopStandard(transceiver));
   }
 
+  /**
+   * Releases the native transceiver. On a WebRTC thread, for example in an observer callback, this
+   * returns without waiting and the transceiver is released on a background thread.
+   */
   @CalledByNative
   public void dispose() {
     lifecycleLock.dispose(
@@ -234,7 +238,8 @@ public class RtpTransceiver {
           cachedSender.dispose();
           cachedReceiver.dispose();
           JniCommon.nativeReleaseRef(transceiver);
-        });
+        },
+        JniCommon.isOnWebRtcThread());
   }
 
   @NativeMethods

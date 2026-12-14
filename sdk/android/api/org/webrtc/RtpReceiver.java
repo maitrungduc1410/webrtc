@@ -58,6 +58,12 @@ public class RtpReceiver {
     return lifecycleLock.getNativePointer();
   }
 
+  /**
+   * Releases the native receiver. On a WebRTC thread, for example in an observer callback, this
+   * returns without waiting and the receiver is released on a background thread. {@link Observer}
+   * callbacks, and frames of the video track returned by {@link #track()}, may then still be
+   * delivered until the receiver has been released.
+   */
   @CalledByNative
   public void dispose() {
     lifecycleLock.dispose(
@@ -68,7 +74,8 @@ public class RtpReceiver {
             nativeObserver = 0;
           }
           JniCommon.nativeReleaseRef(receiver);
-        });
+        },
+        JniCommon.isOnWebRtcThread());
   }
 
   public void SetObserver(Observer observer) {

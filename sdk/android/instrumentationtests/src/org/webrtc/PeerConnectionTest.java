@@ -16,6 +16,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.mockito.Mockito.mock;
 
 import android.os.SystemClock;
@@ -407,6 +408,98 @@ public class PeerConnectionTest {
 
   @Test
   @SmallTest
+  public void testDisposeTrackInCallbackDuringSetEnabled() throws Exception {
+    PeerConnectionFactory factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
+    PeerConnection.RTCConfiguration config =
+        new PeerConnection.RTCConfiguration(Collections.emptyList());
+    PeerConnection pc = factory.createPeerConnection(config, new EmptyObserver());
+    assertNotNull(pc);
+    AudioSource source = factory.createAudioSource(new MediaConstraints());
+    AudioTrack track = factory.createAudioTrack("audio", source);
+
+    // setEnabled() holds the track's own lock during its blocking call.
+    disposeOnSignalingThreadDuringCall(pc, () -> track.setEnabled(false), track::dispose);
+    pc.dispose();
+    source.dispose();
+    factory.dispose();
+  }
+
+  @Test
+  @SmallTest
+  public void testDisposeDataChannelWithObserverInCallback() throws Exception {
+    PeerConnectionFactory factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
+    PeerConnection.RTCConfiguration config =
+        new PeerConnection.RTCConfiguration(Collections.emptyList());
+    PeerConnection pc = factory.createPeerConnection(config, new EmptyObserver());
+    assertNotNull(pc);
+    DataChannel dataChannel = pc.createDataChannel("data", new DataChannel.Init());
+    assertNotNull(dataChannel);
+    dataChannel.registerObserver(mock(DataChannel.Observer.class));
+
+    // Unregistering the observer blocks on the network thread, so dispose() on the signaling
+    // thread must leave it to the teardown thread.
+    CountDownLatch disposed = new CountDownLatch(1);
+    pc.createOffer(
+        new FailingSdpObserver() {
+          @Override
+          public void onCreateSuccess(SessionDescription sdp) {
+            dataChannel.dispose();
+            disposed.countDown();
+          }
+        },
+        new MediaConstraints());
+    assertTrue(disposed.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+    pc.dispose();
+    // Runs after the pending release of the data channel.
+    factory.dispose();
+    assertDisposed(dataChannel::state);
+  }
+
+  @Test
+  @SmallTest
+  public void testDisposeTrackInCallbackDuringTeardownStartedInCallback() throws Exception {
+    PeerConnectionFactory factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
+    PeerConnection.RTCConfiguration config =
+        new PeerConnection.RTCConfiguration(Collections.emptyList());
+    AudioSource source = factory.createAudioSource(new MediaConstraints());
+    AudioTrack track = factory.createAudioTrack("audio", source);
+    PeerConnection pc =
+        factory.createPeerConnection(
+            config,
+            new EmptyObserver() {
+              @Override
+              public void onSignalingChange(PeerConnection.SignalingState newState) {
+                // Runs on the signaling thread while the teardown closes the PeerConnection, after
+                // the factory's teardown has been requested. The track and source must be released
+                // before the factory stops the WebRTC threads.
+                if (newState == PeerConnection.SignalingState.CLOSED) {
+                  track.dispose();
+                  source.dispose();
+                }
+              }
+            });
+    assertNotNull(pc);
+
+    CountDownLatch disposed = new CountDownLatch(1);
+    pc.createOffer(
+        new FailingSdpObserver() {
+          @Override
+          public void onCreateSuccess(SessionDescription sdp) {
+            pc.dispose();
+            factory.dispose();
+            disposed.countDown();
+          }
+        },
+        new MediaConstraints());
+    assertTrue(disposed.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+    // Waits for the teardown that the callback started.
+    factory.dispose();
+    assertDisposed(track::state);
+    assertDisposed(source::state);
+  }
+
+  @Test
+  @SmallTest
   public void testCallInCallbackDuringPendingDispose() throws Exception {
     PeerConnectionFactory factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
     PeerConnection.RTCConfiguration config =
@@ -506,11 +599,14 @@ public class PeerConnectionTest {
           new PeerConnection.RTCConfiguration(singletonList(turnServer));
 
       AtomicReference<PeerConnection> pcRef = new AtomicReference<>();
+      AtomicReference<DataChannel> dataChannelRef = new AtomicReference<>();
       CountDownLatch disposed = new CountDownLatch(1);
       PeerConnectionDependencies deps =
           PeerConnectionDependencies.builder(new EmptyObserver())
               .setSSLCertificateVerifier(
                   certificate -> {
+                    // Unregistering the observer must not run on the network thread.
+                    dataChannelRef.get().dispose();
                     pcRef.get().dispose();
                     factory.dispose();
                     disposed.countDown();
@@ -522,6 +618,10 @@ public class PeerConnectionTest {
       pcRef.set(pc);
       pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO);
       assertFalse(pc.getReceivers().isEmpty());
+      DataChannel dataChannel = pc.createDataChannel("data", new DataChannel.Init());
+      assertNotNull(dataChannel);
+      dataChannel.registerObserver(mock(DataChannel.Observer.class));
+      dataChannelRef.set(dataChannel);
 
       // Setting the local description starts ICE gathering, which connects to the TLS server.
       pc.setLocalDescription(new FailingSdpObserver());
@@ -534,6 +634,7 @@ public class PeerConnectionTest {
       assertTrue(disposed.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
       // Waits for the teardown that the callback started.
       factory.dispose();
+      assertDisposed(dataChannel::state);
     }
   }
 
@@ -560,6 +661,16 @@ public class PeerConnectionTest {
     assertTrue(disposed.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
     caller.join(TIMEOUT_SECONDS * 1000);
     assertFalse(caller.isAlive());
+  }
+
+  /** Fails unless {@code call} throws because its object has been disposed. */
+  private static void assertDisposed(Runnable call) {
+    try {
+      call.run();
+    } catch (IllegalStateException e) {
+      return;
+    }
+    fail("Expected IllegalStateException");
   }
 
   /** Creates a TLS server socket on 127.0.0.1 that uses a new self-signed certificate. */

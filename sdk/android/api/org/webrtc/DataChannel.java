@@ -169,12 +169,22 @@ public class DataChannel {
         });
   }
 
-  /** Dispose of native resources attached to this channel. */
+  /**
+   * Dispose of native resources attached to this channel. On a WebRTC thread, for example in an
+   * observer callback, this returns without waiting and the channel is released on a background
+   * thread. {@link Observer} callbacks may then still be invoked until the channel has been
+   * released.
+   */
   public void dispose() {
-    if (nativeObserver != 0) {
-      unregisterObserver();
-    }
-    lifecycleLock.dispose(channel -> JniCommon.nativeReleaseRef(channel));
+    lifecycleLock.dispose(
+        channel -> {
+          if (nativeObserver != 0) {
+            DataChannelJni.get().unregisterObserver(this, nativeObserver);
+            nativeObserver = 0;
+          }
+          JniCommon.nativeReleaseRef(channel);
+        },
+        JniCommon.isOnWebRtcThread());
   }
 
   @CalledByNative

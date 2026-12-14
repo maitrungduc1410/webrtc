@@ -62,6 +62,11 @@ public class NativeLifecycleLockTest {
     public void freeByteBuffer(ByteBuffer buffer) {
       throw new UnsupportedOperationException();
     }
+
+    @Override
+    public boolean isOnWebRtcThread() {
+      return false;
+    }
   }
 
   @Before
@@ -569,6 +574,139 @@ public class NativeLifecycleLockTest {
         ptr -> result.set(lifecycleLock.callOrDefault(() -> "alive", "disposed")));
     assertThat(result.get()).isEqualTo("alive");
     assertThat(lifecycleLock.isDisposed()).isTrue();
+  }
+
+  @Test
+  public void testDisposeNotOnWebRtcThreadRunsDisposerOnCallingThread() {
+    AtomicReference<Thread> disposerThread = new AtomicReference<>();
+    lifecycleLock.dispose(
+        ptr -> disposerThread.set(Thread.currentThread()), /* onWebRtcThread= */ false);
+    assertThat(disposerThread.get()).isSameInstanceAs(Thread.currentThread());
+    assertThat(lifecycleLock.isDisposed()).isTrue();
+  }
+
+  @Test
+  public void testDisposeOnWebRtcThreadDoesNotWaitForInFlightCall() throws Exception {
+    CountDownLatch inFlightStarted = new CountDownLatch(1);
+    CountDownLatch allowInFlightToComplete = new CountDownLatch(1);
+    CountDownLatch disposed = new CountDownLatch(1);
+    AtomicReference<Thread> disposerThread = new AtomicReference<>();
+    Thread reader =
+        new Thread(
+            () ->
+                lifecycleLock.run(
+                    () -> {
+                      inFlightStarted.countDown();
+                      ThreadUtils.awaitUninterruptibly(allowInFlightToComplete);
+                    }));
+    reader.start();
+    try {
+      assertThat(inFlightStarted.await(5, TimeUnit.SECONDS)).isTrue();
+      lifecycleLock.dispose(
+          ptr -> {
+            disposerThread.set(Thread.currentThread());
+            disposed.countDown();
+          },
+          /* onWebRtcThread= */ true);
+      // New calls fail right away, while the disposal waits for the call on the teardown thread.
+      assertThat(lifecycleLock.isDisposed()).isTrue();
+      assertThat(disposed.await(100, TimeUnit.MILLISECONDS)).isFalse();
+    } finally {
+      allowInFlightToComplete.countDown();
+    }
+    assertThat(disposed.await(5, TimeUnit.SECONDS)).isTrue();
+    assertThat(disposerThread.get()).isNotSameInstanceAs(Thread.currentThread());
+    assertThat(lifecycleLock.isDisposed()).isTrue();
+    reader.join(5000);
+    assertThat(reader.isAlive()).isFalse();
+  }
+
+  @Test
+  public void testDisposeWaitsForPendingDisposeOnWebRtcThread() throws Exception {
+    CountDownLatch inFlightStarted = new CountDownLatch(1);
+    CountDownLatch allowInFlightToComplete = new CountDownLatch(1);
+    AtomicInteger disposeCount = new AtomicInteger(0);
+    AtomicInteger disposeCountWhenReturned = new AtomicInteger(-1);
+    Thread reader =
+        new Thread(
+            () ->
+                lifecycleLock.run(
+                    () -> {
+                      inFlightStarted.countDown();
+                      ThreadUtils.awaitUninterruptibly(allowInFlightToComplete);
+                    }));
+    CountDownLatch disposeReturned = new CountDownLatch(1);
+    Thread disposer =
+        new Thread(
+            () -> {
+              lifecycleLock.dispose(
+                  ptr -> disposeCount.incrementAndGet(), /* onWebRtcThread= */ false);
+              disposeCountWhenReturned.set(disposeCount.get());
+              disposeReturned.countDown();
+            });
+    try {
+      reader.start();
+      assertThat(inFlightStarted.await(5, TimeUnit.SECONDS)).isTrue();
+      lifecycleLock.dispose(ptr -> disposeCount.incrementAndGet(), /* onWebRtcThread= */ true);
+      disposer.start();
+      // The dispose on an application thread must not return before the object is disposed.
+      assertThat(disposeReturned.await(100, TimeUnit.MILLISECONDS)).isFalse();
+    } finally {
+      allowInFlightToComplete.countDown();
+    }
+    assertThat(disposeReturned.await(5, TimeUnit.SECONDS)).isTrue();
+    assertThat(disposeCountWhenReturned.get()).isEqualTo(1);
+    reader.join(5000);
+    disposer.join(5000);
+    assertThat(disposeCount.get()).isEqualTo(1);
+  }
+
+  @Test
+  public void testDisposeInsideCallIsDeferred() throws Exception {
+    CountDownLatch disposed = new CountDownLatch(1);
+    lifecycleLock.run(
+        () -> {
+          lifecycleLock.dispose(ptr -> disposed.countDown(), /* onWebRtcThread= */ false);
+          // The disposal can't run until this call has finished.
+          assertThat(disposed.getCount()).isEqualTo(1);
+        });
+    assertThat(disposed.await(5, TimeUnit.SECONDS)).isTrue();
+    assertThat(lifecycleLock.isDisposed()).isTrue();
+  }
+
+  @Test
+  public void testDisposeOnTeardownThreadLastRunsAfterOtherRequests() throws Exception {
+    // Occupy the shared teardown thread with an unrelated disposer.
+    NativeLifecycleLock blockingLock = new NativeLifecycleLock("BlockingClass", FAKE_PTR);
+    CountDownLatch blockingDisposerStarted = new CountDownLatch(1);
+    CountDownLatch releaseBlockingDisposer = new CountDownLatch(1);
+    blockingLock.disposeOnTeardownThread(
+        ptr -> {
+          blockingDisposerStarted.countDown();
+          ThreadUtils.awaitUninterruptibly(releaseBlockingDisposer);
+        },
+        /* waitForCompletion= */ false);
+    List<String> order = Collections.synchronizedList(new ArrayList<>());
+    CountDownLatch lastDone = new CountDownLatch(1);
+    try {
+      assertThat(blockingDisposerStarted.await(5, TimeUnit.SECONDS)).isTrue();
+      NativeLifecycleLock lastLock = new NativeLifecycleLock("LastClass", FAKE_PTR);
+      lastLock.disposeOnTeardownThreadLast(
+          ptr -> {
+            order.add("last");
+            lastDone.countDown();
+          },
+          /* waitForCompletion= */ false);
+      NativeLifecycleLock otherLock = new NativeLifecycleLock("OtherClass", FAKE_PTR);
+      otherLock.disposeOnTeardownThread(ptr -> order.add("other"), /* waitForCompletion= */ false);
+      lifecycleLock.dispose(ptr -> order.add("deferred"), /* onWebRtcThread= */ true);
+    } finally {
+      // Unblocks the shared teardown thread even if an assertion failed, so that later tests
+      // don't hang.
+      releaseBlockingDisposer.countDown();
+    }
+    assertThat(lastDone.await(5, TimeUnit.SECONDS)).isTrue();
+    assertThat(order).containsExactly("other", "deferred", "last").inOrder();
   }
 
   @Test

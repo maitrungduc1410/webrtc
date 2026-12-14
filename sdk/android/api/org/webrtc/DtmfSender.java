@@ -75,8 +75,12 @@ public class DtmfSender {
         nativeDtmfSender -> DtmfSenderJni.get().interToneGap(nativeDtmfSender));
   }
 
+  /**
+   * Releases the native DTMF sender. On a WebRTC thread, for example in an observer callback, this
+   * returns without waiting and the DTMF sender is released on a background thread.
+   */
   public void dispose() {
-    lifecycleLock.dispose(JniCommon::nativeReleaseRef);
+    lifecycleLock.dispose(JniCommon::nativeReleaseRef, JniCommon.isOnWebRtcThread());
   }
 
   @NativeMethods

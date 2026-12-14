@@ -39,8 +39,12 @@ public class MediaSource {
     return lifecycleLock.call(nativeSource -> MediaSourceJni.get().getState(nativeSource));
   }
 
+  /**
+   * Releases the native source. On a WebRTC thread, for example in an observer callback, this
+   * returns without waiting and the source is released on a background thread.
+   */
   public void dispose() {
-    lifecycleLock.dispose(nativeSource -> refCountDelegate.release());
+    lifecycleLock.dispose(nativeSource -> refCountDelegate.release(), JniCommon.isOnWebRtcThread());
   }
 
   /** Returns a pointer to webrtc::MediaSourceInterface. */

@@ -514,22 +514,22 @@ public class PeerConnectionFactory {
   }
 
   /**
-   * Releases the native factory and stops its threads. All PeerConnections created by this factory
-   * must be disposed first, including when both are disposed from the same callback.
+   * Releases the native factory and stops its threads. All PeerConnections and other objects
+   * created by this factory, such as tracks, sources, streams and data channels, must be disposed
+   * first, including when they are disposed from the same callback.
    *
    * <p>As for {@link PeerConnection#dispose()}, the native factory is released on a background
-   * thread, after any pending PeerConnection teardown. This method waits for that unless it is
-   * called on a WebRTC thread.
+   * thread, after any other pending teardown, including the release of objects disposed on WebRTC
+   * threads. This method waits for that unless it is called on a WebRTC thread.
    *
    * <p>When called on a WebRTC thread, this method can return before the factory has been
    * released, and {@link #initialize} must not be called until then. Calling this method again on
    * an application thread waits for the release.
    */
   public void dispose() {
-    boolean onWebRtcThread = PeerConnectionFactoryJni.get().isOnWebRtcThread();
-    lifecycleLock.disposeOnTeardownThread(
+    lifecycleLock.disposeOnTeardownThreadLast(
         factory -> PeerConnectionFactoryJni.get().freeFactory(factory),
-        /* waitForCompletion= */ !onWebRtcThread);
+        /* waitForCompletion= */ !JniCommon.isOnWebRtcThread());
     networkThread = null;
     workerThread = null;
     signalingThread = null;
@@ -663,8 +663,6 @@ public class PeerConnectionFactory {
     void stopAecDump(long factory);
 
     void freeFactory(long factory);
-
-    boolean isOnWebRtcThread();
 
     long getNativePeerConnectionFactory(long factory);
 

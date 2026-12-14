@@ -52,7 +52,6 @@
 #include "api/rtp_sender_interface.h"
 #include "api/rtp_transceiver_interface.h"
 #include "api/scoped_refptr.h"
-#include "api/task_queue/task_queue_base.h"
 #include "api/transport/bitrate_settings.h"
 #include "p2p/base/port.h"
 #include "rtc_base/checks.h"
@@ -543,22 +542,6 @@ static void JNI_PeerConnection_FreeOwnedPeerConnection(JNIEnv*, jlong j_p) {
 
 static void JNI_PeerConnection_CloseOwnedPeerConnection(JNIEnv*, jlong j_p) {
   reinterpret_cast<OwnedPeerConnection*>(j_p)->pc()->Close();
-}
-
-bool IsOnWebRtcThread() {
-  TaskQueueBase* current = TaskQueueBase::Current();
-  if (current == nullptr) {
-    return false;
-  }
-  // CreatePeerConnectionFactoryForJava() wraps the calling application thread
-  // as a webrtc::Thread that isn't owned by WebRTC, which also makes it the
-  // current task queue.
-  Thread* thread = Thread::Current();
-  return thread != current || thread->IsOwned();
-}
-
-static jboolean JNI_PeerConnection_IsOnWebRtcThread(JNIEnv*) {
-  return IsOnWebRtcThread();
 }
 
 static jlong JNI_PeerConnection_GetNativePeerConnection(

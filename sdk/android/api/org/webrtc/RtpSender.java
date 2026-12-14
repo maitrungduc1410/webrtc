@@ -107,6 +107,10 @@ public class RtpSender {
             RtpSenderJni.get().setFrameEncryptor(sender, frameEncryptor.getNativeFrameEncryptor()));
   }
 
+  /**
+   * Releases the native sender. On a WebRTC thread, for example in an observer callback, this
+   * returns without waiting and the sender is released on a background thread.
+   */
   public void dispose() {
     lifecycleLock.dispose(
         sender -> {
@@ -117,7 +121,8 @@ public class RtpSender {
             cachedTrack.dispose();
           }
           JniCommon.nativeReleaseRef(sender);
-        });
+        },
+        JniCommon.isOnWebRtcThread());
   }
 
   /** Returns a pointer to webrtc::RtpSenderInterface. */

@@ -1249,9 +1249,8 @@ public class PeerConnection {
    * disposed together with the PeerConnection.
    */
   public void dispose() {
-    boolean onWebRtcThread = PeerConnectionJni.get().isOnWebRtcThread();
     lifecycleLock.disposeOnTeardownThread(
-        this::closeAndFree, /* waitForCompletion= */ !onWebRtcThread);
+        this::closeAndFree, /* waitForCompletion= */ !JniCommon.isOnWebRtcThread());
   }
 
   // Runs on the teardown thread, after calls that were in progress have finished.
@@ -1331,8 +1330,6 @@ public class PeerConnection {
     void freeOwnedPeerConnection(long ownedPeerConnection);
 
     void closeOwnedPeerConnection(long ownedPeerConnection);
-
-    boolean isOnWebRtcThread();
 
     boolean setConfiguration(PeerConnection caller, RTCConfiguration config);
 

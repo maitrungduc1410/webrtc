@@ -101,8 +101,12 @@ public class MediaStreamTrack {
     return lifecycleLock.call(nativeTrack -> MediaStreamTrackJni.get().getState(nativeTrack));
   }
 
+  /**
+   * Releases the native track. On a WebRTC thread, for example in an observer callback, this
+   * returns without waiting and the track is released on a background thread.
+   */
   public void dispose() {
-    lifecycleLock.dispose(JniCommon::nativeReleaseRef);
+    lifecycleLock.dispose(JniCommon::nativeReleaseRef, JniCommon.isOnWebRtcThread());
   }
 
   long getNativeMediaStreamTrack() {

@@ -64,6 +64,12 @@ public class VideoTrack extends MediaStreamTrack {
         });
   }
 
+  /**
+   * Releases the native track and the sinks added to it. On a WebRTC thread, for example in an
+   * observer callback, this returns without waiting and the track is released on a background
+   * thread. Frames may then still be delivered to the added {@link VideoSink}s until the track has
+   * been released.
+   */
   @Override
   public void dispose() {
     lifecycleLock.dispose(
@@ -76,7 +82,8 @@ public class VideoTrack extends MediaStreamTrack {
             sinks.clear();
           }
           JniCommon.nativeReleaseRef(nativeTrack);
-        });
+        },
+        JniCommon.isOnWebRtcThread());
   }
 
   /** Returns a pointer to webrtc::VideoTrackInterface. */
