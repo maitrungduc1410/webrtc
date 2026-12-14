@@ -179,6 +179,36 @@ class MultiCodecReceiveTest : public test::CallTest {
 
  private:
   FrameObserver observer_;
+  test::FunctionVideoEncoderFactory encoder_factory_{
+      [](const Environment& env,
+         const SdpVideoFormat& format) -> std::unique_ptr<VideoEncoder> {
+        if (format.name == "VP8") {
+          return CreateVp8Encoder(env);
+        }
+        if (format.name == "VP9") {
+          return CreateVp9Encoder(env);
+        }
+        if (format.name == "H264") {
+          return CreateH264Encoder(env);
+        }
+        RTC_DCHECK_NOTREACHED() << format.name;
+        return nullptr;
+      }};
+  test::FunctionVideoDecoderFactory decoder_factory_{
+      [](const Environment& env,
+         const SdpVideoFormat& format) -> std::unique_ptr<VideoDecoder> {
+        if (format.name == "VP8") {
+          return CreateVp8Decoder(env);
+        }
+        if (format.name == "VP9") {
+          return VP9Decoder::Create();
+        }
+        if (format.name == "H264") {
+          return H264Decoder::Create();
+        }
+        RTC_DCHECK_NOTREACHED() << format.name;
+        return nullptr;
+      }};
 };
 
 void MultiCodecReceiveTest::ConfigureDecoders(
@@ -218,60 +248,29 @@ void MultiCodecReceiveTest::RunTestWithCodecs(
     const std::vector<CodecConfig>& configs) {
   EXPECT_TRUE(!configs.empty());
 
-  test::FunctionVideoEncoderFactory encoder_factory(
-      [](const Environment& env,
-         const SdpVideoFormat& format) -> std::unique_ptr<VideoEncoder> {
-        if (format.name == "VP8") {
-          return CreateVp8Encoder(env);
-        }
-        if (format.name == "VP9") {
-          return CreateVp9Encoder(env);
-        }
-        if (format.name == "H264") {
-          return CreateH264Encoder(env);
-        }
-        RTC_DCHECK_NOTREACHED() << format.name;
-        return nullptr;
-      });
-  test::FunctionVideoDecoderFactory decoder_factory(
-      [](const Environment& env,
-         const SdpVideoFormat& format) -> std::unique_ptr<VideoDecoder> {
-        if (format.name == "VP8") {
-          return CreateVp8Decoder(env);
-        }
-        if (format.name == "VP9") {
-          return VP9Decoder::Create();
-        }
-        if (format.name == "H264") {
-          return H264Decoder::Create();
-        }
-        RTC_DCHECK_NOTREACHED() << format.name;
-        return nullptr;
-      });
   // Create and start call.
-  SendTask(task_queue(),
-           [this, &configs, &encoder_factory, &decoder_factory]() {
-             CreateSendConfig(1, 0, 0);
-             ConfigureEncoder(configs[0], &encoder_factory);
-             CreateMatchingReceiveConfigs();
-             video_receive_configs_[0].renderer = &observer_;
-             // Disable to avoid post-decode frame dropping in
-             // VideoRenderFrames.
-             video_receive_configs_[0].enable_prerenderer_smoothing = false;
-             ConfigureDecoders(configs, &decoder_factory);
-             CreateVideoStreams();
-             CreateFrameGeneratorCapturer(kFps, kWidth, kHeight);
-             Start();
-           });
+  SendTask(task_queue(), [this, &configs]() {
+    CreateSendConfig(1, 0, 0);
+    ConfigureEncoder(configs[0], &encoder_factory_);
+    CreateMatchingReceiveConfigs();
+    video_receive_configs_[0].renderer = &observer_;
+    // Disable to avoid post-decode frame dropping in
+    // VideoRenderFrames.
+    video_receive_configs_[0].enable_prerenderer_smoothing = false;
+    ConfigureDecoders(configs, &decoder_factory_);
+    CreateVideoStreams();
+    CreateFrameGeneratorCapturer(kFps, kWidth, kHeight);
+    Start();
+  });
   EXPECT_TRUE(observer_.Wait()) << "Timed out waiting for frames.";
 
   for (size_t i = 1; i < configs.size(); ++i) {
     // Recreate VideoSendStream with new config (codec, temporal layers).
-    SendTask(task_queue(), [this, i, &configs, &encoder_factory]() {
+    SendTask(task_queue(), [this, i, &configs]() {
       DestroyVideoSendStreams();
       observer_.Reset(PayloadNameToPayloadType(configs[i].payload_name));
 
-      ConfigureEncoder(configs[i], &encoder_factory);
+      ConfigureEncoder(configs[i], &encoder_factory_);
       CreateVideoSendStreams();
       GetVideoSendStream()->Start();
       CreateFrameGeneratorCapturer(kFps, kWidth / 2, kHeight / 2);

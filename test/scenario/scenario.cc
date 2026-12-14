@@ -103,9 +103,20 @@ Scenario::Scenario(
 Scenario::~Scenario() {
   if (start_time_.IsFinite())
     Stop();
+  task_queue_.reset();
   for (auto& call_client : clients_) {
     call_client->SendTask([&] { call_client->transport_->Disconnect(); });
     call_client->UnBind();
+  }
+  // Destroy streams and Call instances before member destructors tear down
+  // video_streams_, so per-stream encoder and bitrate allocator factories
+  // outlive Call's asynchronous encoder shutdown.
+  audio_streams_.clear();
+  for (auto& stream_pair : video_streams_) {
+    stream_pair->DestroyStreams();
+  }
+  for (auto& call_client : clients_) {
+    call_client->SendTask([&] { call_client->call_.reset(); });
   }
 }
 

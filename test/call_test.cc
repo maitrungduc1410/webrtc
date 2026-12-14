@@ -237,9 +237,6 @@ CallTest::CallTest(TimeController* time_controller, FieldTrials field_trials)
           GetTestEnvironmentOptions(time_controller_, &field_trials_))),
       send_env_(env_),
       recv_env_(env_),
-      audio_send_config_(/*send_transport=*/nullptr),
-      audio_send_stream_(nullptr),
-      frame_generator_capturer_(nullptr),
       fake_encoder_factory_(
           [this](const Environment& env, const SdpVideoFormat& format) {
             std::unique_ptr<FakeEncoder> fake_encoder;
@@ -253,6 +250,9 @@ CallTest::CallTest(TimeController* time_controller, FieldTrials field_trials)
           }),
       fake_decoder_factory_([]() { return std::make_unique<FakeDecoder>(); }),
       bitrate_allocator_factory_(CreateBuiltinVideoBitrateAllocatorFactory()),
+      audio_send_config_(/*send_transport=*/nullptr),
+      audio_send_stream_(nullptr),
+      frame_generator_capturer_(nullptr),
       num_video_streams_(1),
       num_audio_streams_(0),
       num_flexfec_streams_(0),

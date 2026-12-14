@@ -356,14 +356,15 @@ TEST(CallTest, RecreatingAudioStreamWithSameSsrcReusesRtpState) {
 }
 
 TEST(CallTest, AddAdaptationResourceAfterCreatingVideoSendStream) {
-  CallHelper call(true);
-  // Create a VideoSendStream.
+  // Factories must outlive `call` when async encoder shutdown is enabled.
   FunctionVideoEncoderFactory fake_encoder_factory(
       [](const Environment& env, const SdpVideoFormat& /* format */) {
         return std::make_unique<FakeEncoder>(env);
       });
   auto bitrate_allocator_factory = CreateBuiltinVideoBitrateAllocatorFactory();
   MockTransport send_transport;
+  CallHelper call(true);
+  // Create a VideoSendStream.
   VideoSendStream::Config config(&send_transport);
   config.rtp.payload_type = 110;
   config.rtp.ssrcs = {42};
@@ -394,17 +395,18 @@ TEST(CallTest, AddAdaptationResourceAfterCreatingVideoSendStream) {
 }
 
 TEST(CallTest, AddAdaptationResourceBeforeCreatingVideoSendStream) {
-  CallHelper call(true);
-  // Add a fake resource.
-  auto fake_resource = FakeResource::Create("FakeResource");
-  call->AddAdaptationResource(fake_resource);
-  // Create a VideoSendStream.
+  // Factories must outlive `call` when async encoder shutdown is enabled.
   FunctionVideoEncoderFactory fake_encoder_factory(
       [](const Environment& env, const SdpVideoFormat& /* format */) {
         return std::make_unique<FakeEncoder>(env);
       });
   auto bitrate_allocator_factory = CreateBuiltinVideoBitrateAllocatorFactory();
   MockTransport send_transport;
+  CallHelper call(true);
+  // Add a fake resource.
+  auto fake_resource = FakeResource::Create("FakeResource");
+  call->AddAdaptationResource(fake_resource);
+  // Create a VideoSendStream.
   VideoSendStream::Config config(&send_transport);
   config.rtp.payload_type = 110;
   config.rtp.ssrcs = {42};

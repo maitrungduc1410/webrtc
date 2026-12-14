@@ -245,11 +245,18 @@ class CallTest : public ::testing::Test, public RtpPacketSinkInterface {
   Environment send_env_;
   Environment recv_env_;
 
+  // Declared before `sender_call_` and `receiver_call_` so they outlive `Call`
+  // even if a test exits early before `DestroyCalls()`.
+  std::vector<VideoEncoderConfig> video_encoder_configs_;
+  test::FunctionVideoEncoderFactory fake_encoder_factory_;
+  int fake_encoder_max_bitrate_ = -1;
+  test::FunctionVideoDecoderFactory fake_decoder_factory_;
+  std::unique_ptr<VideoBitrateAllocatorFactory> bitrate_allocator_factory_;
+
   std::unique_ptr<Call> sender_call_;
   std::unique_ptr<PacketTransport> send_transport_;
   SimulatedNetworkInterface* send_simulated_network_ = nullptr;
   std::vector<VideoSendStream::Config> video_send_configs_;
-  std::vector<VideoEncoderConfig> video_encoder_configs_;
   std::vector<VideoSendStream*> video_send_streams_;
   AudioSendStream::Config audio_send_config_;
   AudioSendStream* audio_send_stream_;
@@ -275,10 +282,6 @@ class CallTest : public ::testing::Test, public RtpPacketSinkInterface {
   std::unique_ptr<NetworkControllerFactoryInterface>
       network_controller_factory_;
 
-  test::FunctionVideoEncoderFactory fake_encoder_factory_;
-  int fake_encoder_max_bitrate_ = -1;
-  test::FunctionVideoDecoderFactory fake_decoder_factory_;
-  std::unique_ptr<VideoBitrateAllocatorFactory> bitrate_allocator_factory_;
   // Number of simulcast substreams.
   size_t num_video_streams_;
   size_t num_audio_streams_;

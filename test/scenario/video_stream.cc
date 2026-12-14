@@ -450,8 +450,16 @@ SendVideoStream::SendVideoStream(CallClient* sender,
 }
 
 SendVideoStream::~SendVideoStream() {
-  sender_->SendTask(
-      [this] { sender_->call_->DestroyVideoSendStream(send_stream_); });
+  DestroyStream();
+}
+
+void SendVideoStream::DestroyStream() {
+  if (send_stream_) {
+    sender_->SendTask([this] {
+      sender_->call_->DestroyVideoSendStream(send_stream_);
+      send_stream_ = nullptr;
+    });
+  }
 }
 
 void SendVideoStream::Start() {
@@ -596,12 +604,21 @@ ReceiveVideoStream::ReceiveVideoStream(CallClient* receiver,
 }
 
 ReceiveVideoStream::~ReceiveVideoStream() {
-  receiver_->SendTask([this] {
-    for (auto* recv_stream : receive_streams_)
-      receiver_->call_->DestroyVideoReceiveStream(recv_stream);
-    if (flecfec_stream_)
-      receiver_->call_->DestroyFlexfecReceiveStream(flecfec_stream_);
-  });
+  DestroyStreams();
+}
+
+void ReceiveVideoStream::DestroyStreams() {
+  if (!receive_streams_.empty() || flecfec_stream_) {
+    receiver_->SendTask([this] {
+      for (auto* recv_stream : receive_streams_)
+        receiver_->call_->DestroyVideoReceiveStream(recv_stream);
+      receive_streams_.clear();
+      if (flecfec_stream_) {
+        receiver_->call_->DestroyFlexfecReceiveStream(flecfec_stream_);
+        flecfec_stream_ = nullptr;
+      }
+    });
+  }
 }
 
 void ReceiveVideoStream::Start() {
@@ -627,6 +644,11 @@ VideoReceiveStreamInterface::Stats ReceiveVideoStream::GetStats() const {
 }
 
 VideoStreamPair::~VideoStreamPair() = default;
+
+void VideoStreamPair::DestroyStreams() {
+  receive_stream_.DestroyStreams();
+  send_stream_.DestroyStream();
+}
 
 VideoStreamPair::VideoStreamPair(CallClient* sender,
                                  CallClient* receiver,

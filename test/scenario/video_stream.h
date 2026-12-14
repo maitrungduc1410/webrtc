@@ -65,6 +65,7 @@ class SendVideoStream {
                   VideoStreamConfig config,
                   Transport* send_transport,
                   VideoFrameMatcher* matcher);
+  void DestroyStream();
 
   Mutex mutex_;
   std::vector<uint32_t> ssrcs_;
@@ -102,6 +103,7 @@ class ReceiveVideoStream {
                      size_t chosen_stream,
                      Transport* feedback_transport,
                      VideoFrameMatcher* matcher);
+  void DestroyStreams();
 
   std::vector<VideoReceiveStreamInterface*> receive_streams_;
   FlexfecReceiveStream* flecfec_stream_ = nullptr;
@@ -131,6 +133,7 @@ class VideoStreamPair {
   VideoStreamPair(CallClient* sender,
                   CallClient* receiver,
                   VideoStreamConfig config);
+  void DestroyStreams();
 
   const VideoStreamConfig config_;
 

@@ -398,7 +398,6 @@ class WebRtcVideoEngineTest : public ::testing::Test {
         time_controller_(Timestamp::Millis(4711)),
         env_(CreateTestEnvironment({.field_trials = field_trials_.CreateCopy(),
                                     .time = &time_controller_})),
-        call_(Call::Create(CallConfig::CreateSingleThreaded(env_))),
         encoder_factory_(new FakeWebRtcVideoEncoderFactory),
         decoder_factory_(new FakeWebRtcVideoDecoderFactory),
         video_bitrate_allocator_factory_(
@@ -406,7 +405,8 @@ class WebRtcVideoEngineTest : public ::testing::Test {
         engine_(std::make_unique<WebRtcVideoEngine>(
             std::unique_ptr<FakeWebRtcVideoEncoderFactory>(encoder_factory_),
             std::unique_ptr<FakeWebRtcVideoDecoderFactory>(decoder_factory_),
-            env_.field_trials())) {}
+            env_.field_trials())),
+        call_(Call::Create(CallConfig::CreateSingleThreaded(env_))) {}
 
  protected:
   void ChangeFieldTrials(absl::string_view key, absl::string_view value) {
@@ -450,14 +450,14 @@ class WebRtcVideoEngineTest : public ::testing::Test {
   FieldTrials field_trials_;
   GlobalSimulatedTimeController time_controller_;
   Environment env_;
-  // Used in WebRtcVideoEngineVoiceTest, but defined here so it's properly
-  // initialized when the constructor is called.
-  std::unique_ptr<Call> call_;
   FakeWebRtcVideoEncoderFactory* encoder_factory_;
   FakeWebRtcVideoDecoderFactory* decoder_factory_;
   std::unique_ptr<VideoBitrateAllocatorFactory>
       video_bitrate_allocator_factory_;
   std::unique_ptr<WebRtcVideoEngine> engine_;
+  // Used in WebRtcVideoEngineVoiceTest, but defined here so it's properly
+  // initialized when the constructor is called.
+  std::unique_ptr<Call> call_;
   std::optional<Codec> default_codec_;
   std::map<int, int> default_apt_rtx_types_;
 };
@@ -1684,7 +1684,6 @@ class WebRtcVideoChannelEncodedFrameCallbackTest : public ::testing::Test {
       : field_trials_(CreateTestFieldTrials()),
         env_(CreateTestEnvironment(
             {.field_trials = &field_trials_, .time = &time_controller_})),
-        call_(Call::Create(CallConfig::CreateSingleThreaded(env_))),
         video_bitrate_allocator_factory_(
             CreateBuiltinVideoBitrateAllocatorFactory()),
         engine_(
@@ -1697,6 +1696,7 @@ class WebRtcVideoChannelEncodedFrameCallbackTest : public ::testing::Test {
                 []() { return std::make_unique<test::FakeDecoder>(); },
                 kSdpVideoFormats),
             field_trials_),
+        call_(Call::Create(CallConfig::CreateSingleThreaded(env_))),
         network_interface_(env_) {
     send_channel_ = engine_.CreateSendChannel(
         env_, call_.get(), MediaConfig(), VideoOptions(), CryptoOptions(),
@@ -1735,10 +1735,10 @@ class WebRtcVideoChannelEncodedFrameCallbackTest : public ::testing::Test {
   GlobalSimulatedTimeController time_controller_{Timestamp::Seconds(1000)};
   FieldTrials field_trials_;
   Environment env_;
-  std::unique_ptr<Call> call_;
   std::unique_ptr<VideoBitrateAllocatorFactory>
       video_bitrate_allocator_factory_;
   WebRtcVideoEngine engine_;
+  std::unique_ptr<Call> call_;
   std::unique_ptr<VideoMediaSendChannelInterface> send_channel_;
   std::unique_ptr<VideoMediaReceiveChannelInterface> receive_channel_;
   FakeNetworkInterface network_interface_;
