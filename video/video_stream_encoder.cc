@@ -696,17 +696,14 @@ void VideoStreamEncoderImpl::AsyncStatsObserver::OnIncomingFrame(
 }
 
 void VideoStreamEncoderImpl::AsyncStatsObserver::OnSendEncodedImage(
-    const EncodedImage& encoded_image,
-    const CodecSpecificInfo* codec_info,
-    Timestamp post_time) {
-  Post([encoded_image,
-        codec_info_copy =
-            codec_info ? std::make_optional(*codec_info) : std::nullopt,
-        post_time](VideoStreamEncoderObserver& observer) {
-    observer.OnSendEncodedImage(encoded_image,
-                                codec_info_copy ? &*codec_info_copy : nullptr,
-                                post_time);
-  });
+    const EncodedImage& /*encoded_image*/,
+    const CodecSpecificInfo* /*codec_info*/,
+    Timestamp /*post_time*/) {
+  // Handled directly by AsyncInvokeOnEncodedImage() in a single worker task.
+  // TODO(bugs.webrtc.org/587243728): Remove OnSendEncodedImage() from
+  // VideoStreamEncoderObserver and report encoded images to the stats proxy
+  // without going through that interface, so this override can be deleted.
+  RTC_DCHECK_NOTREACHED();
 }
 
 void VideoStreamEncoderImpl::AsyncStatsObserver::OnEncoderImplementationChanged(
@@ -1860,21 +1857,31 @@ void VideoStreamEncoderImpl::AsyncInvokeSinkOnVideoLayersAllocationUpdated(
                }));
 }
 
-void VideoStreamEncoderImpl::AsyncInvokeSinkOnEncodedImage(
-    const EncodedImage& encoded_image,
-    const CodecSpecificInfo* codec_specific_info) {
-  std::optional<CodecSpecificInfo> codec_specific =
-      codec_specific_info ? std::make_optional(*codec_specific_info)
-                          : std::nullopt;
-  worker_queue_->PostTask(SafeTask(
-      worker_task_safety_,
-      [this, encoded_image, codec_specific = std::move(codec_specific)] {
-        RTC_DCHECK_RUN_ON(worker_queue_);
-        if (sink_) {
-          sink_->OnEncodedImage(encoded_image,
-                                codec_specific ? &*codec_specific : nullptr);
-        }
-      }));
+void VideoStreamEncoderImpl::AsyncInvokeOnEncodedImage(
+    EncodedImage encoded_image,
+    std::optional<CodecSpecificInfo> codec_specific_info) {
+  // Encoded is called on whatever thread the real encoder implementation runs
+  // on. In the case of hardware encoders, there might be several encoders
+  // running in parallel on different threads. Serialize sampling the clock with
+  // posting to worker_queue_ so the observer receives monotonic `post_time`
+  // values in FIFO order (required by RateTracker and fallback stats timers).
+  MutexLock lock(&encoded_image_stats_mutex_);
+  Timestamp post_time = env_.clock().CurrentTime();
+  worker_queue_->PostTask(
+      SafeTask(worker_task_safety_,
+               [this, encoded_image = std::move(encoded_image),
+                codec_specific = std::move(codec_specific_info), post_time] {
+                 RTC_DCHECK_RUN_ON(worker_queue_);
+                 const CodecSpecificInfo* codec_info_ptr =
+                     codec_specific ? &*codec_specific : nullptr;
+                 if (encoder_stats_observer_) {
+                   encoder_stats_observer_->OnSendEncodedImage(
+                       encoded_image, codec_info_ptr, post_time);
+                 }
+                 if (sink_) {
+                   sink_->OnEncodedImage(encoded_image, codec_info_ptr);
+                 }
+               }));
 }
 
 void VideoStreamEncoderImpl::AsyncInvokeSinkOnFrameDropped(
@@ -2694,30 +2701,20 @@ EncodedImageCallback::Result VideoStreamEncoderImpl::OnEncodedImage(
         }
       }));
 
-  // Encoded is called on whatever thread the real encoder implementation runs
-  // on. In the case of hardware encoders, there might be several encoders
-  // running in parallel on different threads. Serialize sampling the clock with
-  // posting OnSendEncodedImage to worker_queue_ so the observer receives
-  // monotonic `post_time` values in FIFO order (required by RateTracker and
-  // fallback stats timers).
-  {
-    MutexLock lock(&encoded_image_stats_mutex_);
-    async_stats_observer_.OnSendEncodedImage(image_copy, codec_specific_info,
-                                             env_.clock().CurrentTime());
-  }
-
-  std::unique_ptr<CodecSpecificInfo> codec_specific_info_copy;
-  if (codec_specific_info && frame_instrumentation_generator_) {
+  std::optional<CodecSpecificInfo> codec_specific_info_copy =
+      codec_specific_info ? std::make_optional(*codec_specific_info)
+                          : std::nullopt;
+  if (codec_specific_info_copy && frame_instrumentation_generator_) {
     std::optional<FrameInstrumentationData> frame_instrumentation_data =
         frame_instrumentation_generator_->OnEncodedImage(image_copy);
-    RTC_CHECK(!codec_specific_info->frame_instrumentation_data.has_value())
-        << "CodecSpecificInfo must not have frame_instrumentation_data set.";
+    if (codec_specific_info_copy->frame_instrumentation_data.has_value()) {
+      RTC_LOG(LS_WARNING)
+          << "CodecSpecificInfo already has frame_instrumentation_data set.";
+      codec_specific_info_copy->frame_instrumentation_data.reset();
+    }
     if (frame_instrumentation_data.has_value()) {
-      codec_specific_info_copy =
-          std::make_unique<CodecSpecificInfo>(*codec_specific_info);
       codec_specific_info_copy->frame_instrumentation_data =
           std::move(frame_instrumentation_data);
-      codec_specific_info = codec_specific_info_copy.get();
     }
   }
   uint32_t frame_id = image_copy.RtpTimestamp();
@@ -2728,7 +2725,7 @@ EncodedImageCallback::Result VideoStreamEncoderImpl::OnEncodedImage(
     }
     frame_id += rtp_timestamp_offsets_[simulcast_index];
   }
-  AsyncInvokeSinkOnEncodedImage(image_copy, codec_specific_info);
+  AsyncInvokeOnEncodedImage(image_copy, std::move(codec_specific_info_copy));
   EncodedImageCallback::Result result(Result::OK, frame_id);
 
   // We are only interested in propagating the meta-data about the image, not

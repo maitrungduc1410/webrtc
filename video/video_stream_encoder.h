@@ -56,6 +56,7 @@
 #include "call/adaptation/video_source_restrictions.h"
 #include "call/adaptation/video_stream_adapter.h"
 #include "call/adaptation/video_stream_input_state_provider.h"
+#include "modules/video_coding/include/video_codec_interface.h"
 #include "modules/video_coding/utility/frame_dropper.h"
 #include "modules/video_coding/utility/qp_parser.h"
 #include "rtc_base/experiments/encoder_speed_experiment.h"
@@ -349,9 +350,9 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
       int min_transmit_bitrate_bps);
   void AsyncInvokeSinkOnVideoLayersAllocationUpdated(
       VideoLayersAllocation allocation);
-  void AsyncInvokeSinkOnEncodedImage(
-      const EncodedImage& encoded_image,
-      const CodecSpecificInfo* codec_specific_info);
+  void AsyncInvokeOnEncodedImage(
+      EncodedImage encoded_image,
+      std::optional<CodecSpecificInfo> codec_specific_info);
   void AsyncInvokeSinkOnFrameDropped(uint32_t rtp_timestamp,
                                      int spatial_id,
                                      bool is_end_of_temporal_unit);
