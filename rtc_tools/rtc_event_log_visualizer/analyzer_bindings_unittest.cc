@@ -106,6 +106,46 @@ TEST_F(RtcEventLogAnalyzerBindingsTest, NetWorkDelayFeedbackChart) {
   EXPECT_EQ(collection.charts(0).id(), "network_delay_feedback");
 }
 
+TEST_F(RtcEventLogAnalyzerBindingsTest, OutgoingMarkerBitDeltaChart) {
+  uint32_t kMaxOutputSize = 1'000'000;
+  std::vector<char> output(kMaxOutputSize);
+
+  // Call analyzer.
+  char selection[] = "outgoing_marker_bit_delta";
+  size_t selection_size = strlen(selection);
+  uint32_t output_size = output.size();
+  analyze_rtc_event_log(event_log_contents_.data(), event_log_contents_.size(),
+                        selection, selection_size, output.data(), &output_size);
+  ASSERT_GT(output_size, 0u);
+
+  // Parse output as charts.
+  analytics::ChartCollection collection;
+  bool success = collection.ParseFromString(
+      absl::string_view(output.data(), static_cast<int>(output_size)));
+  ASSERT_TRUE(success);
+  ASSERT_EQ(collection.charts().size(), 1);
+  EXPECT_EQ(collection.charts(0).title(), "Outgoing marker bit delta time");
+  EXPECT_EQ(collection.charts(0).id(), "outgoing_marker_bit_delta");
+  ASSERT_EQ(collection.charts(0).data_sets().size(), 3);
+  EXPECT_EQ(collection.charts(0).data_sets(0).label(),
+            "Video (Out) SSRC 821509351 capture");
+  EXPECT_GT(collection.charts(0).data_sets(0).x_values_size(), 0);
+  EXPECT_EQ(collection.charts(0).data_sets(1).label(),
+            "Video (Out) SSRC 821509351 sent");
+  EXPECT_GT(collection.charts(0).data_sets(1).x_values_size(), 0);
+  EXPECT_EQ(collection.charts(0).data_sets(2).label(),
+            "Video (Out) SSRC 821509351 received (feedback)");
+  EXPECT_GT(collection.charts(0).data_sets(2).x_values_size(), 0);
+  for (const auto& data_set : collection.charts(0).data_sets()) {
+    for (int i = 0; i < data_set.y_values_size(); ++i) {
+      EXPECT_GE(data_set.y_values(i), 0.0f);
+      if (i > 0) {
+        EXPECT_GE(data_set.x_values(i), data_set.x_values(i - 1));
+      }
+    }
+  }
+}
+
 TEST_F(RtcEventLogAnalyzerBindingsTest, OutputbufferTooSmall) {
   uint32_t kMaxOutputSize = 100;
   std::vector<char> output(kMaxOutputSize);

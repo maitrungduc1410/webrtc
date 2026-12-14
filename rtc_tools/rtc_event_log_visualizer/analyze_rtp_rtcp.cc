@@ -721,6 +721,94 @@ void CreateOutgoingLossRateGraph(const ParsedRtcEventLog& parsed_log,
                           kTopMargin);
 }
 
+void CreateOutgoingMarkerBitDeltaGraph(const ParsedRtcEventLog& parsed_log,
+                                       const AnalyzerConfig& config,
+                                       Plot* plot) {
+  struct MarkerPacketTimes {
+    Timestamp capture_time;
+    Timestamp send_time;
+    Timestamp recv_time;
+    Timestamp feedback_time;
+  };
+
+  std::map<uint32_t, std::vector<MarkerPacketTimes>> marker_packets_by_ssrc;
+  for (const LoggedPacketInfo& packet : parsed_log.GetOutgoingPacketInfos()) {
+    if (!packet.marker_bit) {
+      continue;
+    }
+    if (!MatchingSsrc(packet.ssrc, config.desired_ssrc_) || packet.rtx ||
+        IsRtxSsrc(parsed_log, kOutgoingPacket, packet.ssrc) ||
+        IsAudioSsrc(parsed_log, kOutgoingPacket, packet.ssrc)) {
+      continue;
+    }
+    marker_packets_by_ssrc[packet.ssrc].push_back(
+        {.capture_time = packet.capture_time,
+         .send_time = packet.log_packet_time,
+         .recv_time = packet.reported_recv_time,
+         .feedback_time = packet.log_feedback_time});
+  }
+
+  for (const auto& [ssrc, packets] : marker_packets_by_ssrc) {
+    const std::string stream_name =
+        GetStreamName(parsed_log, kOutgoingPacket, ssrc);
+
+    TimeSeries capture_delta(stream_name + " capture", LineStyle::kLine,
+                             PointStyle::kHighlight);
+    TimeSeries sent_delta(stream_name + " sent", LineStyle::kLine,
+                          PointStyle::kHighlight);
+    for (size_t i = 1; i < packets.size(); ++i) {
+      float x = config.GetCallTimeSec(packets[i].send_time);
+      if (packets[i].capture_time.IsFinite() &&
+          packets[i - 1].capture_time.IsFinite()) {
+        float capture_y =
+            static_cast<float>(
+                (packets[i].capture_time - packets[i - 1].capture_time).us()) /
+            1000.0f;
+        capture_delta.points.emplace_back(x, capture_y);
+      }
+      float sent_y =
+          static_cast<float>(
+              (packets[i].send_time - packets[i - 1].send_time).us()) /
+          1000.0f;
+      sent_delta.points.emplace_back(x, sent_y);
+    }
+    plot->AppendTimeSeriesIfNotEmpty(std::move(capture_delta));
+    plot->AppendTimeSeriesIfNotEmpty(std::move(sent_delta));
+
+    std::vector<MarkerPacketTimes> received_packets;
+    received_packets.reserve(packets.size());
+    for (const MarkerPacketTimes& packet : packets) {
+      if (packet.recv_time.IsFinite() && packet.feedback_time.IsFinite()) {
+        received_packets.push_back(packet);
+      }
+    }
+    std::stable_sort(
+        received_packets.begin(), received_packets.end(),
+        [](const MarkerPacketTimes& a, const MarkerPacketTimes& b) {
+          return a.feedback_time < b.feedback_time ||
+                 (a.feedback_time == b.feedback_time &&
+                  a.recv_time < b.recv_time);
+        });
+
+    TimeSeries recv_delta(stream_name + " received (feedback)",
+                          LineStyle::kLine, PointStyle::kHighlight);
+    for (size_t i = 1; i < received_packets.size(); ++i) {
+      float x = config.GetCallTimeSec(received_packets[i].feedback_time);
+      float y = static_cast<float>((received_packets[i].recv_time -
+                                    received_packets[i - 1].recv_time)
+                                       .us()) /
+                1000.0f;
+      recv_delta.points.emplace_back(x, y);
+    }
+    plot->AppendTimeSeriesIfNotEmpty(std::move(recv_delta));
+  }
+
+  plot->SetXAxis(config.CallBeginTimeSec(), config.CallEndTimeSec(), "Time (s)",
+                 kLeftMargin, kRightMargin);
+  plot->SetSuggestedYAxis(0, 10, "Delta time (ms)", kBottomMargin, kTopMargin);
+  plot->SetTitle("Outgoing marker bit delta time");
+}
+
 void CreateTimestampGraph(PacketDirection direction,
                           const ParsedRtcEventLog& parsed_log,
                           const AnalyzerConfig& config,

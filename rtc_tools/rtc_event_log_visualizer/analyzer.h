@@ -129,6 +129,7 @@ class EventLogAnalyzer {
                                     Plot* plot) const;
 
   void CreateOutgoingLossRateGraph(Plot* plot) const;
+  void CreateOutgoingMarkerBitDeltaGraph(Plot* plot) const;
   void CreateOutgoingEcnFeedbackGraph(Plot* plot) const;
   void CreateIncomingEcnFeedbackGraph(Plot* plot) const;
   void CreateScreamRefWindowGraph(Plot* plot) const;

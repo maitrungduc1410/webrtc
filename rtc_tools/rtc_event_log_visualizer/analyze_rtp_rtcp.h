@@ -81,6 +81,10 @@ void CreateOutgoingLossRateGraph(const ParsedRtcEventLog& parsed_log,
                                  const AnalyzerConfig& config,
                                  Plot* plot);
 
+void CreateOutgoingMarkerBitDeltaGraph(const ParsedRtcEventLog& parsed_log,
+                                       const AnalyzerConfig& config,
+                                       Plot* plot);
+
 void CreateTimestampGraph(PacketDirection direction,
                           const ParsedRtcEventLog& parsed_log,
                           const AnalyzerConfig& config,

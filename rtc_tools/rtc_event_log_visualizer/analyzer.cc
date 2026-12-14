@@ -202,6 +202,9 @@ void EventLogAnalyzer::InitializeMapOfNamedGraphs(bool show_detector_state,
   plots_.RegisterPlot("outgoing_twcc_loss", [this](Plot* plot) {
     this->CreateOutgoingLossRateGraph(plot);
   });
+  plots_.RegisterPlot("outgoing_marker_bit_delta", [this](Plot* plot) {
+    this->CreateOutgoingMarkerBitDeltaGraph(plot);
+  });
   plots_.RegisterPlot("outgoing_ecn_feedback", [this](Plot* plot) {
     this->CreateOutgoingEcnFeedbackGraph(plot);
   });
@@ -537,6 +540,10 @@ void EventLogAnalyzer::CreateIncomingEcnFeedbackGraph(Plot* plot) const {
 
 void EventLogAnalyzer::CreateOutgoingLossRateGraph(Plot* plot) const {
   webrtc::CreateOutgoingLossRateGraph(parsed_log_, config_, plot);
+}
+
+void EventLogAnalyzer::CreateOutgoingMarkerBitDeltaGraph(Plot* plot) const {
+  webrtc::CreateOutgoingMarkerBitDeltaGraph(parsed_log_, config_, plot);
 }
 
 void EventLogAnalyzer::CreateTimestampGraph(PacketDirection direction,
