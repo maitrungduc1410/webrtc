@@ -193,8 +193,6 @@ class ModuleRtpRtcpImpl2 final : public RtpRtcpInterface,
 
   size_t ExpectedPerPacketOverhead() const override;
 
-  void OnPacketSendingThreadSwitched() override;
-
   // RTCP part.
 
   // Get RTCP status.

@@ -131,7 +131,6 @@ ModuleRtpRtcpImpl2::ModuleRtpRtcpImpl2(
   RTC_DCHECK(worker_queue_);
   rtcp_thread_checker_.Detach();
   if (!configuration.receiver_only) {
-    rtp_sender_->sequencing_checker.Detach();
     // Make sure rtcp sender use same timestamp offset as rtp sender.
     rtcp_sender_.SetTimestampOffset(
         rtp_sender_->packet_generator.TimestampOffset());
@@ -445,11 +444,6 @@ size_t ModuleRtpRtcpImpl2::ExpectedPerPacketOverhead() const {
     return 0;
   }
   return rtp_sender_->packet_generator.ExpectedPerPacketOverhead();
-}
-
-void ModuleRtpRtcpImpl2::OnPacketSendingThreadSwitched() {
-  // Ownership of sequencing is being transferred to another thread.
-  rtp_sender_->sequencing_checker.Detach();
 }
 
 size_t ModuleRtpRtcpImpl2::MaxRtpPacketSize() const {

@@ -531,7 +531,6 @@ RtpVideoSender::RtpVideoSender(
       frame_count_observer_(observers.frame_count_observer),
       ssrc_to_rtp_module_(
           CreateSsrcToRtpModuleMap(rtp_config.ssrcs, rtp_streams_)) {
-  network_queue_checker_.Detach();
   RTC_DCHECK_EQ(rtp_config_.ssrcs.size(), rtp_streams_.size());
 
   // Currently, both ULPFEC and FlexFEC use the same FEC rate calculation logic,
@@ -543,15 +542,6 @@ RtpVideoSender::RtpVideoSender(
   fec_controller_->SetProtectionMethod(fec_enabled, NackEnabled());
 
   fec_controller_->SetProtectionCallback(this);
-
-  // Construction happens on the worker thread (see Call::CreateVideoSendStream)
-  // but subseqeuent calls to the RTP state will happen on one of two threads:
-  // * The pacer thread for actually sending packets.
-  // * The transport thread when tearing down and quering GetRtpState().
-  // Detach thread checkers.
-  for (const RtpStreamSender& stream : rtp_streams_) {
-    stream.rtp_rtcp->OnPacketSendingThreadSwitched();
-  }
 }
 
 RtpVideoSender::~RtpVideoSender() {
