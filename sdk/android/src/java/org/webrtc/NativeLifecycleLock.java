@@ -25,6 +25,9 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * <p>A call that can block on a WebRTC thread must not hold the lock of another object that it
  * passes to the native code, since that object may be disposed on the blocked thread. Use {@link
  * #callWithRef} and its variants for such arguments, which hold a native reference instead.
+ *
+ * <p>Once a dispose has started, new calls behave as if the object had been disposed instead of
+ * waiting for it, since the dispose waits for calls in progress.
  */
 class NativeLifecycleLock {
   public interface NativeCallable<T> {
@@ -56,6 +59,8 @@ class NativeLifecycleLock {
   // Set once the disposer has returned. disposeOnTeardownThread() clears nativePointer before it
   // runs the disposer.
   private volatile boolean disposeCompleted;
+  // Set when a dispose starts, before it waits for calls in progress.
+  private volatile boolean disposing;
 
   NativeLifecycleLock(String className, long nativePointer) {
     this.className = className;
@@ -64,9 +69,10 @@ class NativeLifecycleLock {
   }
 
   <T> T call(NativeCallable<T> callable) {
-    lock.readLock().lock();
+    if (!lockForCall()) {
+      throw disposedException();
+    }
     try {
-      checkNotDisposed();
       return callable.call();
     } finally {
       lock.readLock().unlock();
@@ -74,9 +80,10 @@ class NativeLifecycleLock {
   }
 
   <T> T call(NativePointerCallable<T> callable) {
-    lock.readLock().lock();
+    if (!lockForCall()) {
+      throw disposedException();
+    }
     try {
-      checkNotDisposed();
       return callable.call(nativePointer);
     } finally {
       lock.readLock().unlock();
@@ -85,12 +92,11 @@ class NativeLifecycleLock {
 
   @Nullable
   <T> T callOrDefault(NativeCallable<T> callable, @Nullable T defaultValue) {
-    lock.readLock().lock();
+    if (!lockForCall()) {
+      Logging.w(className, className + " has been disposed.");
+      return defaultValue;
+    }
     try {
-      if (nativePointer == 0) {
-        Logging.w(className, className + " has been disposed.");
-        return defaultValue;
-      }
       return callable.call();
     } finally {
       lock.readLock().unlock();
@@ -99,12 +105,11 @@ class NativeLifecycleLock {
 
   @Nullable
   <T> T callOrDefault(NativePointerCallable<T> callable, @Nullable T defaultValue) {
-    lock.readLock().lock();
+    if (!lockForCall()) {
+      Logging.w(className, className + " has been disposed.");
+      return defaultValue;
+    }
     try {
-      if (nativePointer == 0) {
-        Logging.w(className, className + " has been disposed.");
-        return defaultValue;
-      }
       return callable.call(nativePointer);
     } finally {
       lock.readLock().unlock();
@@ -165,9 +170,10 @@ class NativeLifecycleLock {
   }
 
   void run(NativeRunnable runnable) {
-    lock.readLock().lock();
+    if (!lockForCall()) {
+      throw disposedException();
+    }
     try {
-      checkNotDisposed();
       runnable.run();
     } finally {
       lock.readLock().unlock();
@@ -175,9 +181,10 @@ class NativeLifecycleLock {
   }
 
   void run(NativePointerRunnable runnable) {
-    lock.readLock().lock();
+    if (!lockForCall()) {
+      throw disposedException();
+    }
     try {
-      checkNotDisposed();
       runnable.run(nativePointer);
     } finally {
       lock.readLock().unlock();
@@ -185,12 +192,11 @@ class NativeLifecycleLock {
   }
 
   boolean runIfAlive(NativeRunnable runnable) {
-    lock.readLock().lock();
+    if (!lockForCall()) {
+      Logging.w(className, className + " has been disposed.");
+      return false;
+    }
     try {
-      if (nativePointer == 0) {
-        Logging.w(className, className + " has been disposed.");
-        return false;
-      }
       runnable.run();
       return true;
     } finally {
@@ -199,12 +205,11 @@ class NativeLifecycleLock {
   }
 
   boolean runIfAlive(NativePointerRunnable runnable) {
-    lock.readLock().lock();
+    if (!lockForCall()) {
+      Logging.w(className, className + " has been disposed.");
+      return false;
+    }
     try {
-      if (nativePointer == 0) {
-        Logging.w(className, className + " has been disposed.");
-        return false;
-      }
       runnable.run(nativePointer);
       return true;
     } finally {
@@ -213,24 +218,30 @@ class NativeLifecycleLock {
   }
 
   boolean isDisposed() {
-    lock.readLock().lock();
-    try {
-      return nativePointer == 0;
-    } finally {
-      lock.readLock().unlock();
+    if (!lockForCall()) {
+      return true;
     }
+    lock.readLock().unlock();
+    return false;
   }
 
   void dispose(NativeDisposer disposer) {
-    if (isDisposed()) {
+    // A dispose() that runs concurrently with another one waits for the write lock below, so that
+    // it doesn't return before the native object has been disposed. Holding the write lock means
+    // that the disposer called dispose().
+    if (disposeCompleted || lock.isWriteLockedByCurrentThread()) {
       return;
     }
+    disposing = true;
     lock.writeLock().lock();
     try {
       if (nativePointer != 0) {
-        disposer.dispose(nativePointer);
-        nativePointer = 0;
-        disposeCompleted = true;
+        try {
+          disposer.dispose(nativePointer);
+        } finally {
+          nativePointer = 0;
+          disposeCompleted = true;
+        }
       }
     } finally {
       lock.writeLock().unlock();
@@ -251,11 +262,14 @@ class NativeLifecycleLock {
    */
   void disposeOnTeardownThread(NativeDisposer disposer, boolean waitForCompletion) {
     boolean wait = waitForCompletion && lock.getReadHoldCount() == 0;
-    // isDisposed() is already true while the disposer runs. A request that waits is then queued
-    // anyway; requests run in order, so it completes once the disposer has returned.
-    if (disposeCompleted || (!wait && isDisposed())) {
+    // `disposing` is already set while an earlier request is pending or its disposer runs. A
+    // request that waits is then queued anyway; requests run in order, so it completes once the
+    // disposer has returned.
+    if (disposeCompleted || (!wait && disposing)) {
       return;
     }
+    // New calls fail from now on, even while the teardown thread is busy with other requests.
+    disposing = true;
     CountDownLatch disposed = new CountDownLatch(1);
     teardownExecutor.execute(
         () -> {
@@ -275,19 +289,38 @@ class NativeLifecycleLock {
   }
 
   long getNativePointer() {
-    lock.readLock().lock();
+    if (!lockForCall()) {
+      throw disposedException();
+    }
     try {
-      checkNotDisposed();
       return nativePointer;
     } finally {
       lock.readLock().unlock();
     }
   }
 
-  private void checkNotDisposed() {
-    if (nativePointer == 0) {
-      throw new IllegalStateException(className + " has been disposed.");
+  // Takes the read lock if the object hasn't been disposed and no dispose has started. A call
+  // doesn't wait for a pending dispose, which waits for calls in progress that may in turn wait for
+  // the calling thread. Calls nested in another call or in dispose() on the same thread still
+  // succeed while the object hasn't been disposed.
+  private boolean lockForCall() {
+    if (disposing && lock.getReadHoldCount() == 0 && !lock.isWriteLockedByCurrentThread()) {
+      return false;
     }
+    // Unlike lock(), tryLock() doesn't wait for a queued writer. It fails only while a dispose
+    // holds the write lock.
+    if (!lock.readLock().tryLock()) {
+      return false;
+    }
+    if (nativePointer == 0) {
+      lock.readLock().unlock();
+      return false;
+    }
+    return true;
+  }
+
+  private IllegalStateException disposedException() {
+    return new IllegalStateException(className + " has been disposed.");
   }
 
   // Waits for in-flight calls to finish, marks this lock as disposed and returns the native

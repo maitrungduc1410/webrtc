@@ -372,6 +372,206 @@ public class NativeLifecycleLockTest {
   }
 
   @Test
+  public void testCallDuringPendingDisposeDoesNotWait() throws Exception {
+    CountDownLatch inFlightStarted = new CountDownLatch(1);
+    CountDownLatch allowInFlightToComplete = new CountDownLatch(1);
+    Thread reader =
+        new Thread(
+            () ->
+                lifecycleLock.run(
+                    () -> {
+                      inFlightStarted.countDown();
+                      ThreadUtils.awaitUninterruptibly(allowInFlightToComplete);
+                    }));
+    Thread disposer = new Thread(() -> lifecycleLock.dispose(ptr -> {}));
+    try {
+      reader.start();
+      assertThat(inFlightStarted.await(5, TimeUnit.SECONDS)).isTrue();
+      disposer.start();
+      waitUntilDisposeStarted(disposer);
+
+      // A new call on another thread neither runs nor waits for the dispose.
+      AtomicReference<String> result = new AtomicReference<>();
+      Thread caller =
+          new Thread(() -> result.set(lifecycleLock.callOrDefault(() -> "alive", "disposed")));
+      caller.start();
+      caller.join(5000);
+      assertThat(caller.isAlive()).isFalse();
+      assertThat(result.get()).isEqualTo("disposed");
+    } finally {
+      allowInFlightToComplete.countDown();
+    }
+    reader.join(5000);
+    disposer.join(5000);
+    assertThat(reader.isAlive()).isFalse();
+    assertThat(disposer.isAlive()).isFalse();
+    assertThat(lifecycleLock.isDisposed()).isTrue();
+  }
+
+  @Test
+  public void testThrowingCallsDuringPendingDisposeDoNotWait() throws Exception {
+    CountDownLatch inFlightStarted = new CountDownLatch(1);
+    CountDownLatch allowInFlightToComplete = new CountDownLatch(1);
+    Thread reader =
+        new Thread(
+            () ->
+                lifecycleLock.run(
+                    () -> {
+                      inFlightStarted.countDown();
+                      ThreadUtils.awaitUninterruptibly(allowInFlightToComplete);
+                    }));
+    Thread disposer = new Thread(() -> lifecycleLock.dispose(ptr -> {}));
+    try {
+      reader.start();
+      assertThat(inFlightStarted.await(5, TimeUnit.SECONDS)).isTrue();
+      disposer.start();
+      waitUntilDisposeStarted(disposer);
+
+      // Calls on another thread throw instead of waiting for the dispose.
+      AtomicInteger thrown = new AtomicInteger(0);
+      List<Runnable> calls = new ArrayList<>();
+      calls.add(() -> lifecycleLock.call(() -> "alive"));
+      calls.add(() -> lifecycleLock.call(ptr -> "alive"));
+      calls.add(() -> lifecycleLock.run(() -> {}));
+      calls.add(() -> lifecycleLock.run(ptr -> {}));
+      calls.add(() -> lifecycleLock.getNativePointer());
+      Thread caller =
+          new Thread(
+              () -> {
+                for (Runnable call : calls) {
+                  try {
+                    call.run();
+                  } catch (IllegalStateException e) {
+                    thrown.incrementAndGet();
+                  }
+                }
+              });
+      caller.start();
+      caller.join(5000);
+      assertThat(caller.isAlive()).isFalse();
+      assertThat(thrown.get()).isEqualTo(calls.size());
+    } finally {
+      allowInFlightToComplete.countDown();
+    }
+    reader.join(5000);
+    disposer.join(5000);
+    assertThat(reader.isAlive()).isFalse();
+    assertThat(disposer.isAlive()).isFalse();
+  }
+
+  @Test
+  public void testConcurrentDisposeWaitsForPendingDispose() throws Exception {
+    CountDownLatch inFlightStarted = new CountDownLatch(1);
+    CountDownLatch allowInFlightToComplete = new CountDownLatch(1);
+    AtomicInteger disposeCount = new AtomicInteger(0);
+    AtomicInteger disposeCountWhenSecondReturned = new AtomicInteger(-1);
+    Thread reader =
+        new Thread(
+            () ->
+                lifecycleLock.run(
+                    () -> {
+                      inFlightStarted.countDown();
+                      ThreadUtils.awaitUninterruptibly(allowInFlightToComplete);
+                    }));
+    Thread firstDisposer =
+        new Thread(() -> lifecycleLock.dispose(ptr -> disposeCount.incrementAndGet()));
+    CountDownLatch secondReturned = new CountDownLatch(1);
+    Thread secondDisposer =
+        new Thread(
+            () -> {
+              lifecycleLock.dispose(ptr -> disposeCount.incrementAndGet());
+              disposeCountWhenSecondReturned.set(disposeCount.get());
+              secondReturned.countDown();
+            });
+    try {
+      reader.start();
+      assertThat(inFlightStarted.await(5, TimeUnit.SECONDS)).isTrue();
+      firstDisposer.start();
+      waitUntilDisposeStarted(firstDisposer);
+      secondDisposer.start();
+      // The second dispose() must not return before the first one has disposed the object.
+      assertThat(secondReturned.await(100, TimeUnit.MILLISECONDS)).isFalse();
+    } finally {
+      allowInFlightToComplete.countDown();
+    }
+    assertThat(secondReturned.await(5, TimeUnit.SECONDS)).isTrue();
+    reader.join(5000);
+    firstDisposer.join(5000);
+    secondDisposer.join(5000);
+    assertThat(disposeCountWhenSecondReturned.get()).isEqualTo(1);
+    assertThat(disposeCount.get()).isEqualTo(1);
+  }
+
+  @Test
+  public void testDisposeFromDisposerDoesNotRecurse() {
+    AtomicInteger disposeCount = new AtomicInteger(0);
+    lifecycleLock.dispose(
+        ptr -> {
+          disposeCount.incrementAndGet();
+          lifecycleLock.dispose(p -> disposeCount.incrementAndGet());
+        });
+    assertThat(disposeCount.get()).isEqualTo(1);
+    assertThat(lifecycleLock.isDisposed()).isTrue();
+  }
+
+  @Test
+  public void testThrowingDisposerStillDisposes() {
+    try {
+      lifecycleLock.dispose(
+          ptr -> {
+            throw new IllegalArgumentException();
+          });
+      fail("Expected IllegalArgumentException");
+    } catch (IllegalArgumentException e) {
+      // Expected.
+    }
+    assertThat(lifecycleLock.isDisposed()).isTrue();
+    AtomicInteger disposeCount = new AtomicInteger(0);
+    lifecycleLock.dispose(ptr -> disposeCount.incrementAndGet());
+    assertThat(disposeCount.get()).isEqualTo(0);
+  }
+
+  @Test
+  public void testNestedCallDuringPendingDisposeSucceeds() throws Exception {
+    CountDownLatch inFlightStarted = new CountDownLatch(1);
+    CountDownLatch disposeStarted = new CountDownLatch(1);
+    AtomicReference<String> nestedResult = new AtomicReference<>();
+    Thread reader =
+        new Thread(
+            () ->
+                lifecycleLock.run(
+                    () -> {
+                      inFlightStarted.countDown();
+                      ThreadUtils.awaitUninterruptibly(disposeStarted);
+                      nestedResult.set(lifecycleLock.callOrDefault(() -> "alive", "disposed"));
+                    }));
+    Thread disposer = new Thread(() -> lifecycleLock.dispose(ptr -> {}));
+    try {
+      reader.start();
+      assertThat(inFlightStarted.await(5, TimeUnit.SECONDS)).isTrue();
+      disposer.start();
+      waitUntilDisposeStarted(disposer);
+    } finally {
+      disposeStarted.countDown();
+    }
+    reader.join(5000);
+    disposer.join(5000);
+    assertThat(reader.isAlive()).isFalse();
+    assertThat(disposer.isAlive()).isFalse();
+    assertThat(nestedResult.get()).isEqualTo("alive");
+    assertThat(lifecycleLock.isDisposed()).isTrue();
+  }
+
+  @Test
+  public void testDisposerCanCallIntoObjectDuringDispose() {
+    AtomicReference<String> result = new AtomicReference<>();
+    lifecycleLock.dispose(
+        ptr -> result.set(lifecycleLock.callOrDefault(() -> "alive", "disposed")));
+    assertThat(result.get()).isEqualTo("alive");
+    assertThat(lifecycleLock.isDisposed()).isTrue();
+  }
+
+  @Test
   public void testDisposeOnTeardownThreadWaitsForDisposer() {
     AtomicLong disposedPtr = new AtomicLong(0);
     AtomicReference<Thread> disposerThread = new AtomicReference<>();
@@ -538,5 +738,45 @@ public class NativeLifecycleLockTest {
     releaseFirst.countDown();
     assertThat(secondDone.await(5, TimeUnit.SECONDS)).isTrue();
     assertThat(order).containsExactly("first", "second").inOrder();
+  }
+
+  @Test
+  public void testCallsFailOnceDisposeOnTeardownThreadIsQueued() throws Exception {
+    // Occupy the shared teardown thread with an unrelated disposer.
+    NativeLifecycleLock otherLock = new NativeLifecycleLock("OtherClass", FAKE_PTR);
+    CountDownLatch otherDisposerStarted = new CountDownLatch(1);
+    CountDownLatch releaseOtherDisposer = new CountDownLatch(1);
+    otherLock.disposeOnTeardownThread(
+        ptr -> {
+          otherDisposerStarted.countDown();
+          ThreadUtils.awaitUninterruptibly(releaseOtherDisposer);
+        },
+        /* waitForCompletion= */ false);
+    CountDownLatch disposed = new CountDownLatch(1);
+    try {
+      assertThat(otherDisposerStarted.await(5, TimeUnit.SECONDS)).isTrue();
+      lifecycleLock.disposeOnTeardownThread(
+          ptr -> disposed.countDown(), /* waitForCompletion= */ false);
+      // The request is still queued, but new calls already fail.
+      assertThat(disposed.getCount()).isEqualTo(1);
+      assertThat(lifecycleLock.isDisposed()).isTrue();
+      assertThat(lifecycleLock.callOrDefault(() -> "alive", "disposed")).isEqualTo("disposed");
+    } finally {
+      // Unblocks the shared teardown thread even if an assertion failed, so that later tests
+      // don't hang.
+      releaseOtherDisposer.countDown();
+    }
+    assertThat(disposed.await(5, TimeUnit.SECONDS)).isTrue();
+  }
+
+  // Waits until a dispose has started on `disposer` and it waits for calls in progress.
+  private void waitUntilDisposeStarted(Thread disposer) throws InterruptedException {
+    for (int i = 0;
+        i < 500 && !(lifecycleLock.isDisposed() && disposer.getState() == Thread.State.WAITING);
+        ++i) {
+      Thread.sleep(10);
+    }
+    assertThat(lifecycleLock.isDisposed()).isTrue();
+    assertThat(disposer.getState()).isEqualTo(Thread.State.WAITING);
   }
 }

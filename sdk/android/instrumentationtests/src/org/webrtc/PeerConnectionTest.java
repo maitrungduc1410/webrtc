@@ -407,6 +407,41 @@ public class PeerConnectionTest {
 
   @Test
   @SmallTest
+  public void testCallInCallbackDuringPendingDispose() throws Exception {
+    PeerConnectionFactory factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
+    PeerConnection.RTCConfiguration config =
+        new PeerConnection.RTCConfiguration(Collections.emptyList());
+    PeerConnection pc = factory.createPeerConnection(config, new EmptyObserver());
+    assertNotNull(pc);
+
+    // The legacy getStats() call blocks on the signaling thread, so the teardown of dispose() waits
+    // for it. A call on the signaling thread must not wait for that teardown.
+    CountDownLatch called = new CountDownLatch(1);
+    Thread caller = new Thread(() -> pc.getStats(reports -> {}, null));
+    Thread disposer = new Thread(pc::dispose);
+    pc.createOffer(
+        new FailingSdpObserver() {
+          @Override
+          public void onCreateSuccess(SessionDescription sdp) {
+            caller.start();
+            SystemClock.sleep(100);
+            disposer.start();
+            SystemClock.sleep(100);
+            pc.signalingState();
+            called.countDown();
+          }
+        },
+        new MediaConstraints());
+    assertTrue(called.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+    caller.join(TIMEOUT_SECONDS * 1000);
+    disposer.join(TIMEOUT_SECONDS * 1000);
+    assertFalse(caller.isAlive());
+    assertFalse(disposer.isAlive());
+    factory.dispose();
+  }
+
+  @Test
+  @SmallTest
   public void testDisposeInObserverCallback() throws Exception {
     PeerConnectionFactory factory = PeerConnectionFactory.builder().createPeerConnectionFactory();
     PeerConnection.RTCConfiguration config =

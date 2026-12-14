@@ -171,9 +171,6 @@ public class DataChannel {
 
   /** Dispose of native resources attached to this channel. */
   public void dispose() {
-    if (lifecycleLock.isDisposed()) {
-      return;
-    }
     if (nativeObserver != 0) {
       unregisterObserver();
     }
