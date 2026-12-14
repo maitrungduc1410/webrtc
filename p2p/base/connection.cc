@@ -863,7 +863,14 @@ void Connection::SendResponseMessage(const StunMessage& response) {
 
   // Send the response.
   ByteBufferWriter buf;
-  response.Write(&buf);
+  if (!response.Write(&buf)) {
+    // Don't put a partial, malformed message on the wire.
+    RTC_LOG(LS_ERROR) << ToString() << ": Failed to serialize "
+                      << StunMethodToString(response.type())
+                      << ", id=" << hex_encode(response.transaction_id())
+                      << "; not sending it.";
+    return;
+  }
   AsyncSocketPacketOptions options(port_->StunDscpValue());
   options.info_signaled_after_sent.packet_type =
       PacketType::kIceConnectivityCheckResponse;

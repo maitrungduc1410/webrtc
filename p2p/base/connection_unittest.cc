@@ -444,6 +444,38 @@ TEST_F(ConnectionTest, TooBigDeltaIsNotSent) {
   EXPECT_FALSE(received_goog_delta_ack);
 }
 
+TEST_F(ConnectionTest, UnserializableBindingResponseIsNotSent) {
+  Connection* lconn = CreateConnection(ICEROLE_CONTROLLING);
+  Connection* rconn = CreateConnection(ICEROLE_CONTROLLED);
+
+  bool received_goog_delta = false;
+  rconn->SetStunDictConsumer(
+      // DeltaReceived
+      [&](const StunByteStringAttribute* delta)
+          -> std::unique_ptr<StunAttribute> {
+        received_goog_delta = true;
+        // Return an XOR address attribute without an IP address or family to
+        // force serialization to fail.
+        return std::make_unique<StunXorAddressAttribute>(
+            STUN_ATTR_GOOG_DELTA_ACK, SocketAddress());
+      },
+      // DeltaAckReceived
+      [](RTCErrorOr<const StunUInt64Attribute*> error_or_ack) {});
+
+  lconn->Ping(
+      env().clock().CurrentTime(),
+      std::make_unique<StunByteStringAttribute>(STUN_ATTR_GOOG_DELTA, "DELTA"));
+  ASSERT_TRUE(WaitUntil([&] { return lport_->last_stun_msg(); },
+                        {.timeout = TimeDelta::Millis(kDefaultTimeout),
+                         .clock = &time_controller_}));
+  rconn->OnReadPacket(
+      ReceivedIpPacket(lport_->last_stun_buf(), SocketAddress(), std::nullopt));
+  EXPECT_TRUE(received_goog_delta);
+
+  time_controller_.AdvanceTime(TimeDelta::Millis(10));
+  EXPECT_EQ(rport_->num_stun_sends(), 0);
+}
+
 using DtlsStunPiggybackConnectionTest = ConnectionTest;
 
 TEST_F(DtlsStunPiggybackConnectionTest, SpedAttributesExecuteCallbacks) {

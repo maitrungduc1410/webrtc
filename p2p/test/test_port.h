@@ -42,6 +42,8 @@ class TestPort : public Port {
 
   // The last StunMessage that was sent on this Port.
   std::span<const uint8_t> last_stun_buf();
+  // Number of non-payload (STUN) packets passed to SendTo().
+  int num_stun_sends() const { return num_stun_sends_; }
   IceMessage* last_stun_msg();
   int last_stun_error_code();
 
@@ -78,6 +80,7 @@ class TestPort : public Port {
                     const SentPacketInfo& sent_packet) override;
   std::unique_ptr<Buffer> last_stun_buf_;
   std::unique_ptr<IceMessage> last_stun_msg_;
+  int num_stun_sends_ = 0;
   int type_preference_ = 0;
 };
 

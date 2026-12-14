@@ -100,6 +100,7 @@ int TestPort::SendTo(std::span<const uint8_t> data,
                      const AsyncSocketPacketOptions& /* options */,
                      bool payload) {
   if (!payload) {
+    ++num_stun_sends_;
     auto msg = std::make_unique<IceMessage>();
     auto buf = std::make_unique<Buffer>(data);
     ByteBufferReader read_buf(*buf);
@@ -124,6 +125,7 @@ int TestPort::GetError() {
 void TestPort::Reset() {
   last_stun_buf_.reset();
   last_stun_msg_.reset();
+  num_stun_sends_ = 0;
 }
 void TestPort::set_type_preference(int type_preference) {
   type_preference_ = type_preference;
