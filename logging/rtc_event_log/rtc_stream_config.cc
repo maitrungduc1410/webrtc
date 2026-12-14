@@ -11,6 +11,7 @@
 #include "logging/rtc_event_log/rtc_stream_config.h"
 
 #include "absl/strings/string_view.h"
+#include "api/payload_type.h"
 
 namespace webrtc {
 namespace rtclog {
@@ -34,7 +35,7 @@ bool StreamConfig::operator!=(const StreamConfig& other) const {
 
 StreamConfig::Codec::Codec(absl::string_view payload_name,
                            int payload_type,
-                           int rtx_payload_type)
+                           PayloadType rtx_payload_type)
     : payload_name(payload_name),
       payload_type(payload_type),
       rtx_payload_type(rtx_payload_type) {}

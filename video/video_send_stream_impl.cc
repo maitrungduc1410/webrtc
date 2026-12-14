@@ -251,21 +251,21 @@ size_t CalculateMaxHeaderSize(const RtpConfig& config) {
         RtpHeaderExtensionSize(RTPSender::FecExtensionSizes(), extensions_map);
   }
   header_size += extensions_size;
-  if (config.flexfec.payload_type >= 0) {
+  if (config.flexfec.payload_type.IsSet()) {
     // All FEC extensions again plus maximum FlexFec overhead.
     header_size += fec_extensions_size + 32;
   } else {
-    if (config.ulpfec.ulpfec_payload_type >= 0) {
+    if (config.ulpfec.ulpfec_payload_type.IsSet()) {
       // Header with all the FEC extensions will be repeated plus maximum
       // UlpFec overhead.
       header_size += fec_extensions_size + 18;
     }
-    if (config.ulpfec.red_payload_type >= 0) {
-      header_size += 1;  // RED header.
+    if (config.ulpfec.red_payload_type.IsSet()) {
+      header_size += 1;  // RED final block header.
     }
   }
   // Additional room for Rtx.
-  if (config.rtx.payload_type >= 0)
+  if (config.rtx.payload_type.IsSet())
     header_size += kRtxHeaderSize;
   return header_size;
 }

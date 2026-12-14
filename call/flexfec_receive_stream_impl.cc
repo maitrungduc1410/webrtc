@@ -16,6 +16,7 @@
 #include <string>
 
 #include "api/environment/environment.h"
+#include "api/payload_type.h"
 #include "api/sequence_checker.h"
 #include "call/flexfec_receive_stream.h"
 #include "call/rtp_stream_receiver_controller_interface.h"
@@ -49,7 +50,7 @@ std::string FlexfecReceiveStream::Config::ToString() const {
 
 bool FlexfecReceiveStream::Config::IsCompleteAndEnabled() const {
   // Check if FlexFEC is enabled.
-  if (payload_type < 0)
+  if (!payload_type.IsSet())
     return false;
   // Do we have the necessary SSRC information?
   if (!remote_ssrc.has_value())
@@ -72,14 +73,13 @@ std::unique_ptr<FlexfecReceiver> MaybeCreateFlexfecReceiver(
     Clock* clock,
     const FlexfecReceiveStream::Config& config,
     RecoveredPacketReceiver* recovered_packet_receiver) {
-  if (config.payload_type < 0) {
+  if (!config.payload_type.IsSet()) {
     RTC_LOG(LS_WARNING)
         << "Invalid FlexFEC payload type given. "
            "This FlexfecReceiveStream will therefore be useless.";
     return nullptr;
   }
-  RTC_DCHECK_GE(config.payload_type, 0);
-  RTC_DCHECK_LE(config.payload_type, 127);
+  RTC_DCHECK(config.payload_type.Valid()) << config.payload_type;
   if (!config.remote_ssrc.has_value()) {
     RTC_LOG(LS_WARNING)
         << "Invalid FlexFEC SSRC given. "
@@ -141,7 +141,6 @@ FlexfecReceiveStreamImpl::FlexfecReceiveStreamImpl(
             }
           })) {
   RTC_LOG(LS_INFO) << "FlexfecReceiveStreamImpl: " << config.ToString();
-  RTC_DCHECK_GE(payload_type_, -1);
 
   packet_sequence_checker_.Detach();
 }
@@ -185,13 +184,12 @@ void FlexfecReceiveStreamImpl::OnRtpPacket(const RtpPacketReceived& packet) {
   }
 }
 
-void FlexfecReceiveStreamImpl::SetPayloadType(int payload_type) {
+void FlexfecReceiveStreamImpl::SetPayloadType(PayloadType payload_type) {
   RTC_DCHECK_RUN_ON(&packet_sequence_checker_);
-  RTC_DCHECK_GE(payload_type, -1);
   payload_type_ = payload_type;
 }
 
-int FlexfecReceiveStreamImpl::payload_type() const {
+PayloadType FlexfecReceiveStreamImpl::payload_type() const {
   RTC_DCHECK_RUN_ON(&packet_sequence_checker_);
   return payload_type_;
 }

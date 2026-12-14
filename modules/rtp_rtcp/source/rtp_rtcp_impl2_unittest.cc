@@ -23,6 +23,7 @@
 #include "api/call/transport.h"
 #include "api/environment/environment.h"
 #include "api/frame_transformer_interface.h"
+#include "api/payload_type.h"
 #include "api/rtp_header_extension_id.h"
 #include "api/rtp_headers.h"
 #include "api/rtp_parameters.h"
@@ -332,7 +333,7 @@ class RtpRtcpImpl2Test : public ::testing::Test {
   }
 
   void ReinitWithFec(VideoFecGenerator* fec_generator,
-                     std::optional<int> red_payload_type) {
+                     PayloadType red_payload_type) {
     sender_.ReinintWithFec(fec_generator);
     EXPECT_EQ(0, sender_.impl_->SetSendingStatus(true));
     sender_.impl_->SetSendingMediaStatus(true);
@@ -1043,7 +1044,7 @@ TEST_F(RtpRtcpImpl2Test, GeneratesFlexfec) {
   FlexfecSender flexfec_sender(env_, kFlexfecPayloadType, kFlexfecSsrc,
                                kSenderSsrc, kNoMid, kNoRtpExtensions,
                                kNoRtpExtensionSizes, &start_state);
-  ReinitWithFec(&flexfec_sender, /*red_payload_type=*/std::nullopt);
+  ReinitWithFec(&flexfec_sender, /*red_payload_type=*/PayloadType::NotSet());
 
   // Parameters selected to generate a single FEC packet per media packet.
   FecProtectionParams params;

@@ -41,6 +41,7 @@
 #include "api/fec_controller.h"
 #include "api/frame_transformer_interface.h"
 #include "api/media_types.h"
+#include "api/payload_type.h"
 #include "api/rtp_headers.h"
 #include "api/rtp_parameters.h"
 #include "api/rtp_sender_interface.h"
@@ -315,8 +316,8 @@ class FakeVideoReceiveStream final : public VideoReceiveStreamInterface {
     config_.rtp.nack.rtp_history_ms = history.ms();
   }
 
-  void SetProtectionPayloadTypes(int red_payload_type,
-                                 int ulpfec_payload_type) override {
+  void SetProtectionPayloadTypes(PayloadType red_payload_type,
+                                 PayloadType ulpfec_payload_type) override {
     config_.rtp.red_payload_type = red_payload_type;
     config_.rtp.ulpfec_payload_type = ulpfec_payload_type;
   }
@@ -367,8 +368,8 @@ class FakeFlexfecReceiveStream final : public FlexfecReceiveStream {
 
   void SetRtcpMode(RtcpMode mode) override { config_.rtcp_mode = mode; }
 
-  int payload_type() const override { return config_.payload_type; }
-  void SetPayloadType(int payload_type) override {
+  PayloadType payload_type() const override { return config_.payload_type; }
+  void SetPayloadType(PayloadType payload_type) override {
     config_.payload_type = payload_type;
   }
 

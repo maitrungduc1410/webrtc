@@ -25,6 +25,7 @@
 #include "absl/strings/string_view.h"
 #include "api/candidate.h"
 #include "api/dtls_transport_interface.h"
+#include "api/payload_type.h"
 #include "api/rtc_event_log/rtc_event.h"
 #include "api/rtp_header_extension_id.h"
 #include "api/rtp_headers.h"
@@ -2009,10 +2010,10 @@ ParsedRtcEventLog::GetVideoReceiveConfig(const rtclog::Event& event) const {
   for (int i = 0; i < receiver_config.decoders_size(); i++) {
     RTC_PARSE_CHECK_OR_RETURN(receiver_config.decoders(i).has_name());
     RTC_PARSE_CHECK_OR_RETURN(receiver_config.decoders(i).has_payload_type());
-    int rtx_payload_type = 0;
+    PayloadType rtx_payload_type;
     auto rtx_it = rtx_map.find(receiver_config.decoders(i).payload_type());
     if (rtx_it != rtx_map.end()) {
-      rtx_payload_type = rtx_it->second.rtx_payload_type();
+      rtx_payload_type = PayloadType(rtx_it->second.rtx_payload_type());
       if (config.rtx_ssrc.has_value() &&
           *config.rtx_ssrc != rtx_it->second.rtx_ssrc()) {
         RTC_LOG(LS_WARNING)
@@ -2060,10 +2061,13 @@ ParsedRtcEventLog::GetVideoSendConfig(const rtclog::Event& event) const {
   RTC_PARSE_CHECK_OR_RETURN(sender_config.has_encoder());
   RTC_PARSE_CHECK_OR_RETURN(sender_config.encoder().has_name());
   RTC_PARSE_CHECK_OR_RETURN(sender_config.encoder().has_payload_type());
-  config.codecs.emplace_back(
-      sender_config.encoder().name(), sender_config.encoder().payload_type(),
-      sender_config.has_rtx_payload_type() ? sender_config.rtx_payload_type()
-                                           : 0);
+  PayloadType rtx_payload_type;
+  if (sender_config.has_rtx_payload_type()) {
+    rtx_payload_type = PayloadType(sender_config.rtx_payload_type());
+  }
+  config.codecs.emplace_back(sender_config.encoder().name(),
+                             sender_config.encoder().payload_type(),
+                             rtx_payload_type);
   return config;
 }
 

@@ -26,6 +26,7 @@
 #include "api/crypto/crypto_options.h"
 #include "api/crypto/frame_decryptor_interface.h"
 #include "api/frame_transformer_interface.h"
+#include "api/payload_type.h"
 #include "api/rtp_headers.h"
 #include "api/rtp_packet_infos.h"
 #include "api/scoped_refptr.h"
@@ -249,8 +250,8 @@ class VideoReceiveStreamInterface : public MediaReceiveStreamInterface {
       KeyFrameReqMethod keyframe_method = KeyFrameReqMethod::kPliRtcp;
 
       // Payload types for ULPFEC and RED, respectively.
-      int ulpfec_payload_type = -1;
-      int red_payload_type = -1;
+      PayloadType ulpfec_payload_type;
+      PayloadType red_payload_type;
 
       // SSRC for retransmissions.
       std::optional<uint32_t> rtx_ssrc;
@@ -354,8 +355,8 @@ class VideoReceiveStreamInterface : public MediaReceiveStreamInterface {
   // Must be called on the packet delivery thread.
   virtual void SetNackHistory(TimeDelta history) = 0;
 
-  virtual void SetProtectionPayloadTypes(int red_payload_type,
-                                         int ulpfec_payload_type) = 0;
+  virtual void SetProtectionPayloadTypes(PayloadType red_payload_type,
+                                         PayloadType ulpfec_payload_type) = 0;
 
   virtual void SetRtcpXr(Config::Rtp::RtcpXr rtcp_xr) = 0;
 

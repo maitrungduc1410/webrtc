@@ -2055,6 +2055,7 @@ rtc_library("call_config_utils") {
     "call_config_utils.h",
   ]
   deps = [
+    "../api:payload_type",
     "../api:rtp_headers",
     "../api:transport_api",
     "../api/video_codecs:video_codecs_api",

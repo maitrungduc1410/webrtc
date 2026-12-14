@@ -27,6 +27,7 @@
 #include "api/crypto/frame_decryptor_interface.h"
 #include "api/environment/environment.h"
 #include "api/frame_transformer_interface.h"
+#include "api/payload_type.h"
 #include "api/rtp_headers.h"
 #include "api/rtp_packet_infos.h"
 #include "api/scoped_refptr.h"
@@ -163,8 +164,8 @@ class VideoReceiveStream2
   void SetRtcpMode(RtcpMode mode) override;
   void SetFlexFecProtection(RtpPacketSinkInterface* flexfec_sink) override;
   void SetNackHistory(TimeDelta history) override;
-  void SetProtectionPayloadTypes(int red_payload_type,
-                                 int ulpfec_payload_type) override;
+  void SetProtectionPayloadTypes(PayloadType red_payload_type,
+                                 PayloadType ulpfec_payload_type) override;
   void SetRtcpXr(Config::Rtp::RtcpXr rtcp_xr) override;
   void SetAssociatedPayloadTypes(
       std::map<int, int> associated_payload_types) override;

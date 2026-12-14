@@ -15,6 +15,7 @@
 #include <memory>
 
 #include "api/environment/environment.h"
+#include "api/payload_type.h"
 #include "api/rtp_headers.h"
 #include "api/sequence_checker.h"
 #include "call/flexfec_receive_stream.h"
@@ -60,8 +61,8 @@ class FlexfecReceiveStreamImpl : public FlexfecReceiveStream {
   // RtpPacketSinkInterface.
   void OnRtpPacket(const RtpPacketReceived& packet) override;
 
-  void SetPayloadType(int payload_type) override;
-  int payload_type() const override;
+  void SetPayloadType(PayloadType payload_type) override;
+  PayloadType payload_type() const override;
 
   uint32_t remote_ssrc() const { return remote_ssrc_; }
 
@@ -80,9 +81,8 @@ class FlexfecReceiveStreamImpl : public FlexfecReceiveStream {
 
   const uint32_t remote_ssrc_;
 
-  // `payload_type_` is initially set to -1, indicating that FlexFec is
-  // disabled.
-  int payload_type_ RTC_GUARDED_BY(packet_sequence_checker_) = -1;
+  // NotSet when FlexFEC is disabled.
+  PayloadType payload_type_ RTC_GUARDED_BY(packet_sequence_checker_);
 
   // Erasure code interfacing.
   const std::unique_ptr<FlexfecReceiver> receiver_;

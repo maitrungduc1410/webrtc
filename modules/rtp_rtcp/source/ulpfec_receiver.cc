@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "api/payload_type.h"
 #include "api/scoped_refptr.h"
 #include "api/sequence_checker.h"
 #include "api/units/time_delta.h"
@@ -33,7 +34,7 @@
 namespace webrtc {
 
 UlpfecReceiver::UlpfecReceiver(uint32_t ssrc,
-                               int ulpfec_payload_type,
+                               PayloadType ulpfec_payload_type,
                                RecoveredPacketReceiver* callback,
                                Clock* clock)
     : ssrc_(ssrc),
@@ -44,7 +45,7 @@ UlpfecReceiver::UlpfecReceiver(uint32_t ssrc,
   // TODO(tommi, brandtr): Once considerations for red have been split
   // away from this implementation, we can require the ulpfec payload type
   // to always be valid and use uint8 for storage (as is done elsewhere).
-  RTC_DCHECK_GE(ulpfec_payload_type_, -1);
+  RTC_DCHECK(!ulpfec_payload_type_.IsSet() || ulpfec_payload_type_.Valid());
 }
 
 UlpfecReceiver::~UlpfecReceiver() {
@@ -66,7 +67,7 @@ UlpfecReceiver::~UlpfecReceiver() {
             static_cast<int>(packet_counter_.num_recovered_packets * 100 /
                              packet_counter_.num_fec_packets));
       }
-      if (ulpfec_payload_type_ != -1) {
+      if (ulpfec_payload_type_.IsSet()) {
         RTC_HISTOGRAM_COUNTS_10000(
             "WebRTC.Video.FecBitrateReceivedInKbps",
             static_cast<int>(packet_counter_.num_bytes * 8 / elapsed.seconds() /

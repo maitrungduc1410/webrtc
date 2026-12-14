@@ -21,6 +21,7 @@
 
 #include "api/field_trials_view.h"
 #include "api/frame_transformer_interface.h"
+#include "api/payload_type.h"
 #include "api/scoped_refptr.h"
 #include "api/sframe/sframe_types.h"
 #include "api/task_queue/task_queue_base.h"
@@ -89,7 +90,7 @@ class RTPSenderVideo : public RTPVideoFrameSenderInterface {
     FrameEncryptorInterface* frame_encryptor = nullptr;
     bool require_frame_encryption = false;
     bool enable_retransmit_all_layers = false;
-    std::optional<int> red_payload_type;
+    PayloadType red_payload_type;
     const FieldTrialsView* field_trials = nullptr;
     scoped_refptr<FrameTransformerInterface> frame_transformer;
     // The task queue that the RTPSenderVideo is used on. If set, frames
@@ -220,7 +221,7 @@ class RTPSenderVideo : public RTPVideoFrameSenderInterface {
       std::vector<std::unique_ptr<RtpPacketToSend>> packets,
       size_t encoder_output_size);
 
-  bool red_enabled() const { return red_payload_type_.has_value(); }
+  bool red_enabled() const { return red_payload_type_.IsSet(); }
 
   RtpPacketizer::PacketizationFormat GetPacketizationFormat(
       VideoCodecType codec_type) const;
@@ -267,7 +268,7 @@ class RTPSenderVideo : public RTPVideoFrameSenderInterface {
   // delay of outgoing video frames.
   const std::optional<VideoPlayoutDelay> forced_playout_delay_;
 
-  const std::optional<int> red_payload_type_;
+  const PayloadType red_payload_type_;
   std::optional<VideoFecGenerator::FecType> fec_type_;
   const size_t fec_overhead_bytes_;  // Per packet max FEC overhead.
 

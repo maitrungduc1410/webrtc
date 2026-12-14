@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "api/call/transport.h"
+#include "api/payload_type.h"
 #include "api/rtp_headers.h"
 #include "call/receive_stream.h"
 #include "call/rtp_packet_sink_interface.h"
@@ -42,7 +43,7 @@ class FlexfecReceiveStream : public RtpPacketSinkInterface,
     bool IsCompleteAndEnabled() const;
 
     // Payload type for FlexFEC.
-    int payload_type = -1;
+    PayloadType payload_type;
 
     // Synchronization source (stream identifier) to be received.
     // This member will not change mid-stream and can be assumed to be const
@@ -71,8 +72,8 @@ class FlexfecReceiveStream : public RtpPacketSinkInterface,
   virtual void SetRtcpMode(RtcpMode mode) = 0;
 
   // Called to change the payload type after initialization.
-  virtual void SetPayloadType(int payload_type) = 0;
-  virtual int payload_type() const = 0;
+  virtual void SetPayloadType(PayloadType payload_type) = 0;
+  virtual PayloadType payload_type() const = 0;
 
   virtual const ReceiveStatistics* GetStats() const = 0;
 };

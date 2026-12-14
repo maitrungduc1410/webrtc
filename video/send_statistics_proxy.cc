@@ -786,8 +786,8 @@ void SendStatisticsProxy::UmaSamplesContainer::UpdateHistograms(
                                   rtx_bytes_per_sec_avg * 8 / 1000);
     }
   }
-  if (rtp_config.flexfec.payload_type != -1 ||
-      rtp_config.ulpfec.red_payload_type != -1) {
+  if (rtp_config.flexfec.payload_type.IsSet() ||
+      rtp_config.ulpfec.red_payload_type.IsSet()) {
     AggregatedStats fec_bytes_per_sec = fec_byte_counter_.GetStats();
     if (fec_bytes_per_sec.num_samples > kMinRequiredPeriodicSamples) {
       RTC_HISTOGRAMS_COUNTS_10000(kIndex, uma_prefix_ + "FecBitrateSentInKbps",
@@ -935,7 +935,7 @@ VideoSendStream::StreamStats* SendStatisticsProxy::GetStatsEntry(
     return &it->second;
 
   bool is_media = rtp_config_.IsMediaSsrc(ssrc);
-  bool is_flexfec = rtp_config_.flexfec.payload_type != -1 &&
+  bool is_flexfec = rtp_config_.flexfec.payload_type.IsSet() &&
                     ssrc == rtp_config_.flexfec.ssrc;
   bool is_rtx = rtp_config_.IsRtxSsrc(ssrc);
   if (!is_media && !is_flexfec && !is_rtx)

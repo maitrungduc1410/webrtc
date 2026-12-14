@@ -114,9 +114,11 @@ bool ShouldDisableRedAndUlpfec(bool flexfec_enabled,
   const bool nack_enabled = rtp_config.nack.rtp_history_ms > 0;
 
   // Shorthands.
-  auto IsRedEnabled = [&]() { return rtp_config.ulpfec.red_payload_type >= 0; };
+  auto IsRedEnabled = [&]() {
+    return rtp_config.ulpfec.red_payload_type.IsSet();
+  };
   auto IsUlpfecEnabled = [&]() {
-    return rtp_config.ulpfec.ulpfec_payload_type >= 0;
+    return rtp_config.ulpfec.ulpfec_payload_type.IsSet();
   };
 
   bool should_disable_red_and_ulpfec = false;
@@ -165,9 +167,8 @@ std::unique_ptr<VideoFecGenerator> MaybeCreateFecGenerator(
     const std::map<uint32_t, RtpState>& suspended_ssrcs,
     int simulcast_index) {
   // If flexfec is configured that takes priority.
-  if (rtp.flexfec.payload_type >= 0) {
-    RTC_DCHECK_GE(rtp.flexfec.payload_type, 0);
-    RTC_DCHECK_LE(rtp.flexfec.payload_type, 127);
+  if (rtp.flexfec.payload_type.IsSet()) {
+    RTC_DCHECK(rtp.flexfec.payload_type.Valid()) << rtp.flexfec.payload_type;
     if (!rtp.flexfec.ssrc.has_value()) {
       RTC_LOG(LS_WARNING) << "FlexFEC is enabled, but no FlexFEC SSRC given. "
                              "Therefore disabling FlexFEC.";
@@ -207,8 +208,8 @@ std::unique_ptr<VideoFecGenerator> MaybeCreateFecGenerator(
         env, rtp.flexfec.payload_type, *rtp.flexfec.ssrc,
         rtp.flexfec.protected_media_ssrcs[0], rtp.mid, rtp.extensions,
         RTPSender::FecExtensionSizes(), rtp_state);
-  } else if (rtp.ulpfec.red_payload_type >= 0 &&
-             rtp.ulpfec.ulpfec_payload_type >= 0 &&
+  } else if (rtp.ulpfec.red_payload_type.IsSet() &&
+             rtp.ulpfec.ulpfec_payload_type.IsSet() &&
              !ShouldDisableRedAndUlpfec(/*flexfec_enabled=*/false, rtp,
                                         env.field_trials())) {
     // Flexfec not configured, but ulpfec is and is not disabled.
@@ -237,16 +238,20 @@ void ConfigureRtx(const RtpConfig& rtp_config,
                   size_t simulcast_index,
                   RtpRtcpInterface::Configuration& configuration) {
   // Configure RTX payload types.
-  RTC_DCHECK_GE(rtp_config.rtx.payload_type, 0);
+  RTC_DCHECK(rtp_config.rtx.payload_type.IsSet());
   RtpStreamConfig stream_config = rtp_config.GetStreamConfig(simulcast_index);
   RTC_DCHECK(stream_config.rtx);
-  configuration.rtx_payload_types = {
-      {stream_config.payload_type, stream_config.rtx->payload_type}};
+  configuration.rtx_payload_types.clear();
+  if (stream_config.rtx->payload_type.IsSet()) {
+    configuration.rtx_payload_types[stream_config.payload_type] =
+        stream_config.rtx->payload_type.value();
+  }
   configuration.rtx_mode = kRtxRetransmitted | kRtxRedundantPayloads;
-  if (rtp_config.ulpfec.red_payload_type != -1 &&
-      rtp_config.ulpfec.red_rtx_payload_type != -1) {
-    configuration.rtx_payload_types[rtp_config.ulpfec.red_payload_type] =
-        rtp_config.ulpfec.red_rtx_payload_type;
+  if (rtp_config.ulpfec.red_payload_type.IsSet() &&
+      rtp_config.ulpfec.red_rtx_payload_type.IsSet()) {
+    configuration
+        .rtx_payload_types[rtp_config.ulpfec.red_payload_type.value()] =
+        rtp_config.ulpfec.red_rtx_payload_type.value();
   }
 }
 
@@ -374,8 +379,7 @@ std::vector<RtpStreamSender> CreateRtpStreamSenders(
         fec_generator->GetFecType() == VideoFecGenerator::FecType::kFlexFec;
     const bool should_disable_red_and_ulpfec = ShouldDisableRedAndUlpfec(
         using_flexfec, rtp_config, env.field_trials());
-    if (!should_disable_red_and_ulpfec &&
-        rtp_config.ulpfec.red_payload_type != -1) {
+    if (!should_disable_red_and_ulpfec) {
       video_config.red_payload_type = rtp_config.ulpfec.red_payload_type;
     }
     if (fec_generator) {

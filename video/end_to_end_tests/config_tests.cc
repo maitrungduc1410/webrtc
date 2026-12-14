@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "api/crypto/crypto_options.h"
+#include "api/payload_type.h"
 #include "api/rtp_headers.h"
 #include "call/flexfec_receive_stream.h"
 #include "call/rtp_config.h"
@@ -33,16 +34,16 @@ void VerifyEmptyNackConfig(const NackConfig& config) {
 }
 
 void VerifyEmptyUlpfecConfig(const UlpfecConfig& config) {
-  EXPECT_EQ(-1, config.ulpfec_payload_type)
+  EXPECT_EQ(config.ulpfec_payload_type, PayloadType::NotSet())
       << "Enabling ULPFEC requires rtpmap: ulpfec negotiation.";
-  EXPECT_EQ(-1, config.red_payload_type)
+  EXPECT_EQ(config.red_payload_type, PayloadType::NotSet())
       << "Enabling ULPFEC requires rtpmap: red negotiation.";
-  EXPECT_EQ(-1, config.red_rtx_payload_type)
+  EXPECT_EQ(config.red_rtx_payload_type, PayloadType::NotSet())
       << "Enabling RTX in ULPFEC requires rtpmap: rtx negotiation.";
 }
 
 void VerifyEmptyFlexfecConfig(const RtpConfig::Flexfec& config) {
-  EXPECT_EQ(-1, config.payload_type)
+  EXPECT_EQ(config.payload_type, PayloadType::NotSet())
       << "Enabling FlexFEC requires rtpmap: flexfec negotiation.";
   EXPECT_EQ(std::nullopt, config.ssrc)
       << "Enabling FlexFEC requires ssrc-group: FEC-FR negotiation.";
@@ -83,9 +84,10 @@ TEST_F(ConfigEndToEndTest, VerifyDefaultVideoReceiveConfigParameters) {
   EXPECT_TRUE(default_receive_config.rtp.rtx_associated_payload_types.empty())
       << "Enabling RTX requires rtpmap: rtx negotiation.";
   VerifyEmptyNackConfig(default_receive_config.rtp.nack);
-  EXPECT_EQ(-1, default_receive_config.rtp.ulpfec_payload_type)
+  EXPECT_EQ(default_receive_config.rtp.ulpfec_payload_type,
+            PayloadType::NotSet())
       << "Enabling ULPFEC requires rtpmap: ulpfec negotiation.";
-  EXPECT_EQ(-1, default_receive_config.rtp.red_payload_type)
+  EXPECT_EQ(default_receive_config.rtp.red_payload_type, PayloadType::NotSet())
       << "Enabling ULPFEC requires rtpmap: red negotiation.";
   EXPECT_EQ(nullptr, default_receive_config.frame_decryptor)
       << "Enabling Frame Decryption requires a frame decryptor to be attached";
@@ -97,7 +99,7 @@ TEST_F(ConfigEndToEndTest, VerifyDefaultVideoReceiveConfigParameters) {
 TEST_F(ConfigEndToEndTest, VerifyDefaultFlexfecReceiveConfigParameters) {
   test::NullTransport rtcp_send_transport;
   FlexfecReceiveStream::Config default_receive_config(&rtcp_send_transport);
-  EXPECT_EQ(-1, default_receive_config.payload_type)
+  EXPECT_EQ(default_receive_config.payload_type, PayloadType::NotSet())
       << "Enabling FlexFEC requires rtpmap: flexfec negotiation.";
   EXPECT_EQ(std::nullopt, default_receive_config.remote_ssrc)
       << "Enabling FlexFEC requires ssrc-group: FEC-FR negotiation.";

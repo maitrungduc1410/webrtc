@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "api/payload_type.h"
 #include "api/rtp_headers.h"
 #include "api/rtp_parameters.h"
 #include "call/sframe_options.h"
@@ -43,23 +44,18 @@ struct NackConfig {
 };
 
 // Settings for ULPFEC forward error correction.
-// Set the payload types to '-1' to disable.
 struct UlpfecConfig {
-  UlpfecConfig()
-      : ulpfec_payload_type(-1),
-        red_payload_type(-1),
-        red_rtx_payload_type(-1) {}
   std::string ToString() const;
   bool operator==(const UlpfecConfig& other) const;
 
   // Payload type used for ULPFEC packets.
-  int ulpfec_payload_type;
+  PayloadType ulpfec_payload_type;
 
   // Payload type used for RED packets.
-  int red_payload_type;
+  PayloadType red_payload_type;
 
   // RTX payload type for RED payload.
-  int red_rtx_payload_type;
+  PayloadType red_rtx_payload_type;
 };
 
 struct RtpStreamConfig {
@@ -76,7 +72,7 @@ struct RtpStreamConfig {
     uint32_t ssrc = 0;
 
     // Payload type to use for the RTX stream.
-    int payload_type = -1;
+    PayloadType payload_type;
   };
   std::optional<Rtx> rtx;
 };
@@ -148,8 +144,8 @@ struct RtpConfig {
     Flexfec();
     Flexfec(const Flexfec&);
     ~Flexfec();
-    // Payload type of FlexFEC. Set to -1 to disable sending FlexFEC.
-    int payload_type = -1;
+    // Payload type of FlexFEC. Unset to disable sending FlexFEC.
+    PayloadType payload_type;
 
     // SSRC of FlexFEC stream.
     std::optional<uint32_t> ssrc;
@@ -174,7 +170,7 @@ struct RtpConfig {
     std::vector<uint32_t> ssrcs;
 
     // Payload type to use for the RTX stream.
-    int payload_type = -1;
+    PayloadType payload_type;
   } rtx;
 
   // RTCP CNAME, see RFC 3550.

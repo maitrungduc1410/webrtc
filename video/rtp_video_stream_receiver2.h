@@ -25,6 +25,7 @@
 #include "api/crypto/frame_decryptor_interface.h"
 #include "api/environment/environment.h"
 #include "api/frame_transformer_interface.h"
+#include "api/payload_type.h"
 #include "api/rtp_headers.h"
 #include "api/rtp_packet_info.h"
 #include "api/rtp_parameters.h"
@@ -234,9 +235,10 @@ class RtpVideoStreamReceiver2 : public RecoveredPacketReceiver,
   void SetNackHistory(TimeDelta history);
   void SetMaxWaitForKeyframe(TimeDelta max_wait_for_keyframe);
 
-  int ulpfec_payload_type() const;
-  int red_payload_type() const;
-  void SetProtectionPayloadTypes(int red_payload_type, int ulpfec_payload_type);
+  PayloadType ulpfec_payload_type() const;
+  PayloadType red_payload_type() const;
+  void SetProtectionPayloadTypes(PayloadType red_payload_type,
+                                 PayloadType ulpfec_payload_type);
 
   std::optional<int64_t> LastReceivedPacketMs() const;
   std::optional<uint32_t> LastReceivedFrameRtpTimestamp() const;
@@ -409,7 +411,7 @@ class RtpVideoStreamReceiver2 : public RecoveredPacketReceiver,
   ReceiveStatistics* const rtp_receive_statistics_;
   std::unique_ptr<UlpfecReceiver> ulpfec_receiver_
       RTC_GUARDED_BY(network_queue_);
-  int red_payload_type_ RTC_GUARDED_BY(network_queue_);
+  PayloadType red_payload_type_ RTC_GUARDED_BY(network_queue_);
 
   RtpPacketSinkInterface* packet_sink_ RTC_GUARDED_BY(network_queue_);
   bool receiving_ RTC_GUARDED_BY(network_queue_);

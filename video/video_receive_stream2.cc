@@ -31,6 +31,7 @@
 #include "api/environment/environment.h"
 #include "api/field_trials_view.h"
 #include "api/frame_transformer_interface.h"
+#include "api/payload_type.h"
 #include "api/rtp_headers.h"
 #include "api/rtp_packet_infos.h"
 #include "api/scoped_refptr.h"
@@ -388,7 +389,7 @@ void VideoReceiveStream2::Start() {
 
   const bool protected_by_fec =
       config_.rtp.protected_by_flexfec ||
-      rtp_video_stream_receiver_.ulpfec_payload_type() != -1;
+      rtp_video_stream_receiver_.ulpfec_payload_type().IsSet();
 
   if (config_.rtp.nack.rtp_history_ms > 0 && protected_by_fec) {
     buffer_->SetProtectionMode(kProtectionNackFEC);
@@ -502,7 +503,7 @@ void VideoReceiveStream2::SetNackHistory(TimeDelta history) {
 
   const bool protected_by_fec =
       config_.rtp.protected_by_flexfec ||
-      rtp_video_stream_receiver_.ulpfec_payload_type() != -1;
+      rtp_video_stream_receiver_.ulpfec_payload_type().IsSet();
 
   buffer_->SetProtectionMode(history.ms() > 0 && protected_by_fec
                                  ? kProtectionNackFEC
@@ -519,8 +520,9 @@ void VideoReceiveStream2::SetNackHistory(TimeDelta history) {
   buffer_->SetMaxWaits(max_wait_for_keyframe, max_wait_for_frame);
 }
 
-void VideoReceiveStream2::SetProtectionPayloadTypes(int red_payload_type,
-                                                    int ulpfec_payload_type) {
+void VideoReceiveStream2::SetProtectionPayloadTypes(
+    PayloadType red_payload_type,
+    PayloadType ulpfec_payload_type) {
   RTC_DCHECK_RUN_ON(&network_sequence_checker_);
   rtp_video_stream_receiver_.SetProtectionPayloadTypes(red_payload_type,
                                                        ulpfec_payload_type);

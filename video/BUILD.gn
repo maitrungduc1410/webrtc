@@ -87,6 +87,7 @@ rtc_library("video") {
     "../api:field_trials_view",
     "../api:frame_transformer_interface",
     "../api:make_ref_counted",
+    "../api:payload_type",
     "../api:rtc_error",
     "../api:rtp_headers",
     "../api:rtp_packet_info",
@@ -1071,6 +1072,7 @@ if (rtc_include_tests) {
   rtc_cc_test("config_tests") {
     sources = [ "end_to_end_tests/config_tests.cc" ]
     deps = [
+      "../api:payload_type",
       "../api:rtp_headers",
       "../api/crypto:options",
       "../call:rtp_interfaces",

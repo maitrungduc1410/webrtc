@@ -547,7 +547,7 @@ RTCErrorOr<std::vector<VideoCodecSettings>> MapCodecs(
   std::map<int, Codec> defined_codecs;
 
   UlpfecConfig ulpfec_config;
-  std::optional<int> flexfec_payload_type;
+  PayloadType flexfec_payload_type;
 
   for (const Codec& in_codec : codecs) {
     const int payload_type = in_codec.id;
@@ -569,7 +569,7 @@ RTCErrorOr<std::vector<VideoCodecSettings>> MapCodecs(
 
     switch (in_codec.GetResiliencyType()) {
       case Codec::ResiliencyType::kRed: {
-        if (ulpfec_config.red_payload_type != -1) {
+        if (ulpfec_config.red_payload_type.IsSet()) {
           RTC_LOG(LS_ERROR)
               << "Duplicate RED codec: ignoring PT=" << payload_type
               << " in favor of PT=" << ulpfec_config.red_payload_type
@@ -581,7 +581,7 @@ RTCErrorOr<std::vector<VideoCodecSettings>> MapCodecs(
       }
 
       case Codec::ResiliencyType::kUlpfec: {
-        if (ulpfec_config.ulpfec_payload_type != -1) {
+        if (ulpfec_config.ulpfec_payload_type.IsSet()) {
           RTC_LOG(LS_ERROR)
               << "Duplicate ULPFEC codec: ignoring PT=" << payload_type
               << " in favor of PT=" << ulpfec_config.ulpfec_payload_type
@@ -593,10 +593,10 @@ RTCErrorOr<std::vector<VideoCodecSettings>> MapCodecs(
       }
 
       case Codec::ResiliencyType::kFlexfec: {
-        if (flexfec_payload_type) {
+        if (flexfec_payload_type.IsSet()) {
           RTC_LOG(LS_ERROR)
               << "Duplicate FLEXFEC codec: ignoring PT=" << payload_type
-              << " in favor of PT=" << *flexfec_payload_type
+              << " in favor of PT=" << flexfec_payload_type
               << " which was specified first.";
           break;
         }
@@ -664,11 +664,10 @@ RTCErrorOr<std::vector<VideoCodecSettings>> MapCodecs(
   for (VideoCodecSettings& codec_settings : video_codecs) {
     const int payload_type = codec_settings.codec.id;
     codec_settings.ulpfec = ulpfec_config;
-    codec_settings.flexfec_payload_type = flexfec_payload_type.value_or(-1);
+    codec_settings.flexfec_payload_type = flexfec_payload_type;
     auto it = rtx_mapping.find(payload_type);
     if (it != rtx_mapping.end()) {
-      const int rtx_payload_type = it->second;
-      codec_settings.rtx_payload_type = rtx_payload_type;
+      codec_settings.rtx_payload_type = PayloadType(it->second);
 
       auto rtx_time_it = rtx_time_mapping.find(payload_type);
       if (rtx_time_it != rtx_time_mapping.end()) {
@@ -737,7 +736,10 @@ void ExtractCodecInformation(
     decoders.emplace_back(
         SdpVideoFormat(recv_codec.codec.name, recv_codec.codec.params),
         recv_codec.codec.id);
-    rtx_associated_payload_types.emplace(recv_codec.rtx_payload_type,
+    // TODO: https://issues.webrtc.org/360058654 - Stop adding the unset (-1)
+    // entry once VideoReceiveStream2 creates its RTX stream when RTX is
+    // negotiated later.
+    rtx_associated_payload_types.emplace(recv_codec.rtx_payload_type.value(),
                                          recv_codec.codec.id);
     if (recv_codec.codec.packetization == kPacketizationParamRaw) {
       raw_payload_types.insert(recv_codec.codec.id);
@@ -1119,7 +1121,7 @@ bool WebRtcVideoSendChannel::GetChangedSenderParameters(
   // Never enable sending FlexFEC, unless we are in the experiment.
   if (!env_.field_trials().IsEnabled("WebRTC-FlexFEC-03")) {
     for (VideoCodecSettings& codec : negotiated_codecs)
-      codec.flexfec_payload_type = -1;
+      codec.flexfec_payload_type = PayloadType::NotSet();
   }
 
   std::optional<VideoCodecSettings> force_codec;
@@ -2089,7 +2091,7 @@ void WebRtcVideoSendChannel::WebRtcVideoSendStream::SetCodec(
 
   // Set RTX payload type if RTX is enabled.
   if (!parameters_.config.rtp.rtx.ssrcs.empty()) {
-    if (codec_settings.rtx_payload_type == -1) {
+    if (!codec_settings.rtx_payload_type.IsSet()) {
       RTC_LOG(LS_WARNING)
           << "RTX SSRCs configured but there's no configured RTX "
              "payload type. Ignoring.";
@@ -2842,7 +2844,7 @@ void WebRtcVideoSendChannel::WebRtcVideoSendStream::RecreateWebRtcStream(
         send_channel->RequestEncoderSwitch(std::move(format),
                                            allow_default_fallback);
       };
-  if (!config.rtp.rtx.ssrcs.empty() && config.rtp.rtx.payload_type == -1) {
+  if (!config.rtp.rtx.ssrcs.empty() && !config.rtp.rtx.payload_type.IsSet()) {
     RTC_LOG(LS_WARNING) << "RTX SSRCs configured but there's no configured RTX "
                            "payload type the set codec. Ignoring RTX.";
     config.rtp.rtx.ssrcs.clear();
@@ -2976,8 +2978,9 @@ WebRtcVideoReceiveChannel::WebRtcVideoReceiveChannel(
                                decoder_factory_, /*is_decoder_factory=*/true,
                                /*include_rtx=*/true, env_.field_trials()))
                      .value();
-  recv_flexfec_payload_type_ =
-      recv_codecs_.empty() ? 0 : recv_codecs_.front().flexfec_payload_type;
+  if (!recv_codecs_.empty()) {
+    recv_flexfec_payload_type_ = recv_codecs_.front().flexfec_payload_type;
+  }
 }
 
 WebRtcVideoReceiveChannel::~WebRtcVideoReceiveChannel() {
@@ -3072,7 +3075,8 @@ bool WebRtcVideoReceiveChannel::GetChangedReceiverParameters(
         std::optional<std::vector<VideoCodecSettings>>(mapped_codecs);
   }
 
-  int flexfec_payload_type = mapped_codecs.front().flexfec_payload_type;
+  const PayloadType flexfec_payload_type =
+      mapped_codecs.front().flexfec_payload_type;
   if (flexfec_payload_type != recv_flexfec_payload_type_) {
     changed_params->flexfec_payload_type = flexfec_payload_type;
   }
@@ -3094,7 +3098,7 @@ bool WebRtcVideoReceiveChannel::SetReceiverParameters(
   if (!GetChangedReceiverParameters(params, &changed_params)) {
     return false;
   }
-  if (changed_params.flexfec_payload_type) {
+  if (changed_params.flexfec_payload_type.has_value()) {
     RTC_DLOG(LS_INFO) << "Changing FlexFEC payload type (recv) from "
                       << recv_flexfec_payload_type_ << " to "
                       << *changed_params.flexfec_payload_type;
@@ -3657,10 +3661,11 @@ WebRtcVideoReceiveChannel::WebRtcVideoReceiveStream::WebRtcVideoReceiveStream(
     config_.rtp.nack.rtp_history_ms = *codec.rtx_time;
   }
 
-  if (codec.ulpfec.red_rtx_payload_type != -1) {
-    config_.rtp
-        .rtx_associated_payload_types[codec.ulpfec.red_rtx_payload_type] =
-        codec.ulpfec.red_payload_type;
+  if (codec.ulpfec.red_payload_type.IsSet() &&
+      codec.ulpfec.red_rtx_payload_type.IsSet()) {
+    config_.rtp.rtx_associated_payload_types[codec.ulpfec.red_rtx_payload_type
+                                                 .value()] =
+        codec.ulpfec.red_payload_type.value();
   }
 
   config_.renderer = this;
@@ -3739,9 +3744,10 @@ void WebRtcVideoReceiveChannel::WebRtcVideoReceiveStream::ReconfigureCodecs(
     stream_->SetNackHistory(TimeDelta::Millis(new_history_ms));
   }
 
-  if (codec.ulpfec.red_rtx_payload_type != -1) {
-    rtx_associated_payload_types[codec.ulpfec.red_rtx_payload_type] =
-        codec.ulpfec.red_payload_type;
+  if (codec.ulpfec.red_payload_type.IsSet() &&
+      codec.ulpfec.red_rtx_payload_type.IsSet()) {
+    rtx_associated_payload_types[codec.ulpfec.red_rtx_payload_type.value()] =
+        codec.ulpfec.red_payload_type.value();
   }
 
   if (config_.rtp.rtx_associated_payload_types !=
@@ -3762,7 +3768,7 @@ void WebRtcVideoReceiveChannel::WebRtcVideoReceiveStream::ReconfigureCodecs(
 }
 
 void WebRtcVideoReceiveChannel::WebRtcVideoReceiveStream::SetFlexFecPayload(
-    int payload_type) {
+    PayloadType payload_type) {
   // TODO(bugs.webrtc.org/11993, tommi): See if it is better to always have a
   // flexfec stream object around and instead of recreating the video stream,
   // reconfigure the flexfec object from within the rtp callback (soon to be on
@@ -3776,19 +3782,19 @@ void WebRtcVideoReceiveChannel::WebRtcVideoReceiveStream::SetFlexFecPayload(
     flexfec_config_.payload_type = payload_type;
     flexfec_stream_->SetPayloadType(payload_type);
 
-    if (payload_type == -1) {
+    if (!payload_type.IsSet()) {
       stream_->SetFlexFecProtection(nullptr);
       call_->DestroyFlexfecReceiveStream(flexfec_stream_);
       flexfec_stream_ = nullptr;
     }
-  } else if (payload_type != -1) {
+  } else if (payload_type.IsSet()) {
     flexfec_config_.payload_type = payload_type;
     if (flexfec_config_.IsCompleteAndEnabled()) {
       flexfec_stream_ = call_->CreateFlexfecReceiveStream(flexfec_config_);
       stream_->SetFlexFecProtection(flexfec_stream_);
     }
   } else {
-    // Noop. No flexfec stream exists and "new" payload_type == -1.
+    // Noop. No flexfec stream exists and the "new" payload_type is unset.
     RTC_DCHECK(!flexfec_config_.IsCompleteAndEnabled());
     flexfec_config_.payload_type = payload_type;
   }
@@ -3801,7 +3807,7 @@ void WebRtcVideoReceiveChannel::WebRtcVideoReceiveStream::SetReceiverParameters(
     ReconfigureCodecs(*changed_params.codec_settings);
   }
 
-  if (changed_params.flexfec_payload_type) {
+  if (changed_params.flexfec_payload_type.has_value()) {
     SetFlexFecPayload(*changed_params.flexfec_payload_type);
   }
   if (changed_params.rtcp_mode) {
@@ -4215,8 +4221,7 @@ void WebRtcVideoReceiveChannel::SetDepacketizerToDecoderFrameTransformer(
 
 // ------------------------- VideoCodecSettings --------------------
 
-VideoCodecSettings::VideoCodecSettings(const Codec& codec)
-    : codec(codec), flexfec_payload_type(-1), rtx_payload_type(-1) {}
+VideoCodecSettings::VideoCodecSettings(const Codec& codec) : codec(codec) {}
 
 bool VideoCodecSettings::operator==(const VideoCodecSettings& other) const {
   return codec == other.codec && ulpfec == other.ulpfec &&

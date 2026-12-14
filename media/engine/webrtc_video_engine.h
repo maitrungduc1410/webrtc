@@ -33,6 +33,7 @@
 #include "api/field_trials_view.h"
 #include "api/frame_transformer_interface.h"
 #include "api/media_types.h"
+#include "api/payload_type.h"
 #include "api/rtc_error.h"
 #include "api/rtp_headers.h"
 #include "api/rtp_packet_infos.h"
@@ -174,8 +175,8 @@ struct VideoCodecSettings {
 
   Codec codec;
   UlpfecConfig ulpfec;
-  int flexfec_payload_type;  // -1 if absent.
-  int rtx_payload_type;      // -1 if absent.
+  PayloadType flexfec_payload_type;
+  PayloadType rtx_payload_type;
   std::optional<int> rtx_time;
 };
 
@@ -612,7 +613,7 @@ class WebRtcVideoReceiveChannel : public MediaChannelUtil,
     // Keep track of the FlexFEC payload type separately from `codec_settings`.
     // This allows us to recreate the FlexfecReceiveStream separately from the
     // VideoReceiveStreamInterface when the FlexFEC payload type is changed.
-    std::optional<int> flexfec_payload_type;
+    std::optional<PayloadType> flexfec_payload_type;
     std::optional<RtcpMode> rtcp_mode;
   };
 
@@ -694,7 +695,7 @@ class WebRtcVideoReceiveChannel : public MediaChannelUtil,
     // Attempts to reconfigure an already existing `flexfec_stream_`, create
     // one if the configuration is now complete or remove a flexfec stream
     // when disabled.
-    void SetFlexFecPayload(int payload_type);
+    void SetFlexFecPayload(PayloadType payload_type);
 
     void CreateReceiveStream();
 
@@ -774,7 +775,7 @@ class WebRtcVideoReceiveChannel : public MediaChannelUtil,
   std::vector<VideoCodecSettings> recv_codecs_ RTC_GUARDED_BY(thread_checker_);
   // See reason for keeping track of the FlexFEC payload type separately in
   // comment in WebRtcVideoChannel::ChangedReceiverParameters.
-  int recv_flexfec_payload_type_ RTC_GUARDED_BY(thread_checker_);
+  PayloadType recv_flexfec_payload_type_ RTC_GUARDED_BY(thread_checker_);
   // TODO(deadbeef): Don't duplicate information between
   // send_params/recv_params, rtp_extensions, options, etc.
   VideoReceiverParameters recv_params_ RTC_GUARDED_BY(thread_checker_);

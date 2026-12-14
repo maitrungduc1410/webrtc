@@ -28,6 +28,7 @@
 #include "api/frame_transformer_factory.h"
 #include "api/frame_transformer_interface.h"
 #include "api/make_ref_counted.h"
+#include "api/payload_type.h"
 #include "api/rtc_error.h"
 #include "api/rtp_header_extension_id.h"
 #include "api/rtp_headers.h"
@@ -181,7 +182,7 @@ struct TestRtpSenderOptions {
   bool raw_packetization = false;
   bool sframe_required_by_negotiation = false;
   std::optional<SframeEncryptionConfig> sframe_encryption_config;
-  std::optional<int> red_payload_type;
+  PayloadType red_payload_type;
   FrameEncryptorInterface* frame_encryptor = nullptr;
   scoped_refptr<FrameTransformerInterface> transformer;
   TaskQueueBase* send_queue = nullptr;

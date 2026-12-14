@@ -268,10 +268,11 @@ void VerifySendStreamHasRtxTypes(const VideoSendStream::Config& config,
   EXPECT_TRUE(it != rtx_types.end() &&
               it->second == config.rtp.rtx.payload_type);
 
-  if (config.rtp.ulpfec.red_rtx_payload_type != -1) {
-    it = rtx_types.find(config.rtp.ulpfec.red_payload_type);
+  if (config.rtp.ulpfec.red_payload_type.IsSet() &&
+      config.rtp.ulpfec.red_rtx_payload_type.IsSet()) {
+    it = rtx_types.find(config.rtp.ulpfec.red_payload_type.value());
     EXPECT_TRUE(it != rtx_types.end() &&
-                it->second == config.rtp.ulpfec.red_rtx_payload_type);
+                it->second == config.rtp.ulpfec.red_rtx_payload_type.value());
   }
 }
 
@@ -4733,8 +4734,8 @@ TEST_F(WebRtcVideoChannelTest, FlexfecSendCodecWithoutSsrcNotExposedByDefault) {
   FakeVideoSendStream* stream = AddSendStream();
   const VideoSendStream::Config& config = stream->GetConfig();
 
-  EXPECT_EQ(-1, config.rtp.flexfec.payload_type);
-  EXPECT_EQ(std::nullopt, config.rtp.flexfec.ssrc);
+  EXPECT_EQ(config.rtp.flexfec.payload_type, PayloadType::NotSet());
+  EXPECT_EQ(config.rtp.flexfec.ssrc, std::nullopt);
   EXPECT_TRUE(config.rtp.flexfec.protected_media_ssrcs.empty());
 }
 
@@ -4743,8 +4744,8 @@ TEST_F(WebRtcVideoChannelTest, FlexfecSendCodecWithSsrcNotExposedByDefault) {
       CreatePrimaryWithFecFrStreamParams("cname", kSsrcs1[0], kFlexfecSsrc));
   const VideoSendStream::Config& config = stream->GetConfig();
 
-  EXPECT_EQ(-1, config.rtp.flexfec.payload_type);
-  EXPECT_EQ(std::nullopt, config.rtp.flexfec.ssrc);
+  EXPECT_EQ(config.rtp.flexfec.payload_type, PayloadType::NotSet());
+  EXPECT_EQ(config.rtp.flexfec.ssrc, std::nullopt);
   EXPECT_TRUE(config.rtp.flexfec.protected_media_ssrcs.empty());
 }
 
@@ -4977,8 +4978,8 @@ TEST_F(WebRtcVideoChannelTest, SetSendCodecsWithoutFec) {
   FakeVideoSendStream* stream = AddSendStream();
   const VideoSendStream::Config& config = stream->GetConfig();
 
-  EXPECT_EQ(-1, config.rtp.ulpfec.ulpfec_payload_type);
-  EXPECT_EQ(-1, config.rtp.ulpfec.red_payload_type);
+  EXPECT_EQ(config.rtp.ulpfec.ulpfec_payload_type, PayloadType::NotSet());
+  EXPECT_EQ(config.rtp.ulpfec.red_payload_type, PayloadType::NotSet());
 }
 
 TEST_F(WebRtcVideoChannelFlexfecSendRecvTest, SetSendCodecsWithoutFec) {
@@ -4989,7 +4990,7 @@ TEST_F(WebRtcVideoChannelFlexfecSendRecvTest, SetSendCodecsWithoutFec) {
   FakeVideoSendStream* stream = AddSendStream();
   const VideoSendStream::Config& config = stream->GetConfig();
 
-  EXPECT_EQ(-1, config.rtp.flexfec.payload_type);
+  EXPECT_EQ(config.rtp.flexfec.payload_type, PayloadType::NotSet());
 }
 
 TEST_F(WebRtcVideoChannelFlexfecRecvTest, SetRecvCodecsWithFec) {
@@ -5050,8 +5051,8 @@ TEST_F(WebRtcVideoChannelFlexfecRecvTest,
   FakeVideoSendStream* stream = AddSendStream();
   const VideoSendStream::Config& config = stream->GetConfig();
 
-  EXPECT_EQ(-1, config.rtp.flexfec.payload_type);
-  EXPECT_EQ(std::nullopt, config.rtp.flexfec.ssrc);
+  EXPECT_EQ(config.rtp.flexfec.payload_type, PayloadType::NotSet());
+  EXPECT_EQ(config.rtp.flexfec.ssrc, std::nullopt);
   EXPECT_TRUE(config.rtp.flexfec.protected_media_ssrcs.empty());
 }
 
@@ -5066,8 +5067,8 @@ TEST_F(WebRtcVideoChannelFlexfecRecvTest,
       CreatePrimaryWithFecFrStreamParams("cname", kSsrcs1[0], kFlexfecSsrc));
   const VideoSendStream::Config& config = stream->GetConfig();
 
-  EXPECT_EQ(-1, config.rtp.flexfec.payload_type);
-  EXPECT_EQ(std::nullopt, config.rtp.flexfec.ssrc);
+  EXPECT_EQ(config.rtp.flexfec.payload_type, PayloadType::NotSet());
+  EXPECT_EQ(config.rtp.flexfec.ssrc, std::nullopt);
   EXPECT_TRUE(config.rtp.flexfec.protected_media_ssrcs.empty());
 }
 
@@ -5160,7 +5161,7 @@ TEST_F(WebRtcVideoChannelTest, SetSendCodecsWithoutFecDisablesFec) {
   stream = fake_call_->GetVideoSendStreams()[0];
   ASSERT_TRUE(stream != nullptr);
   const VideoSendStream::Config& config2 = stream->GetConfig();
-  EXPECT_EQ(-1, config2.rtp.ulpfec.ulpfec_payload_type)
+  EXPECT_EQ(config2.rtp.ulpfec.ulpfec_payload_type, PayloadType::NotSet())
       << "SetSendCodec without ULPFEC should disable current ULPFEC.";
 }
 
@@ -5185,7 +5186,7 @@ TEST_F(WebRtcVideoChannelFlexfecSendRecvTest,
   stream = fake_call_->GetVideoSendStreams()[0];
   ASSERT_TRUE(stream != nullptr);
   const VideoSendStream::Config& config2 = stream->GetConfig();
-  EXPECT_EQ(-1, config2.rtp.flexfec.payload_type)
+  EXPECT_EQ(config2.rtp.flexfec.payload_type, PayloadType::NotSet())
       << "SetSendCodec without FlexFEC should disable current FlexFEC.";
 }
 
@@ -5863,7 +5864,7 @@ TEST_F(WebRtcVideoChannelTest, SetRecvCodecsWithoutFecDisablesFec) {
   ASSERT_TRUE(receive_channel_->SetReceiverParameters(recv_parameters));
   stream = fake_call_->GetVideoReceiveStreams()[0];
   ASSERT_TRUE(stream != nullptr);
-  EXPECT_EQ(-1, stream->GetConfig().rtp.ulpfec_payload_type)
+  EXPECT_EQ(stream->GetConfig().rtp.ulpfec_payload_type, PayloadType::NotSet())
       << "SetSendCodec without ULPFEC should disable current ULPFEC.";
 }
 

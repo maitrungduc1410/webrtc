@@ -233,15 +233,15 @@ void RampUpTester::ModifyVideoConfigs(
           send_config->rtp.ulpfec.ulpfec_payload_type;
       if (rtx_) {
         recv_config.rtp.rtx_associated_payload_types
-            [send_config->rtp.ulpfec.red_rtx_payload_type] =
-            send_config->rtp.ulpfec.red_payload_type;
+            [send_config->rtp.ulpfec.red_rtx_payload_type.value()] =
+            send_config->rtp.ulpfec.red_payload_type.value();
       }
     }
 
     if (rtx_) {
       recv_config.rtp.rtx_ssrc = video_rtx_ssrcs_[i];
-      recv_config.rtp
-          .rtx_associated_payload_types[send_config->rtp.rtx.payload_type] =
+      recv_config.rtp.rtx_associated_payload_types[send_config->rtp.rtx
+                                                       .payload_type.value()] =
           send_config->rtp.payload_type;
     }
     ++i;

@@ -32,6 +32,7 @@
 #include "api/environment/environment.h"
 #include "api/fec_controller.h"
 #include "api/media_types.h"
+#include "api/payload_type.h"
 #include "api/rtc_event_log/rtc_event_log.h"
 #include "api/rtp_headers.h"
 #include "api/rtp_parameters.h"
@@ -126,10 +127,13 @@ std::unique_ptr<rtclog::StreamConfig> CreateRtcLogStreamConfig(
   rtclog_config->rtcp_mode = config.rtp.rtcp_mode;
 
   for (const auto& d : config.decoders) {
-    const int* search =
-        FindKeyByValue(config.rtp.rtx_associated_payload_types, d.payload_type);
+    PayloadType rtx_payload_type;
+    if (const int* search = FindKeyByValue(
+            config.rtp.rtx_associated_payload_types, d.payload_type)) {
+      rtx_payload_type = PayloadType(*search);
+    }
     rtclog_config->codecs.emplace_back(d.video_format.name, d.payload_type,
-                                       search ? *search : 0);
+                                       rtx_payload_type);
   }
   return rtclog_config;
 }

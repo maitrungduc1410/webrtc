@@ -426,9 +426,13 @@ std::unique_ptr<StreamState> ConfigureFromFlags(
   receive_config.rtp
       .rtx_associated_payload_types[absl::GetFlag(FLAGS_red_payload_type_rtx)] =
       absl::GetFlag(FLAGS_red_payload_type);
-  receive_config.rtp.ulpfec_payload_type =
-      absl::GetFlag(FLAGS_ulpfec_payload_type);
-  receive_config.rtp.red_payload_type = absl::GetFlag(FLAGS_red_payload_type);
+  if (absl::GetFlag(FLAGS_ulpfec_payload_type) != -1) {
+    receive_config.rtp.ulpfec_payload_type =
+        absl::GetFlag(FLAGS_ulpfec_payload_type);
+  }
+  if (absl::GetFlag(FLAGS_red_payload_type) != -1) {
+    receive_config.rtp.red_payload_type = absl::GetFlag(FLAGS_red_payload_type);
+  }
   receive_config.rtp.nack.rtp_history_ms = 1000;
 
   if (absl::GetFlag(FLAGS_flexfec_payload_type) != -1) {

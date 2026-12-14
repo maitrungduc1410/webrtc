@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "api/call/transport.h"
+#include "api/payload_type.h"
 #include "api/rtp_headers.h"
 #include "api/video_codecs/sdp_video_format.h"
 #include "call/video_receive_stream.h"
@@ -51,10 +52,14 @@ VideoReceiveStreamInterface::Config ParseVideoReceiveStreamJsonConfig(
           : RtcpMode::kReducedSize;
   receive_config.rtp.nack.rtp_history_ms =
       json["rtp"]["nack"]["rtp_history_ms"].asInt64();
-  receive_config.rtp.ulpfec_payload_type =
-      json["rtp"]["ulpfec_payload_type"].asInt64();
-  receive_config.rtp.red_payload_type =
-      json["rtp"]["red_payload_type"].asInt64();
+  const int ulpfec_payload_type = json["rtp"]["ulpfec_payload_type"].asInt64();
+  if (ulpfec_payload_type != -1) {
+    receive_config.rtp.ulpfec_payload_type = PayloadType(ulpfec_payload_type);
+  }
+  const int red_payload_type = json["rtp"]["red_payload_type"].asInt64();
+  if (red_payload_type != -1) {
+    receive_config.rtp.red_payload_type = PayloadType(red_payload_type);
+  }
   if (json["rtp"].isMember("rtx_ssrc")) {
     receive_config.rtp.rtx_ssrc = json["rtp"]["rtx_ssrc"].asInt64();
   }
@@ -93,8 +98,8 @@ Json::Value GenerateVideoReceiveStreamJsonConfig(
                               ? "RtcpMode::kCompound"
                               : "RtcpMode::kReducedSize";
   rtp_json["nack"]["rtp_history_ms"] = config.rtp.nack.rtp_history_ms;
-  rtp_json["ulpfec_payload_type"] = config.rtp.ulpfec_payload_type;
-  rtp_json["red_payload_type"] = config.rtp.red_payload_type;
+  rtp_json["ulpfec_payload_type"] = config.rtp.ulpfec_payload_type.value();
+  rtp_json["red_payload_type"] = config.rtp.red_payload_type.value();
   if (config.rtp.rtx_ssrc.has_value()) {
     rtp_json["rtx_ssrc"] = *config.rtp.rtx_ssrc;
   }

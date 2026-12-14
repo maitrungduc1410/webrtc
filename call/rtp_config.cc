@@ -189,7 +189,7 @@ bool RtpConfig::IsRtxSsrc(uint32_t ssrc) const {
 }
 
 bool RtpConfig::IsFlexfecSsrc(uint32_t ssrc) const {
-  return flexfec.payload_type != -1 && ssrc == flexfec.ssrc;
+  return flexfec.payload_type.IsSet() && ssrc == flexfec.ssrc;
 }
 
 std::optional<uint32_t> RtpConfig::GetRtxSsrcAssociatedWithMediaSsrc(

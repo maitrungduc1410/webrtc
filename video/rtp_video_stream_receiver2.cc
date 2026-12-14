@@ -32,6 +32,7 @@
 #include "api/field_trials_view.h"
 #include "api/frame_transformer_interface.h"
 #include "api/make_ref_counted.h"
+#include "api/payload_type.h"
 #include "api/rtc_error.h"
 #include "api/rtp_headers.h"
 #include "api/rtp_packet_info.h"
@@ -184,19 +185,17 @@ std::unique_ptr<NackRequester> MaybeConstructNackModule(
 
 std::unique_ptr<UlpfecReceiver> MaybeConstructUlpfecReceiver(
     uint32_t remote_ssrc,
-    int red_payload_type,
-    int ulpfec_payload_type,
+    PayloadType red_payload_type,
+    PayloadType ulpfec_payload_type,
     RecoveredPacketReceiver* callback,
     Clock* clock) {
-  RTC_DCHECK_GE(red_payload_type, -1);
-  RTC_DCHECK_GE(ulpfec_payload_type, -1);
-  if (red_payload_type == -1)
+  if (!red_payload_type.IsSet())
     return nullptr;
 
   // TODO(tommi, brandtr): Consider including this check too once
   // `UlpfecReceiver` has been updated to not consider both red and ulpfec
   // payload ids.
-  //  if (ulpfec_payload_type == -1)
+  //  if (!ulpfec_payload_type.IsSet())
   //    return nullptr;
 
   return std::make_unique<UlpfecReceiver>(remote_ssrc, ulpfec_payload_type,
@@ -1267,22 +1266,23 @@ void RtpVideoStreamReceiver2::SetMaxWaitForKeyframe(
   max_wait_for_keyframe_ = max_wait_for_keyframe;
 }
 
-int RtpVideoStreamReceiver2::ulpfec_payload_type() const {
+PayloadType RtpVideoStreamReceiver2::ulpfec_payload_type() const {
   RTC_DCHECK_RUN_ON(network_queue_);
-  return ulpfec_receiver_ ? ulpfec_receiver_->ulpfec_payload_type() : -1;
+  return ulpfec_receiver_ ? ulpfec_receiver_->ulpfec_payload_type()
+                          : PayloadType::NotSet();
 }
 
-int RtpVideoStreamReceiver2::red_payload_type() const {
+PayloadType RtpVideoStreamReceiver2::red_payload_type() const {
   RTC_DCHECK_RUN_ON(network_queue_);
   return red_payload_type_;
 }
 
 void RtpVideoStreamReceiver2::SetProtectionPayloadTypes(
-    int red_payload_type,
-    int ulpfec_payload_type) {
+    PayloadType red_payload_type,
+    PayloadType ulpfec_payload_type) {
   RTC_DCHECK_RUN_ON(network_queue_);
-  RTC_DCHECK(red_payload_type >= -1 && red_payload_type < 0x80);
-  RTC_DCHECK(ulpfec_payload_type >= -1 && ulpfec_payload_type < 0x80);
+  RTC_DCHECK(!red_payload_type.IsSet() || red_payload_type.Valid());
+  RTC_DCHECK(!ulpfec_payload_type.IsSet() || ulpfec_payload_type.Valid());
   red_payload_type_ = red_payload_type;
   ulpfec_receiver_ =
       MaybeConstructUlpfecReceiver(config_.rtp.remote_ssrc, red_payload_type,

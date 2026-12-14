@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "absl/strings/string_view.h"
+#include "api/payload_type.h"
 #include "api/rtp_headers.h"
 #include "api/rtp_parameters.h"
 
@@ -45,13 +46,13 @@ struct StreamConfig {
   struct Codec {
     Codec(absl::string_view payload_name,
           int payload_type,
-          int rtx_payload_type);
+          PayloadType rtx_payload_type);
 
     bool operator==(const Codec& other) const;
 
     std::string payload_name;
     int payload_type;
-    int rtx_payload_type;
+    PayloadType rtx_payload_type;
   };
 
   std::vector<Codec> codecs;

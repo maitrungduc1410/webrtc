@@ -17,6 +17,7 @@
 #include <memory>
 #include <vector>
 
+#include "api/payload_type.h"
 #include "api/sequence_checker.h"
 #include "api/units/timestamp.h"
 #include "modules/rtp_rtcp/include/recovered_packet_receiver.h"
@@ -42,12 +43,12 @@ struct FecPacketCounter {
 class UlpfecReceiver {
  public:
   UlpfecReceiver(uint32_t ssrc,
-                 int ulpfec_payload_type,
+                 PayloadType ulpfec_payload_type,
                  RecoveredPacketReceiver* callback,
                  Clock* clock);
   ~UlpfecReceiver();
 
-  int ulpfec_payload_type() const { return ulpfec_payload_type_; }
+  PayloadType ulpfec_payload_type() const { return ulpfec_payload_type_; }
 
   bool AddReceivedRedPacket(const RtpPacketReceived& rtp_packet);
 
@@ -57,7 +58,7 @@ class UlpfecReceiver {
 
  private:
   const uint32_t ssrc_;
-  const int ulpfec_payload_type_;
+  const PayloadType ulpfec_payload_type_;
   Clock* const clock_;
 
   RTC_NO_UNIQUE_ADDRESS SequenceChecker sequence_checker_;
