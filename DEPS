@@ -690,17 +690,6 @@ deps = {
   'src/tools':
     'https://chromium.googlesource.com/chromium/src/tools@867338d94f175ecb96619a0d3930c23d6159fbfd',
 
-  'src/third_party/espresso': {
-      'packages': [
-          {
-              'package': 'chromium/third_party/espresso',
-              'version': '5LoBT0j383h_4dXbnap7gnNQMtMjpbMJD1JaGIYNj-IC',
-          },
-      ],
-      'condition': 'checkout_android',
-      'dep_type': 'cipd',
-  },
-
   'src/third_party/hamcrest/cipd': {
       'packages': [
           {
