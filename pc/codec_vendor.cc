@@ -229,14 +229,15 @@ RTCError PushCodec(CodecList& codecs, const Codec& codec) {
   return RTCError::OK();
 }
 
-// Returns the codecs of `codecs` that are also in `offerable_codecs`, in the
-// order they appear in `codecs`. Both lists use the payload types that the
-// media engine assigned, so the codecs can be compared directly.
-CodecList KeepOfferableCodecs(const CodecList& codecs,
-                              const CodecList& offerable_codecs) {
+// Returns the codecs of `codecs` that match a codec in `reference_codecs`, in
+// the order they appear in `codecs`. The codecs that RTX and RED codecs refer
+// to are looked up in their own list, so the two lists do not have to use the
+// same payload types.
+CodecList KeepMatchingCodecs(const CodecList& codecs,
+                             const CodecList& reference_codecs) {
   CodecList kept;
   for (const Codec& codec : codecs) {
-    if (FindMatchingCodec(codecs, offerable_codecs, codec).has_value()) {
+    if (FindMatchingCodec(codecs, reference_codecs, codec).has_value()) {
       kept.push_back(codec);
     }
   }
@@ -1277,7 +1278,7 @@ RTCErrorOr<std::vector<Codec>> CodecVendor::GetNegotiatedCodecsForOffer(
                                                            : video_send_codecs_;
     for (const TypedCodecVendor* local_codecs : {&recv_codecs, &send_codecs}) {
       error = MergeCodecsLegacy(
-          KeepOfferableCodecs(local_codecs->codecs(), offerable_codecs), mid,
+          KeepMatchingCodecs(local_codecs->codecs(), offerable_codecs), mid,
           codecs, pt_suggester, /*pick_from_top_of_range=*/true);
       if (error.type() == RTCErrorType::RESOURCE_EXHAUSTED) {
         payload_type_exhaustion = std::move(error);
@@ -1439,10 +1440,20 @@ RTCErrorOr<Codecs> CodecVendor::GetNegotiatedCodecsForAnswer(
   std::string mid = media_description_options.mid;
   CodecList supported_codecs;
   // The codecs that the answer can contain, i.e. the supported codecs that
-  // survive the transceiver's codec preferences and the comfort noise setting.
-  // Only used in the legacy path; the redesigned path filters the codec
-  // configurations instead.
+  // survive the transceiver's codec preferences and the comfort noise setting
+  // and that the offer has. Only used in the legacy path; the redesigned path
+  // filters the codec configurations instead.
   CodecList answerable_codecs;
+  CodecList checked_codecs_from_offer;
+  if (media_description_options.codecs_to_include.empty()) {
+    // An offer is external data, so needs to be checked before use.
+    RTCErrorOr<CodecList> codecs_from_offer_or_error =
+        CodecList::Create(codecs_from_offer);
+    if (!codecs_from_offer_or_error.ok()) {
+      return codecs_from_offer_or_error.MoveError();
+    }
+    checked_codecs_from_offer = codecs_from_offer_or_error.MoveValue();
+  }
 
   // Codecs from a previous negotiation of this media section keep their
   // payload types, so start out from them if the section is not recycled.
@@ -1479,6 +1490,12 @@ RTCErrorOr<Codecs> CodecVendor::GetNegotiatedCodecsForAnswer(
     answerable_codecs = GetNegotiableCodecs(
         supported_codecs, media_description_options.codec_preferences,
         media_description_options.type, session_options.vad_enabled);
+    if (media_description_options.codecs_to_include.empty()) {
+      // NegotiateCodecs() below leaves codecs that the offer does not have out
+      // of the answer, so they do not need payload types.
+      answerable_codecs =
+          KeepMatchingCodecs(answerable_codecs, checked_codecs_from_offer);
+    }
     const TypedCodecVendor& send_codecs =
         media_description_options.type == MediaType::AUDIO ? audio_send_codecs_
                                                            : video_send_codecs_;
@@ -1490,10 +1507,10 @@ RTCErrorOr<Codecs> CodecVendor::GetNegotiatedCodecsForAnswer(
     // nothing. The send codecs are merged before the receive codecs, as they
     // were before payload types were only given to answerable codecs.
     MergeCodecsLegacy(
-        KeepOfferableCodecs(send_codecs.codecs(), answerable_codecs), mid,
+        KeepMatchingCodecs(send_codecs.codecs(), answerable_codecs), mid,
         codecs, pt_suggester);
     MergeCodecsLegacy(
-        KeepOfferableCodecs(recv_codecs.codecs(), answerable_codecs), mid,
+        KeepMatchingCodecs(recv_codecs.codecs(), answerable_codecs), mid,
         codecs, pt_suggester);
   }
 
@@ -1568,13 +1585,7 @@ RTCErrorOr<Codecs> CodecVendor::GetNegotiatedCodecsForAnswer(
         }
       }
     }
-    // An offer is external data, so needs to be checked before use.
-    RTCErrorOr<CodecList> checked_codecs_from_offer =
-        CodecList::Create(codecs_from_offer);
-    if (!checked_codecs_from_offer.ok()) {
-      return checked_codecs_from_offer.MoveError();
-    }
-    NegotiateCodecs(filtered_codecs, checked_codecs_from_offer.value(),
+    NegotiateCodecs(filtered_codecs, checked_codecs_from_offer,
                     negotiated_codecs,
                     media_description_options.codec_preferences.empty(),
                     payload_types_in_transport_);

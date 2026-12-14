@@ -45,6 +45,7 @@
 namespace webrtc {
 namespace {
 
+using ::testing::AllOf;
 using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::Eq;
@@ -53,6 +54,7 @@ using ::testing::Ne;
 using ::testing::Not;
 using ::testing::Pair;
 using ::testing::StrCaseEq;
+using ::testing::UnorderedElementsAre;
 
 Codec CreateRedAudioCodec(absl::string_view encoding_id) {
   Codec red = CreateAudioCodec(63, "red", 48000, 2);
@@ -976,6 +978,78 @@ TEST(CodecVendorTest, AnswerDoesNotAssignPayloadTypesToComfortNoise) {
   ASSERT_TRUE(answered_codecs.ok()) << answered_codecs.error().message();
   EXPECT_THAT(answered_codecs.value(),
               ElementsAre(Field(&Codec::name, Eq("opus"))));
+}
+
+// Codecs that the offer does not have are left out of the answer, so they must
+// not be assigned a payload type either. Otherwise they can take the payload
+// types that the offered codecs need.
+TEST(CodecVendorTest, AnswerDoesNotAssignPayloadTypesToUnofferedCodecs) {
+  Environment env = CreateTestEnvironment(
+      {.field_trials = "WebRTC-PayloadTypesInTransport/Disabled/"});
+  FakeMediaEngine media_engine;
+  // "vp8" and "vp9" come first, so they take the last free payload type
+  // unless they are left out of the answer.
+  media_engine.SetVideoCodecs({CreateVideoCodec(96, "vp8"),
+                               CreateVideoCodec(97, "vp9"),
+                               CreateVideoCodec(98, "av1")});
+  CodecVendor codec_vendor(&media_engine, /* rtx_enabled= */ false,
+                           env.field_trials());
+
+  FakePayloadTypeSuggester pt_suggester;
+  OccupyDynamicPayloadTypes(pt_suggester, MediaType::VIDEO,
+                            /*free_payload_types=*/1);
+
+  std::vector<Codec> codecs_from_offer = {CreateVideoCodec(120, "av1")};
+  RTCErrorOr<std::vector<Codec>> answered_codecs =
+      codec_vendor.GetNegotiatedCodecsForAnswer(
+          MediaDescriptionOptions(MediaType::VIDEO, "mid",
+                                  RtpTransceiverDirection::kSendRecv, false),
+          MediaSessionOptions(), RtpTransceiverDirection::kSendRecv,
+          RtpTransceiverDirection::kSendRecv, /*current_content=*/nullptr,
+          codecs_from_offer, /*sframe_negotiated=*/false, pt_suggester);
+  EXPECT_THAT(answered_codecs,
+              IsRtcOkAndHolds(ElementsAre(AllOf(Field(&Codec::name, Eq("av1")),
+                                                Field(&Codec::id, 120)))));
+}
+
+// The RTX and RED codecs of an offer are answered when the payload types that
+// they need are free, even if not all local codecs fit.
+TEST(CodecVendorTest, AnswerKeepsOfferedRtxAndRedWhenPayloadTypesAreScarce) {
+  Environment env = CreateTestEnvironment(
+      {.field_trials = "WebRTC-PayloadTypesInTransport/Disabled/"});
+  FakeMediaEngine media_engine;
+  media_engine.SetVideoCodecs(
+      {CreateVideoCodec(96, "vp9"), CreateVideoRtxCodec(97, 96),
+       CreateVideoCodec(98, "vp8"), CreateVideoRtxCodec(99, 98),
+       CreateVideoCodec(100, kRedCodecName),
+       CreateVideoCodec(101, kUlpfecCodecName)});
+  CodecVendor codec_vendor(&media_engine, /* rtx_enabled= */ true,
+                           env.field_trials());
+
+  // Leave one free payload type for each of the four offered codecs.
+  FakePayloadTypeSuggester pt_suggester;
+  OccupyDynamicPayloadTypes(pt_suggester, MediaType::VIDEO,
+                            /*free_payload_types=*/4);
+
+  std::vector<Codec> codecs_from_offer = {
+      CreateVideoCodec(120, "vp8"), CreateVideoRtxCodec(121, 120),
+      CreateVideoCodec(122, kRedCodecName),
+      CreateVideoCodec(123, kUlpfecCodecName)};
+  RTCErrorOr<std::vector<Codec>> answered_codecs =
+      codec_vendor.GetNegotiatedCodecsForAnswer(
+          MediaDescriptionOptions(MediaType::VIDEO, "mid",
+                                  RtpTransceiverDirection::kSendRecv, false),
+          MediaSessionOptions(), RtpTransceiverDirection::kSendRecv,
+          RtpTransceiverDirection::kSendRecv, /*current_content=*/nullptr,
+          codecs_from_offer, /*sframe_negotiated=*/false, pt_suggester);
+  EXPECT_THAT(
+      answered_codecs,
+      IsRtcOkAndHolds(UnorderedElementsAre(
+          Field(&Codec::id, 120),
+          AllOf(Field(&Codec::id, 121),
+                Field(&Codec::params,
+                      Contains(Pair(kCodecParamAssociatedPayloadType, "120")))),
+          Field(&Codec::id, 122), Field(&Codec::id, 123))));
 }
 
 // The forward error correction mechanisms that the transceiver codec
