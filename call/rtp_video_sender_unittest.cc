@@ -1702,6 +1702,57 @@ TEST(RtpVideoSenderTest, OverheadIsSubtractedFromTargetBitrate) {
   }
 }
 
+TEST(RtpVideoSenderTest, OverheadSubtractionFloorsPayloadBitrateAtOneKbps) {
+  absl::string_view field_trials =
+      "WebRTC-Video-UseFrameRateForOverhead/Enabled/";
+  constexpr uint32_t kTransportPacketOverheadBytes = 40;
+  RtpVideoSenderTestFixture test({kSsrc1}, {}, kPayloadType, {}, field_trials);
+  test.SetSending(true);
+
+  // At 30 fps, per-packet overhead (~60 B * 8 * 30 = 14.4 kbps) exceeds a
+  // 10 kbps target allocation. Payload bitrate is floored at 1 kbps so a
+  // positive allocation never clamps to 0 and protection bitrate stays 0.
+  test.router()->OnBitrateUpdated(
+      CreateBitrateAllocationUpdate(
+          10'000, DataSize::Bytes(kTransportPacketOverheadBytes)),
+      /*framerate=*/30);
+  EXPECT_EQ(test.router()->GetPayloadBitrateBps(), 1'000u);
+  EXPECT_EQ(test.router()->GetProtectionBitrateBps(), 0u);
+
+  // A positive allocation below 1 kbps is preserved without exceeding target.
+  test.router()->OnBitrateUpdated(
+      CreateBitrateAllocationUpdate(
+          500, DataSize::Bytes(kTransportPacketOverheadBytes)),
+      /*framerate=*/30);
+  EXPECT_EQ(test.router()->GetPayloadBitrateBps(), 500u);
+  EXPECT_EQ(test.router()->GetProtectionBitrateBps(), 0u);
+
+  // An explicit 0 bps allocation from BitrateAllocator still pauses video.
+  test.router()->OnBitrateUpdated(
+      CreateBitrateAllocationUpdate(
+          0, DataSize::Bytes(kTransportPacketOverheadBytes)),
+      /*framerate=*/30);
+  EXPECT_EQ(test.router()->GetPayloadBitrateBps(), 0u);
+  EXPECT_EQ(test.router()->GetProtectionBitrateBps(), 0u);
+}
+
+TEST(RtpVideoSenderTest, ProtectionBitrateIsZeroWhenEncoderTargetRateIsZero) {
+  auto fec_controller = std::make_unique<NiceMock<MockFecController>>();
+  ON_CALL(*fec_controller, UpdateFecRates).WillByDefault(Return(0u));
+  RtpVideoSenderTestFixture test(
+      {kSsrc1}, {}, kPayloadType, {}, /*frame_count_observer=*/nullptr,
+      /*frame_transformer=*/nullptr, /*payload_types=*/{},
+      /*field_trials=*/"WebRTC-Video-UseFrameRateForOverhead/Enabled/",
+      /*csrcs=*/{}, std::move(fec_controller));
+  test.SetSending(true);
+
+  test.router()->OnBitrateUpdated(
+      CreateBitrateAllocationUpdate(10'000, DataSize::Bytes(40)),
+      /*framerate=*/30);
+  EXPECT_EQ(test.router()->GetPayloadBitrateBps(), 0u);
+  EXPECT_EQ(test.router()->GetProtectionBitrateBps(), 0u);
+}
+
 TEST(RtpVideoSenderTest, ReservesBitrateForFecOnlyWhenAllowed) {
   constexpr uint32_t kTargetBitrateBps = 300'000;
   // The rate that the FEC controller leaves for the encoder.

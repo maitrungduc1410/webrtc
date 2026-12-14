@@ -91,6 +91,9 @@ namespace {
 const int kMinSendSidePacketHistorySize = 600;
 // We don't do MTU discovery, so assume that we have the standard ethernet MTU.
 const size_t kPathMTU = 1500;
+// Minimum payload bitrate after subtracting packet overhead when a positive
+// bitrate is allocated, just to ensure the target is not strictly 0 kbps.
+constexpr DataRate kMinPayloadBitrate = DataRate::KilobitsPerSec(1);
 
 using webrtc_internal_rtp_video_sender::RtpStreamSender;
 
@@ -840,9 +843,13 @@ void RtpVideoSender::OnBitrateUpdated(BitrateAllocationUpdate update,
     DataRate overhead_rate =
         CalculateOverheadRate(update.target_bitrate, max_total_packet_size,
                               packet_overhead, Frequency::Hertz(framerate));
-    // TODO(srte): We probably should not accept 0 payload bitrate here.
-    payload_bitrate_bps =
-        saturated_cast<uint32_t>(payload_bitrate_bps - overhead_rate.bps());
+    // Just ensure the target is not strictly 0 kbps when a positive bitrate is
+    // allocated.
+    const int64_t min_payload_bitrate_bps =
+        std::min(update.target_bitrate.bps(), kMinPayloadBitrate.bps());
+    payload_bitrate_bps = saturated_cast<uint32_t>(
+        std::max(min_payload_bitrate_bps,
+                 update.target_bitrate.bps() - overhead_rate.bps()));
   }
 
   // Get the encoder target rate. It is the estimated network rate -
@@ -870,7 +877,7 @@ void RtpVideoSender::OnBitrateUpdated(BitrateAllocationUpdate update,
   loss_mask_vector_.clear();
 
   uint32_t encoder_overhead_rate_bps = 0;
-  if (include_overhead_) {
+  if (include_overhead_ && encoder_target_rate_bps_ > 0) {
     // TODO(srte): The packet size should probably be the same as in the
     // CalculateOverheadRate call above (just max_total_packet_size), it doesn't
     // make sense to use different packet rates for different overhead
@@ -879,16 +886,19 @@ void RtpVideoSender::OnBitrateUpdated(BitrateAllocationUpdate update,
         DataRate::BitsPerSec(encoder_target_rate_bps_),
         max_total_packet_size - DataSize::Bytes(overhead_bytes_per_packet),
         packet_overhead, Frequency::Hertz(framerate));
-    encoder_overhead_rate_bps = std::min(
-        encoder_overhead_rate.bps<uint32_t>(),
-        update.target_bitrate.bps<uint32_t>() - encoder_target_rate_bps_);
+    encoder_overhead_rate_bps = std::min<int64_t>(encoder_overhead_rate.bps(),
+                                                  update.target_bitrate.bps() -
+                                                      encoder_target_rate_bps_ -
+                                                      post_encode_overhead_bps);
   }
   const uint32_t media_rate = encoder_target_rate_bps_ +
                               encoder_overhead_rate_bps +
                               post_encode_overhead_bps;
   RTC_DCHECK_GE(update.target_bitrate, DataRate::BitsPerSec(media_rate));
   // `protection_bitrate_bps_` includes overhead.
-  protection_bitrate_bps_ = update.target_bitrate.bps() - media_rate;
+  protection_bitrate_bps_ = encoder_target_rate_bps_ == 0
+                                ? 0
+                                : update.target_bitrate.bps() - media_rate;
 }
 
 uint32_t RtpVideoSender::GetPayloadBitrateBps() const {
