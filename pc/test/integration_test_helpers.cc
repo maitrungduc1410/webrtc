@@ -1473,6 +1473,22 @@ void PeerConnectionIntegrationTestBase::SetNetworkDelay(uint32_t mean_ms,
   });
 }
 
+void PeerConnectionIntegrationTestBase::SetNetworkDropProbability(
+    double drop_probability) {
+  network_thread_->BlockingCall(
+      [&] { ss_->set_drop_probability(drop_probability); });
+}
+
+void PeerConnectionIntegrationTestBase::SetNetworkMaxUdpPayload(
+    size_t payload_size) {
+  network_thread_->BlockingCall(
+      [&] { ss_->set_max_udp_payload(payload_size); });
+}
+
+uint32_t PeerConnectionIntegrationTestBase::NetworkSentPackets() {
+  return network_thread_->BlockingCall([&] { return ss_->sent_packets(); });
+}
+
 void PeerConnectionIntegrationTestBase::SendRtpDataWithRetries(
     DataChannelInterface* dc,
     const std::string& data,

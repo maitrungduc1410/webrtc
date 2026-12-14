@@ -101,7 +101,6 @@
 #include "rtc_base/test_certificate_verifier.h"
 #include "rtc_base/thread.h"
 #include "rtc_base/thread_annotations.h"
-#include "rtc_base/virtual_socket_server.h"
 #include "system_wrappers/include/metrics.h"
 #include "test/gmock.h"
 #include "test/gtest.h"
@@ -4525,7 +4524,7 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan, AudioPacketLossCausesNack) {
   ExpectNewFrames(media_expectations);
   ASSERT_FALSE(HasFailure());
 
-  virtual_socket_server()->set_drop_probability(0.2);
+  SetNetworkDropProbability(0.2);
 
   // Wait until callee has sent at least one NACK.
   // Note that due to stats caching, this might only be visible 50 ms
@@ -4534,7 +4533,7 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan, AudioPacketLossCausesNack) {
               IsRtcOk());
   ASSERT_FALSE(HasFailure());
 
-  virtual_socket_server()->set_drop_probability(0.0);
+  SetNetworkDropProbability(0.0);
   // Wait until caller has received at least one NACK
   EXPECT_THAT(WaitUntil([&] { return NacksReceivedCount(*caller()); }, Gt(0)),
               IsRtcOk());
@@ -4578,7 +4577,7 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan, VideoPacketLossCausesNack) {
   ExpectNewFrames(media_expectations);
   ASSERT_FALSE(HasFailure());
 
-  virtual_socket_server()->set_drop_probability(0.2);
+  SetNetworkDropProbability(0.2);
 
   // Wait until callee has sent at least one NACK.
   // Note that due to stats caching, this might only be visible 50 ms
@@ -6349,7 +6348,7 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
 
   // Verify RTX SSRC 0 is reported in outbound and inbound stats, and that
   // retransmissions actually flow over RTX SSRC 0 under packet loss.
-  virtual_socket_server()->set_drop_probability(0.2);
+  SetNetworkDropProbability(0.2);
   EXPECT_TRUE(WaitUntil(
       [&] {
         scoped_refptr<const RTCStatsReport> caller_report =
@@ -6369,7 +6368,7 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
                inbound_rtps[0]->retransmitted_packets_received.value_or(0) > 0;
       },
       {.timeout = kDefaultTimeout}));
-  virtual_socket_server()->set_drop_probability(0.0);
+  SetNetworkDropProbability(0.0);
 }
 
 // End-to-end video call where the FlexFEC SSRC in a=ssrc-group:FEC-FR is 0.
@@ -6400,7 +6399,7 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
 
   // Verify FlexFEC SSRC 0 is reported in inbound stats and FEC packets are
   // received over SSRC 0 under packet loss.
-  virtual_socket_server()->set_drop_probability(0.2);
+  SetNetworkDropProbability(0.2);
   EXPECT_TRUE(WaitUntil(
       [&] {
         scoped_refptr<const RTCStatsReport> callee_report =
@@ -6414,7 +6413,7 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
                inbound_rtps[0]->fec_packets_received.value_or(0) > 0;
       },
       {.timeout = kDefaultTimeout}));
-  virtual_socket_server()->set_drop_probability(0.0);
+  SetNetworkDropProbability(0.0);
   SetNetworkDelay(/*mean_ms=*/0);
 }
 

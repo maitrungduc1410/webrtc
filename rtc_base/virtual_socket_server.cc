@@ -733,14 +733,12 @@ uint16_t VirtualSocketServer::GetNextPort() {
 }
 
 void VirtualSocketServer::SetSendingBlocked(bool blocked) {
-  {
-    MutexLock lock(&mutex_);
-    if (blocked == sending_blocked_) {
-      // Unchanged; nothing to do.
-      return;
-    }
-    sending_blocked_ = blocked;
+  RTC_DCHECK_RUN_ON(msg_queue_);
+  if (blocked == sending_blocked_) {
+    // Unchanged; nothing to do.
+    return;
   }
+  sending_blocked_ = blocked;
   if (!blocked) {
     // Sending was blocked, but is now unblocked. This signal gives sockets a
     // chance to fire SignalWriteEvent, and for TCP, send buffered data.
@@ -983,27 +981,25 @@ int VirtualSocketServer::SendUdp(VirtualSocket* socket,
                                  size_t data_size,
                                  EcnMarking ecn,
                                  const SocketAddress& remote_addr) {
-  {
-    MutexLock lock(&mutex_);
-    ++sent_packets_;
-    if (sending_blocked_) {
-      socket->SetToBlocked();
-      return -1;
-    }
+  RTC_DCHECK_RUN_ON(msg_queue_);
+  ++sent_packets_;
+  if (sending_blocked_) {
+    socket->SetToBlocked();
+    return -1;
+  }
 
-    // See if we want to drop this packet.
-    if (data_size > max_udp_payload_) {
-      RTC_LOG(LS_VERBOSE) << "Dropping too large UDP payload of size "
-                          << data_size << ", UDP payload limit is "
-                          << max_udp_payload_;
-      // Return as if send was successful; packet disappears.
-      return data_size;
-    }
+  // See if we want to drop this packet.
+  if (data_size > max_udp_payload_) {
+    RTC_LOG(LS_VERBOSE) << "Dropping too large UDP payload of size "
+                        << data_size << ", UDP payload limit is "
+                        << max_udp_payload_;
+    // Return as if send was successful; packet disappears.
+    return data_size;
+  }
 
-    if (Random() < drop_prob_) {
-      RTC_LOG(LS_VERBOSE) << "Dropping packet: bad luck";
-      return static_cast<int>(data_size);
-    }
+  if (Random() < drop_prob_) {
+    RTC_LOG(LS_VERBOSE) << "Dropping packet: bad luck";
+    return static_cast<int>(data_size);
   }
 
   VirtualSocket* recipient = LookupBinding(remote_addr);
@@ -1040,13 +1036,10 @@ int VirtualSocketServer::SendUdp(VirtualSocket* socket,
     // NOTE: There are better algorithms for maintaining such a queue (such as
     // "Derivative Random Drop"); however, this algorithm is a more accurate
     // simulation of what a normal network would do.
-    {
-      MutexLock lock(&mutex_);
-      size_t packet_size = data_size + UDP_HEADER_SIZE;
-      if (network_size + packet_size > network_capacity_) {
-        RTC_LOG(LS_VERBOSE) << "Dropping packet: network capacity exceeded";
-        return static_cast<int>(data_size);
-      }
+    size_t packet_size = data_size + UDP_HEADER_SIZE;
+    if (network_size + packet_size > network_capacity_) {
+      RTC_LOG(LS_VERBOSE) << "Dropping packet: network capacity exceeded";
+      return static_cast<int>(data_size);
     }
 
     AddPacketToNetwork(socket, recipient, cur_time, data, data_size,
@@ -1057,14 +1050,12 @@ int VirtualSocketServer::SendUdp(VirtualSocket* socket,
 }
 
 void VirtualSocketServer::SendTcp(VirtualSocket* socket) {
-  {
-    MutexLock lock(&mutex_);
-    ++sent_packets_;
-    if (sending_blocked_) {
-      // Eventually the socket's buffer will fill and VirtualSocket::SendTcp
-      // will set EWOULDBLOCK.
-      return;
-    }
+  RTC_DCHECK_RUN_ON(msg_queue_);
+  ++sent_packets_;
+  if (sending_blocked_) {
+    // Eventually the socket's buffer will fill and VirtualSocket::SendTcp
+    // will set EWOULDBLOCK.
+    return;
   }
 
   // TCP can't send more data than will fill up the receiver's buffer.
@@ -1140,7 +1131,7 @@ void VirtualSocketServer::AddPacketToNetwork(VirtualSocket* sender,
 }
 
 uint32_t VirtualSocketServer::SendDelay(uint32_t size) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   if (bandwidth_ == 0)
     return 0;
   else
@@ -1170,7 +1161,6 @@ void PrintFunction(std::vector<std::pair<double, double> >* f) {
 
 void VirtualSocketServer::UpdateDelayDistribution() {
   RTC_DCHECK_RUN_ON(msg_queue_);
-  MutexLock lock(&mutex_);
   delay_dist_ = CreateDistribution(delay_mean_, delay_stddev_, delay_samples_);
 }
 
@@ -1358,42 +1348,42 @@ void VirtualSocketServer::SetDefaultSourceAddress(const IPAddress& from_addr) {
 }
 
 void VirtualSocketServer::set_bandwidth(uint32_t bandwidth) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   bandwidth_ = bandwidth;
 }
 void VirtualSocketServer::set_network_capacity(uint32_t capacity) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   network_capacity_ = capacity;
 }
 
 uint32_t VirtualSocketServer::send_buffer_capacity() const {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   return send_buffer_capacity_;
 }
 void VirtualSocketServer::set_send_buffer_capacity(uint32_t capacity) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   send_buffer_capacity_ = capacity;
 }
 
 uint32_t VirtualSocketServer::recv_buffer_capacity() const {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   return recv_buffer_capacity_;
 }
 void VirtualSocketServer::set_recv_buffer_capacity(uint32_t capacity) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   recv_buffer_capacity_ = capacity;
 }
 
 void VirtualSocketServer::set_delay_mean(uint32_t delay_mean) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   delay_mean_ = delay_mean;
 }
 void VirtualSocketServer::set_delay_stddev(uint32_t delay_stddev) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   delay_stddev_ = delay_stddev;
 }
 void VirtualSocketServer::set_delay_samples(uint32_t delay_samples) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   delay_samples_ = delay_samples;
 }
 
@@ -1401,17 +1391,17 @@ void VirtualSocketServer::set_drop_probability(double drop_prob) {
   RTC_DCHECK_GE(drop_prob, 0.0);
   RTC_DCHECK_LE(drop_prob, 1.0);
 
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   drop_prob_ = drop_prob;
 }
 
 void VirtualSocketServer::set_max_udp_payload(size_t payload_size) {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   max_udp_payload_ = payload_size;
 }
 
 uint32_t VirtualSocketServer::sent_packets() const {
-  MutexLock lock(&mutex_);
+  RTC_DCHECK_RUN_ON(msg_queue_);
   return sent_packets_;
 }
 

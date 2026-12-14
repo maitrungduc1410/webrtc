@@ -157,7 +157,9 @@ class PeerConnectionRampUpTest : public ::testing::Test {
     network_thread_.SetName("PCNetworkThread", this);
     RTC_CHECK(network_thread_.Start());
 
-    virtual_socket_server_.set_bandwidth(kNetworkBandwidth / 8);
+    SendTask(network_thread(), [this] {
+      virtual_socket_server_.set_bandwidth(kNetworkBandwidth / 8);
+    });
   }
 
   ~PeerConnectionRampUpTest() override {
