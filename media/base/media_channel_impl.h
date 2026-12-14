@@ -17,9 +17,7 @@
 #include <span>
 
 #include "api/call/transport.h"
-#include "api/scoped_refptr.h"
 #include "api/sequence_checker.h"
-#include "api/task_queue/pending_task_safety_flag.h"
 #include "api/task_queue/task_queue_base.h"
 #include "media/base/media_channel.h"
 #include "rtc_base/async_packet_socket.h"
@@ -133,8 +131,6 @@ class MediaChannelUtil {
                         Socket::Option opt,
                         int option) RTC_RUN_ON(network_thread_);
 
-    const scoped_refptr<PendingTaskSafetyFlag> network_safety_
-        RTC_PT_GUARDED_BY(network_thread_);
     TaskQueueBase* const network_thread_;
     const bool enable_dscp_;
     MediaChannelNetworkInterface* network_interface_

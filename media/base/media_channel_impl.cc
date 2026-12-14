@@ -23,7 +23,6 @@
 #include "api/rtc_error.h"
 #include "api/rtp_sender_interface.h"
 #include "api/sequence_checker.h"
-#include "api/task_queue/pending_task_safety_flag.h"
 #include "api/task_queue/task_queue_base.h"
 #include "media/base/media_channel.h"
 #include "media/base/rtp_utils.h"
@@ -161,8 +160,7 @@ std::map<std::string, std::string> VideoSenderParameters::ToStringMap() const {
 MediaChannelUtil::TransportForMediaChannels::TransportForMediaChannels(
     TaskQueueBase* network_thread,
     bool enable_dscp)
-    : network_safety_(PendingTaskSafetyFlag::CreateDetachedInactive()),
-      network_thread_(network_thread),
+    : network_thread_(network_thread),
 
       enable_dscp_(enable_dscp) {}
 
@@ -192,16 +190,9 @@ MediaChannelUtil::TransportForMediaChannels::TranslatePacketOptions(
 bool MediaChannelUtil::TransportForMediaChannels::SendRtcp(
     std::span<const uint8_t> packet,
     const PacketOptions& options) {
-  auto send = [this, packet = CopyOnWriteBuffer(packet, kMaxRtpPacketLen),
-               options]() mutable {
-    DoSendPacket(&packet, true, TranslatePacketOptions(options));
-  };
-
-  if (network_thread_->IsCurrent()) {
-    send();
-  } else {
-    network_thread_->PostTask(SafeTask(network_safety_, std::move(send)));
-  }
+  RTC_DCHECK_RUN_ON(network_thread_);
+  CopyOnWriteBuffer send_packet(packet, kMaxRtpPacketLen);
+  DoSendPacket(&send_packet, true, TranslatePacketOptions(options));
   return true;
 }
 
@@ -217,7 +208,6 @@ bool MediaChannelUtil::TransportForMediaChannels::SendRtp(
 void MediaChannelUtil::TransportForMediaChannels::SetInterface(
     MediaChannelNetworkInterface* iface) {
   RTC_DCHECK_RUN_ON(network_thread_);
-  iface ? network_safety_->SetAlive() : network_safety_->SetNotAlive();
   network_interface_ = iface;
   UpdateDscp();
 }
@@ -262,15 +252,6 @@ int MediaChannelUtil::TransportForMediaChannels::SetOptionLocked(
 
 void MediaChannelUtil::TransportForMediaChannels::SetPreferredDscp(
     DiffServCodePoint new_dscp) {
-  if (!network_thread_->IsCurrent()) {
-    // This is currently the common path as the derived channel classes
-    // get called on the worker thread. There are still some tests though
-    // that call directly on the network thread.
-    network_thread_->PostTask(SafeTask(
-        network_safety_, [this, new_dscp]() { SetPreferredDscp(new_dscp); }));
-    return;
-  }
-
   RTC_DCHECK_RUN_ON(network_thread_);
   if (new_dscp == preferred_dscp_)
     return;
