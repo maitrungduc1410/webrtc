@@ -51,7 +51,6 @@
         'disable_trace_events': 'disable_trace_events_x64',
         'perfetto': 'perfetto_x64',
         'openssl': 'openssl_x64',
-        'libstdcpp': 'libstdcpp_x64',
         'no_lld': 'no_lld_x64',
         'no_psnr': 'no_psnr_x64',
         'cxx23': 'use_cxx23_x64',
@@ -159,7 +158,6 @@
         'disable_trace_events': 'disable_trace_events_x64',
         'perfetto': 'perfetto_x64',
         'openssl': 'openssl_x64',
-        'libstdcpp': 'libstdcpp_x64',
         'no_lld': 'no_lld_x64',
         'no_psnr': 'no_psnr_x64',
         'cxx23': 'use_cxx23_x64',
@@ -309,7 +307,6 @@
       'pure_release_bot',
       'x64',
     ],
-    'libstdcpp_x64': ['debug_bot', 'x64', 'no_custom_libcxx'],
     'mac_asan_clang_release_bot_arm64': [
       'asan',
       'clang',
@@ -505,9 +502,6 @@
     },
     'no_cc_test_bins': {
       'gn_args': 'rtc_build_cc_test_bins=false',
-    },
-    'no_custom_libcxx': {
-      'gn_args': 'use_custom_libcxx=false',
     },
     'no_ios_code_signing': {
       'gn_args': 'ios_enable_code_signing=false',
