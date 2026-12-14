@@ -1464,6 +1464,15 @@ void PeerConnectionIntegrationTestBase::SetSignalIceCandidates(bool signal) {
   callee_->set_signal_ice_candidates(signal);
 }
 
+void PeerConnectionIntegrationTestBase::SetNetworkDelay(uint32_t mean_ms,
+                                                        uint32_t stddev_ms) {
+  network_thread_->BlockingCall([&] {
+    ss_->set_delay_mean(mean_ms);
+    ss_->set_delay_stddev(stddev_ms);
+    ss_->UpdateDelayDistribution();
+  });
+}
+
 void PeerConnectionIntegrationTestBase::SendRtpDataWithRetries(
     DataChannelInterface* dc,
     const std::string& data,

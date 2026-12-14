@@ -699,9 +699,9 @@ VirtualSocketServer::VirtualSocketServer()
       delay_mean_(0),
       delay_stddev_(0),
       delay_samples_(NUM_SAMPLES),
-      drop_prob_(0.0) {
-  UpdateDelayDistribution();
-}
+      delay_dist_(
+          CreateDistribution(delay_mean_, delay_stddev_, delay_samples_)),
+      drop_prob_(0.0) {}
 
 VirtualSocketServer::~VirtualSocketServer() {
   delete bindings_;
@@ -771,6 +771,12 @@ bool VirtualSocketServer::Wait(TimeDelta max_wait_duration, bool process_io) {
 
 void VirtualSocketServer::WakeUp() {
   wakeup_.Set();
+}
+
+void VirtualSocketServer::SetDelayOnAddress(const SocketAddress& address,
+                                            int delay_ms) {
+  RTC_DCHECK_RUN_ON(msg_queue_);
+  delay_by_ip_[address.ipaddr()] = delay_ms;
 }
 
 void VirtualSocketServer::SetAlternativeLocalAddress(
@@ -1163,6 +1169,7 @@ void PrintFunction(std::vector<std::pair<double, double> >* f) {
 #endif  // <unused>
 
 void VirtualSocketServer::UpdateDelayDistribution() {
+  RTC_DCHECK_RUN_ON(msg_queue_);
   MutexLock lock(&mutex_);
   delay_dist_ = CreateDistribution(delay_mean_, delay_stddev_, delay_samples_);
 }
@@ -1207,13 +1214,13 @@ VirtualSocketServer::CreateDistribution(uint32_t mean,
 }
 
 uint32_t VirtualSocketServer::GetTransitDelay(Socket* socket) {
+  RTC_DCHECK_RUN_ON(msg_queue_);
   // Use the delay based on the address if it is set.
   auto iter = delay_by_ip_.find(socket->GetLocalAddress().ipaddr());
   if (iter != delay_by_ip_.end()) {
     return static_cast<uint32_t>(iter->second);
   }
   // Otherwise, use the delay from the distribution distribution.
-  MutexLock lock(&mutex_);
   size_t index = rand() % delay_dist_->size();
   double delay = (*delay_dist_)[index].second;
   // RTC_LOG_F(LS_INFO) << "random[" << index << "] = " << delay;

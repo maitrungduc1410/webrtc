@@ -2824,8 +2824,7 @@ TEST_P(PeerConnectionIntegrationTestWithFakeClock,
   // Set up the simulated delays.
   SetSignalingDelayMs(signaling_trip_delay_ms);
   ConnectFakeSignaling();
-  virtual_socket_server()->set_delay_mean(media_hop_delay_ms);
-  virtual_socket_server()->UpdateDelayDistribution();
+  SetNetworkDelay(media_hop_delay_ms);
 
   // Set "offer to receive audio/video" without adding any tracks, so we just
   // set up ICE/DTLS with no media.
@@ -6382,8 +6381,7 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
   ConnectFakeSignaling();
   // Ensure RTT exceeds kLowRttNackMs so hybrid NACK+FEC enables FlexFEC under
   // packet loss.
-  virtual_socket_server()->set_delay_mean(50);
-  virtual_socket_server()->UpdateDelayDistribution();
+  SetNetworkDelay(/*mean_ms=*/50);
   caller()->AddVideoTrack();
   bool munged_flexfec = false;
   caller()->SetGeneratedSdpMunger(
@@ -6417,8 +6415,7 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
       },
       {.timeout = kDefaultTimeout}));
   virtual_socket_server()->set_drop_probability(0.0);
-  virtual_socket_server()->set_delay_mean(0);
-  virtual_socket_server()->UpdateDelayDistribution();
+  SetNetworkDelay(/*mean_ms=*/0);
 }
 
 // Verifies that unsignaled RTP packets arriving with SSRC 0 create a default

@@ -643,9 +643,7 @@ TEST_P(DataChannelIntegrationTest, SctpDataChannelConfigSentToOtherSide) {
 TEST_P(DataChannelIntegrationTest, StressTestUnorderedSctpDataChannel) {
   // Introduce random network delays.
   // Otherwise it's not a true "unordered" test.
-  virtual_socket_server()->set_delay_mean(20);
-  virtual_socket_server()->set_delay_stddev(5);
-  virtual_socket_server()->UpdateDelayDistribution();
+  SetNetworkDelay(/*mean_ms=*/20, /*stddev_ms=*/5);
   // Normal procedure, but with unordered data channel config.
   ASSERT_TRUE(CreatePeerConnectionWrappers());
   ConnectFakeSignaling();
@@ -790,9 +788,7 @@ TEST_P(DataChannelIntegrationTest, StressTestOpenCloseChannelNoDelay) {
 // Some delay is added for better coverage.
 TEST_P(DataChannelIntegrationTest, StressTestOpenCloseChannelWithDelay) {
   // Simulate some network delay
-  virtual_socket_server()->set_delay_mean(20);
-  virtual_socket_server()->set_delay_stddev(5);
-  virtual_socket_server()->UpdateDelayDistribution();
+  SetNetworkDelay(/*mean_ms=*/20, /*stddev_ms=*/5);
 
   ASSERT_TRUE(CreatePeerConnectionWrappers());
   ConnectFakeSignaling();

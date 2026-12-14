@@ -29,6 +29,7 @@
 #include "rtc_base/async_packet_socket.h"
 #include "rtc_base/async_udp_socket.h"
 #include "rtc_base/byte_order.h"
+#include "rtc_base/checks.h"
 #include "rtc_base/ip_address.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/net_helpers.h"
@@ -1196,39 +1197,17 @@ TEST_F(VirtualSocketServerTest, CreatesStandardDistribution) {
   }
 }
 
-// Updating the delay distribution from one thread while packets are sent on
-// the network thread must not race. Relies on TSan to detect a regression.
-TEST(VirtualSocketServerThreadingTest, UpdateDelayDistributionWhileSending) {
-  constexpr int kIterations = 5000;
+#if RTC_DCHECK_IS_ON && GTEST_HAS_DEATH_TEST && !defined(WEBRTC_ANDROID)
+// The delay distribution is owned by the thread that runs the server.
+TEST(VirtualSocketServerDeathTest, UpdateDelayDistributionOffThread) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
   VirtualSocketServer ss;
   Thread network_thread(&ss);
   network_thread.Start();
-
-  std::unique_ptr<Socket> sender;
-  std::unique_ptr<Socket> receiver;
-  network_thread.BlockingCall([&] {
-    sender = ss.Create(AF_INET, SOCK_DGRAM);
-    receiver = ss.Create(AF_INET, SOCK_DGRAM);
-    ASSERT_EQ(0, sender->Bind(SocketAddress("127.0.0.1", 0)));
-    ASSERT_EQ(0, receiver->Bind(SocketAddress("127.0.0.1", 0)));
-  });
-
-  network_thread.PostTask([&] {
-    const SocketAddress receiver_address = receiver->GetLocalAddress();
-    for (int i = 0; i < kIterations; ++i) {
-      sender->SendTo("x", 1, receiver_address);
-    }
-  });
-  for (int i = 0; i < kIterations; ++i) {
-    ss.UpdateDelayDistribution();
-  }
-
-  network_thread.BlockingCall([&] {
-    sender.reset();
-    receiver.reset();
-  });
+  EXPECT_DEATH(ss.UpdateDelayDistribution(), "");
   network_thread.Stop();
 }
+#endif
 
 }  // namespace
 }  // namespace webrtc

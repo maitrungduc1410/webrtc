@@ -348,8 +348,7 @@ TEST_F(PeerConnectionPrAnswerSwitchTest,
   SetFieldTrials(kPqcFieldTrials);
   SetFieldTrials("Callee2", kPqcFieldTrials);
 
-  virtual_socket_server()->set_delay_mean(100);
-  virtual_socket_server()->UpdateDelayDistribution();
+  SetNetworkDelay(/*mean_ms=*/100);
 
   auto callee2 = SetupCallee2AndDc(/* addTurn= */ true);
   std::string saved_offer;

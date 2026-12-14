@@ -168,13 +168,6 @@ int GetFDCount() {
 
 class TurnPortTestVirtualSocketServer : public VirtualSocketServer {
  public:
-  TurnPortTestVirtualSocketServer() {
-    // This configures the virtual socket server to always add a simulated
-    // delay of exactly half of kSimulatedRtt.
-    set_delay_mean((kSimulatedRtt / 2).ms());
-    UpdateDelayDistribution();
-  }
-
   using VirtualSocketServer::LookupBinding;
 };
 
@@ -215,7 +208,14 @@ class TurnPortTest : public ::testing::Test {
             {.field_trials = field_trials, .time = &time_controller_})),
         main_(time_controller_.GetMainThread()),
         turn_server_(env_, main_, ss_.get(), kTurnUdpIntAddr, kTurnUdpExtAddr),
-        socket_factory_(ss_.get()) {}
+        socket_factory_(ss_.get()) {
+    // This configures the virtual socket server to always add a simulated
+    // delay of exactly half of kSimulatedRtt. Done after `time_controller_`
+    // has attached the server to the main thread, which owns the delay
+    // distribution.
+    ss_->set_delay_mean((kSimulatedRtt / 2).ms());
+    ss_->UpdateDelayDistribution();
+  }
 
   void OnTurnPortComplete(Port* port) { turn_ready_ = true; }
   void OnTurnPortError(Port* port) { turn_error_ = true; }

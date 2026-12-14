@@ -35,6 +35,7 @@
 #include "rtc_base/socket_address_pair.h"
 #include "rtc_base/socket_server.h"
 #include "rtc_base/synchronization/mutex.h"
+#include "rtc_base/thread.h"
 #include "rtc_base/thread_annotations.h"
 
 namespace webrtc {
@@ -268,7 +269,8 @@ class VirtualSocketServer : public SocketServer {
   void set_delay_samples(uint32_t delay_samples) RTC_LOCKS_EXCLUDED(mutex_);
 
   // If the (transit) delay parameters are modified, this method should be
-  // called to recompute the new distribution.
+  // called to recompute the new distribution. Must be called on the thread
+  // that runs this server.
   void UpdateDelayDistribution() RTC_LOCKS_EXCLUDED(mutex_);
 
   // Controls the (uniform) probability that any sent packet is dropped.  This
@@ -299,9 +301,8 @@ class VirtualSocketServer : public SocketServer {
   void WakeUp() override;
   bool CanCreateSockets() const override { return true; }
 
-  void SetDelayOnAddress(const SocketAddress& address, int delay_ms) {
-    delay_by_ip_[address.ipaddr()] = delay_ms;
-  }
+  // Must be called on the thread that runs this server.
+  void SetDelayOnAddress(const SocketAddress& address, int delay_ms);
 
   // Used by TurnPortTest and TcpPortTest (for example), to mimic a case where
   // a proxy returns the local host address instead of the original one the
@@ -419,7 +420,7 @@ class VirtualSocketServer : public SocketServer {
   // If the delay has been set for the address of the socket, returns the set
   // delay. Otherwise, returns a random transit delay chosen from the
   // appropriate distribution.
-  uint32_t GetTransitDelay(Socket* socket) RTC_LOCKS_EXCLUDED(mutex_);
+  uint32_t GetTransitDelay(Socket* socket);
 
   // Basic operations on functions.
   static std::unique_ptr<Function> Accumulate(std::unique_ptr<Function> f);
@@ -477,9 +478,9 @@ class VirtualSocketServer : public SocketServer {
   // Used for testing.
   uint32_t sent_packets_ RTC_GUARDED_BY(mutex_) = 0;
 
-  std::map<IPAddress, int> delay_by_ip_;
+  std::map<IPAddress, int> delay_by_ip_ RTC_GUARDED_BY(msg_queue_);
   std::map<IPAddress, IPAddress> alternative_address_mapping_;
-  std::unique_ptr<Function> delay_dist_ RTC_GUARDED_BY(mutex_);
+  std::unique_ptr<Function> delay_dist_ RTC_GUARDED_BY(msg_queue_);
 
   double drop_prob_ RTC_GUARDED_BY(mutex_);
   // The largest UDP payload permitted on this virtual socket server.

@@ -64,7 +64,8 @@ class PeerConnectionDataChannelOpenTest
     RTC_CHECK(background_thread_->Start());
     // Delay is set to 50ms so we get a 100ms RTT.
     vss_.set_delay_mean(/*delay_mean=*/50);
-    vss_.UpdateDelayDistribution();
+    background_thread_->BlockingCall(
+        [this] { vss_.UpdateDelayDistribution(); });
   }
 
   scoped_refptr<PeerConnectionTestWrapper> CreatePc(

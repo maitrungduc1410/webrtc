@@ -2579,6 +2579,7 @@ if (rtc_include_tests) {
         ":async_packet_socket",
         ":async_udp_socket",
         ":byte_order",
+        ":checks",
         ":ip_address",
         ":logging",
         ":net_helpers",

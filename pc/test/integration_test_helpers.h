@@ -1006,6 +1006,10 @@ class PeerConnectionIntegrationTestBase : public ::testing::Test {
 
   void SetSignalIceCandidates(bool signal);
 
+  // Sets the transit delay of the virtual network. The network thread owns the
+  // virtual network, so the delay is updated there.
+  void SetNetworkDelay(uint32_t mean_ms, uint32_t stddev_ms = 0);
+
   // Messages may get lost on the unreliable DataChannel, so we send multiple
   // times to avoid test flakiness.
   void SendRtpDataWithRetries(DataChannelInterface* dc,
