@@ -177,7 +177,6 @@ rtc_library("rtp_rtcp_format") {
 }
 
 rtc_library("rtp_rtcp") {
-  visibility = [ "*" ]
   sources = [
     "include/flexfec_receiver.h",
     "include/flexfec_sender.h",
