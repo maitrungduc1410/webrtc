@@ -27,6 +27,8 @@
 #include "api/neteq/neteq.h"
 #include "api/rtp_headers.h"
 #include "api/scoped_refptr.h"
+#include "api/sequence_checker.h"
+#include "api/task_queue/task_queue_base.h"
 #include "api/units/time_delta.h"
 #include "api/voip/voip_statistics.h"
 #include "audio/utility/audio_frame_operations.h"
@@ -42,6 +44,7 @@
 #include "rtc_base/checks.h"
 #include "rtc_base/experiments/struct_parameters_parser.h"
 #include "rtc_base/logging.h"
+#include "rtc_base/race_checker.h"
 #include "rtc_base/synchronization/mutex.h"
 
 namespace webrtc {
@@ -73,20 +76,26 @@ AudioIngress::AudioIngress(const Environment& env,
                            ReceiveStatistics* receive_statistics,
                            scoped_refptr<AudioDecoderFactory> decoder_factory)
     : env_(env),
+      network_thread_(TaskQueueBase::Current()),
       playing_(false),
-      first_rtp_timestamp_(-1),
       rtp_receive_statistics_(receive_statistics),
       rtp_rtcp_(rtp_rtcp),
       neteq_(DefaultNetEqFactory().Create(env,
                                           CreateNetEqConfig(env),
                                           std::move(decoder_factory))),
-      ntp_estimator_(&env_.clock()) {}
+      ntp_estimator_(&env_.clock()),
+      first_rtp_timestamp_(-1) {
+  RTC_DCHECK(network_thread_);
+}
 
-AudioIngress::~AudioIngress() = default;
+AudioIngress::~AudioIngress() {
+  RTC_DCHECK_RUN_ON(network_thread_);
+}
 
 AudioMixer::Source::AudioFrameInfo AudioIngress::GetAudioFrameWithInfo(
     int sampling_rate,
     AudioFrame* audio_frame) {
+  RTC_DCHECK_RUNS_SERIALIZED(&audio_thread_race_checker_);
   // Get 10ms raw PCM data from the ACM.
   bool muted = false;
   {
@@ -124,11 +133,10 @@ AudioMixer::Source::AudioFrameInfo AudioIngress::GetAudioFrameWithInfo(
 
   if (first_rtp_timestamp_ >= 0) {
     // Compute elapsed and NTP times.
-    int64_t unwrap_timestamp;
+    int64_t unwrap_timestamp =
+        timestamp_wrap_handler_.Unwrap(audio_frame->timestamp_);
     {
-      MutexLock lock(&lock_);
-      unwrap_timestamp =
-          timestamp_wrap_handler_.Unwrap(audio_frame->timestamp_);
+      MutexLock lock(&ntp_estimator_mutex_);
       audio_frame->ntp_time_ms_ =
           ntp_estimator_.Estimate(audio_frame->timestamp_);
     }
@@ -149,12 +157,10 @@ AudioMixer::Source::AudioFrameInfo AudioIngress::GetAudioFrameWithInfo(
 }
 
 bool AudioIngress::StartPlay() {
-  {
-    MutexLock lock(&lock_);
-    if (receive_codec_info_.empty()) {
-      RTC_DLOG(LS_WARNING) << "Receive codecs have not been set yet";
-      return false;
-    }
+  RTC_DCHECK_RUN_ON(network_thread_);
+  if (receive_codec_info_.empty()) {
+    RTC_DLOG(LS_WARNING) << "Receive codecs have not been set yet";
+    return false;
   }
   playing_ = true;
   return true;
@@ -162,46 +168,36 @@ bool AudioIngress::StartPlay() {
 
 void AudioIngress::SetReceiveCodecs(
     const std::map<int, SdpAudioFormat>& codecs) {
-  {
-    MutexLock lock(&lock_);
-    for (const auto& kv : codecs) {
-      receive_codec_info_[kv.first] = kv.second.clockrate_hz;
-    }
+  RTC_DCHECK_RUN_ON(network_thread_);
+  for (const auto& kv : codecs) {
+    receive_codec_info_[kv.first] = kv.second.clockrate_hz;
   }
   MutexLock lock(&neteq_mutex_);
   neteq_->SetCodecs(codecs);
 }
 
 void AudioIngress::ReceivedRTPPacket(std::span<const uint8_t> rtp_packet) {
+  RTC_DCHECK_RUN_ON(network_thread_);
   RtpPacketReceived rtp_packet_received;
   rtp_packet_received.Parse(rtp_packet.data(), rtp_packet.size());
 
   // Set payload type's sampling rate before we feed it into ReceiveStatistics.
-  bool remote_ssrc_changed = false;
-  {
-    MutexLock lock(&lock_);
-    const auto& it =
-        receive_codec_info_.find(rtp_packet_received.PayloadType());
-    // If sampling rate info is not available in our received codec set, it
-    // would mean that remote media endpoint is sending incorrect payload id
-    // which can't be processed correctly especially on payload type id in
-    // dynamic range.
-    if (it == receive_codec_info_.end()) {
-      RTC_DLOG(LS_WARNING) << "Unexpected payload id received: "
-                           << rtp_packet_received.PayloadType();
-      return;
-    }
-    rtp_packet_received.set_payload_type_frequency(it->second);
-
-    // Track current remote SSRC.
-    if (remote_ssrc_ != rtp_packet_received.Ssrc()) {
-      remote_ssrc_ = rtp_packet_received.Ssrc();
-      remote_ssrc_changed = true;
-    }
+  const auto it = receive_codec_info_.find(rtp_packet_received.PayloadType());
+  // If sampling rate info is not available in our received codec set, it
+  // would mean that remote media endpoint is sending incorrect payload id
+  // which can't be processed correctly especially on payload type id in
+  // dynamic range.
+  if (it == receive_codec_info_.end()) {
+    RTC_DLOG(LS_WARNING) << "Unexpected payload id received: "
+                         << rtp_packet_received.PayloadType();
+    return;
   }
+  rtp_packet_received.set_payload_type_frequency(it->second);
 
-  if (remote_ssrc_changed) {
-    rtp_rtcp_->SetRemoteSSRC(rtp_packet_received.Ssrc());
+  // Track current remote SSRC.
+  if (remote_ssrc_ != rtp_packet_received.Ssrc()) {
+    remote_ssrc_ = rtp_packet_received.Ssrc();
+    rtp_rtcp_->SetRemoteSSRC(*remote_ssrc_);
   }
 
   rtp_receive_statistics_->OnRtpPacket(rtp_packet_received);
@@ -235,6 +231,7 @@ void AudioIngress::ReceivedRTPPacket(std::span<const uint8_t> rtp_packet) {
 }
 
 void AudioIngress::ReceivedRTCPPacket(std::span<const uint8_t> rtcp_packet) {
+  RTC_DCHECK_RUN_ON(network_thread_);
   rtcp::CommonHeader rtcp_header;
   if (rtcp_header.Parse(rtcp_packet.data(), rtcp_packet.size()) &&
       (rtcp_header.type() == rtcp::SenderReport::kPacketType ||
@@ -246,15 +243,8 @@ void AudioIngress::ReceivedRTCPPacket(std::span<const uint8_t> rtcp_packet) {
 
     // If we don't have remote ssrc at this point, it's likely that remote
     // endpoint is receive-only or it could have restarted the media.
-    bool remote_ssrc_changed = false;
-    {
-      MutexLock lock(&lock_);
-      if (remote_ssrc_ != sender_ssrc) {
-        remote_ssrc_ = sender_ssrc;
-        remote_ssrc_changed = true;
-      }
-    }
-    if (remote_ssrc_changed) {
+    if (remote_ssrc_ != sender_ssrc) {
+      remote_ssrc_ = sender_ssrc;
       rtp_rtcp_->SetRemoteSSRC(sender_ssrc);
     }
   }
@@ -276,18 +266,20 @@ void AudioIngress::ReceivedRTCPPacket(std::span<const uint8_t> rtcp_packet) {
   }
 
   {
-    MutexLock lock(&lock_);
+    MutexLock lock(&ntp_estimator_mutex_);
     ntp_estimator_.UpdateRtcpTimestamp(*rtt, last_sr->last_remote_ntp_timestamp,
                                        last_sr->last_remote_rtp_timestamp);
   }
 }
 
 NetEqLifetimeStatistics AudioIngress::GetNetEqLifetimeStatistics() const {
+  RTC_DCHECK_RUN_ON(network_thread_);
   MutexLock lock(&neteq_mutex_);
   return neteq_->GetLifetimeStatistics();
 }
 
 ChannelStatistics AudioIngress::GetChannelStatistics() {
+  RTC_DCHECK_RUN_ON(network_thread_);
   ChannelStatistics channel_stats;
 
   // Get clockrate for current decoder ahead of jitter calculation.
@@ -300,23 +292,18 @@ ChannelStatistics AudioIngress::GetChannelStatistics() {
     }
   }
 
-  std::optional<uint32_t> remote_ssrc;
-  {
-    MutexLock lock(&lock_);
-    remote_ssrc = remote_ssrc_;
-  }
-  if (!remote_ssrc.has_value()) {
+  if (!remote_ssrc_.has_value()) {
     return channel_stats;
   }
 
   StreamStatistician* statistician =
-      rtp_receive_statistics_->GetStatistician(*remote_ssrc);
+      rtp_receive_statistics_->GetStatistician(*remote_ssrc_);
   if (statistician) {
     RtpReceiveStats stats = statistician->GetStats();
     channel_stats.packets_lost = stats.packets_lost;
     channel_stats.packets_received = stats.packet_counter.packets;
     channel_stats.bytes_received = stats.packet_counter.payload_bytes;
-    channel_stats.remote_ssrc = *remote_ssrc;
+    channel_stats.remote_ssrc = *remote_ssrc_;
     if (clockrate_hz > 0) {
       channel_stats.jitter = static_cast<double>(stats.jitter) / clockrate_hz;
     }
@@ -327,7 +314,7 @@ ChannelStatistics AudioIngress::GetChannelStatistics() {
       rtp_rtcp_->GetLatestReportBlockData();
   for (const ReportBlockData& rtcp_report : report_data) {
     if (rtp_rtcp_->SSRC() != rtcp_report.source_ssrc() ||
-        *remote_ssrc != rtcp_report.sender_ssrc()) {
+        *remote_ssrc_ != rtcp_report.sender_ssrc()) {
       continue;
     }
     RemoteRtcpStatistics remote_stat;
@@ -345,7 +332,7 @@ ChannelStatistics AudioIngress::GetChannelStatistics() {
 
     // Receive only channel won't send any RTP packets.
     if (!channel_stats.remote_ssrc.has_value()) {
-      channel_stats.remote_ssrc = *remote_ssrc;
+      channel_stats.remote_ssrc = *remote_ssrc_;
     }
     break;
   }

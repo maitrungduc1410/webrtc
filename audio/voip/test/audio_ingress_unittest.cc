@@ -27,6 +27,8 @@
 #include "api/neteq/neteq.h"
 #include "api/rtp_headers.h"
 #include "api/scoped_refptr.h"
+#include "api/task_queue/task_queue_base.h"
+#include "api/task_queue/task_queue_factory.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
 #include "api/voip/voip_statistics.h"
@@ -289,6 +291,66 @@ TEST_F(AudioIngressTest, HandlesRemoteSsrcZeroRtcpBeforeRtp) {
   ingress_->ReceivedRTCPPacket(sr.Build());
   ASSERT_TRUE(rtp_rtcp_->GetSenderReportStats().has_value());
   EXPECT_EQ(rtp_rtcp_->GetSenderReportStats()->packets_sent, 3u);
+}
+
+TEST_F(AudioIngressTest, SsrcReflectsLatestRemoteSsrc) {
+  EXPECT_EQ(ingress_->Ssrc(), 0);
+
+  constexpr uint32_t kRemoteSsrc = 12345;
+  RtpPacket rtp_packet;
+  rtp_packet.SetPayloadType(0);
+  rtp_packet.SetSequenceNumber(1);
+  rtp_packet.SetTimestamp(160);
+  rtp_packet.SetSsrc(kRemoteSsrc);
+  std::array<uint8_t, 160> payload{};
+  rtp_packet.SetPayload(payload);
+  ingress_->ReceivedRTPPacket(rtp_packet.Buffer());
+  EXPECT_EQ(ingress_->Ssrc(), static_cast<int>(kRemoteSsrc));
+
+  // Verify high-bit SSRCs (>= 0x80000000) convert without tripping DCHECKs.
+  constexpr uint32_t kHighBitSsrc = 0xdeadc0de;
+  rtp_packet.SetSequenceNumber(2);
+  rtp_packet.SetTimestamp(320);
+  rtp_packet.SetSsrc(kHighBitSsrc);
+  ingress_->ReceivedRTPPacket(rtp_packet.Buffer());
+  EXPECT_EQ(static_cast<uint32_t>(ingress_->Ssrc()), kHighBitSsrc);
+
+  rtcp::SenderReport sr;
+  sr.SetSenderSsrc(0);
+  ingress_->ReceivedRTCPPacket(sr.Build());
+  EXPECT_EQ(ingress_->Ssrc(), 0);
+}
+
+TEST_F(AudioIngressTest, PlayoutAndCrossThreadMethodsRunOffNetworkThread) {
+  TaskQueueBase* const network_thread = TaskQueueBase::Current();
+
+  RtpPacket rtp_packet;
+  rtp_packet.SetPayloadType(0);
+  rtp_packet.SetSequenceNumber(1);
+  rtp_packet.SetTimestamp(160);
+  rtp_packet.SetSsrc(12345);
+  std::array<uint8_t, 160> payload{};
+  rtp_packet.SetPayload(payload);
+  ingress_->ReceivedRTPPacket(rtp_packet.Buffer());
+
+  std::unique_ptr<TaskQueueBase, TaskQueueDeleter> playout_queue =
+      env_.task_queue_factory().CreateTaskQueue(
+          "playout", TaskQueueFactory::Priority::kNormal);
+  bool ran = false;
+  playout_queue->PostTask([&] {
+    EXPECT_NE(TaskQueueBase::Current(), network_thread);
+    AudioFrame audio_frame;
+    EXPECT_EQ(
+        ingress_->GetAudioFrameWithInfo(kPcmuFormat.clockrate_hz, &audio_frame),
+        AudioMixer::Source::AudioFrameInfo::kNormal);
+    EXPECT_EQ(ingress_->PreferredSampleRate(), kPcmuFormat.clockrate_hz);
+    EXPECT_GE(ingress_->GetOutputAudioLevel(), 0);
+    EXPECT_GE(ingress_->GetOutputTotalEnergy(), 0.0);
+    EXPECT_GT(ingress_->GetOutputTotalDuration(), 0.0);
+    ran = true;
+  });
+  time_controller_.AdvanceTime(TimeDelta::Zero());
+  EXPECT_TRUE(ran);
 }
 
 TEST(AudioIngressConfigTest, UsesFieldTrialConfig) {

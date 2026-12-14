@@ -85,6 +85,7 @@ if (rtc_include_tests) {
       "../../../api/audio_codecs:builtin_audio_encoder_factory",
       "../../../api/environment",
       "../../../api/neteq:neteq_api",
+      "../../../api/task_queue",
       "../../../api/units:time_delta",
       "../../../api/units:timestamp",
       "../../../api/voip:voip_api",
