@@ -46,6 +46,7 @@
 #include "p2p/base/stun_probe_request.h"
 #include "p2p/base/stun_request.h"
 #include "rtc_base/async_packet_socket.h"
+#include "rtc_base/buffer.h"
 #include "rtc_base/byte_buffer.h"
 #include "rtc_base/byte_order.h"
 #include "rtc_base/callback_list.h"
@@ -310,11 +311,10 @@ class TurnEntry {
   // Helper methods to send permission and channel bind requests.
   void SendCreatePermissionRequest(int delay);
   void SendChannelBindRequest(int delay);
-  // Sends a packet to the given destination address.
-  // This will wrap the packet in STUN if necessary.
-  int Send(std::span<const uint8_t> data,
-           bool payload,
-           const AsyncSocketPacketOptions& options);
+  // Returns `data` for this peer as a ChannelData message or, if no channel is
+  // bound (or the TurnCustomizer disallows channel data), a Send indication.
+  // Returns an empty buffer if the Send indication can't be serialized.
+  Buffer WritePacket(std::span<const uint8_t> data, bool payload);
 
   void OnCreatePermissionSuccess();
   void OnCreatePermissionError(StunMessage* response, int code);
@@ -868,10 +868,18 @@ int TurnPort::SendTo(std::span<const uint8_t> data,
     return SOCKET_ERROR;
   }
 
+  Buffer buf = entry->WritePacket(data, payload);
+  if (buf.empty()) {
+    error_ = EINVAL;
+    return SOCKET_ERROR;
+  }
+
   // Send the actual contents to the server using the usual mechanism.
   AsyncSocketPacketOptions modified_options(options);
   CopyPortInformationToPacketInfo(&modified_options.info_signaled_after_sent);
-  int sent = entry->Send(data, payload, modified_options);
+  modified_options.info_signaled_after_sent.turn_overhead_bytes =
+      buf.size() - data.size();
+  int sent = Send(buf, modified_options);
   if (sent <= 0) {
     error_ = socket_->GetError();
     return SOCKET_ERROR;
@@ -2244,9 +2252,7 @@ void TurnEntry::SendChannelBindRequest(int delay) {
       new TurnChannelBindRequest(port_, this, channel_id_, ext_addr_), delay);
 }
 
-int TurnEntry::Send(std::span<const uint8_t> data,
-                    bool payload,
-                    const AsyncSocketPacketOptions& options) {
+Buffer TurnEntry::WritePacket(std::span<const uint8_t> data, bool payload) {
   ByteBufferWriter buf;
   if (state_ != STATE_BOUND ||
       !port_->TurnCustomizerAllowChannelData(data, payload)) {
@@ -2260,8 +2266,16 @@ int TurnEntry::Send(std::span<const uint8_t> data,
 
     port_->TurnCustomizerMaybeModifyOutgoingStunMessage(&msg);
 
-    const bool success = msg.Write(&buf);
-    RTC_DCHECK(success);
+    if (!msg.Write(&buf)) {
+      // An attribute is invalid, e.g. one added by the application's
+      // TurnCustomizer exceeds its length limit. Don't send a malformed
+      // message.
+      RTC_LOG(LS_WARNING) << port_->ToString()
+                          << ": Failed to serialize TURN Send indication; "
+                             "dropping packet of "
+                          << data.size() << " bytes.";
+      return {};
+    }
 
     // If we're sending real data, request a channel bind that we can use later.
     if (state_ == STATE_UNBOUND && payload) {
@@ -2274,10 +2288,7 @@ int TurnEntry::Send(std::span<const uint8_t> data,
     buf.WriteUInt16(static_cast<uint16_t>(data.size()));
     buf.Write(data);
   }
-  AsyncSocketPacketOptions modified_options(options);
-  modified_options.info_signaled_after_sent.turn_overhead_bytes =
-      buf.Length() - data.size();
-  return port_->Send(buf.DataView(), modified_options);
+  return std::move(buf).Extract();
 }
 
 void TurnEntry::OnCreatePermissionSuccess() {

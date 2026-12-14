@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <list>
@@ -34,6 +35,7 @@
 #include "api/test/rtc_error_matchers.h"
 #include "api/transport/ecn_marking.h"
 #include "api/transport/stun.h"
+#include "api/turn_customizer.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
 #include "p2p/base/basic_packet_socket_factory.h"
@@ -2944,6 +2946,46 @@ TEST_F(TurnPortTest, DISABLED_TestTurnCustomizerAddAttribute) {
 
   // Need to release TURN port before the customizer.
   turn_port_.reset(nullptr);
+}
+
+// Forces the use of Send indications and makes them fail to serialize by
+// adding a USERNAME that exceeds the RFC 8489 limit of 509 bytes.
+class UnserializableSendIndicationCustomizer : public TurnCustomizer {
+ public:
+  void MaybeModifyOutgoingStunMessage(PortInterface* port,
+                                      StunMessage* message) override {
+    if (message->type() == TURN_SEND_INDICATION) {
+      message->AddAttribute(std::make_unique<StunByteStringAttribute>(
+          STUN_ATTR_USERNAME, std::string(510, 'x')));
+    }
+  }
+  bool AllowChannelData(PortInterface* port,
+                        const void* data,
+                        size_t size,
+                        bool payload) override {
+    return false;
+  }
+};
+
+TEST_F(TurnPortTest, DropsSendIndicationThatFailsToSerialize) {
+  turn_customizer_ = std::make_unique<UnserializableSendIndicationCustomizer>();
+  CreateTurnPort(kTurnUsername, kTurnPassword, kTurnUdpProtoAddr);
+  PrepareTurnAndUdpPorts(PROTO_UDP);
+  Connection* conn = turn_port_->CreateConnection(udp_port_->Candidates()[0],
+                                                  Port::ORIGIN_MESSAGE);
+  ASSERT_TRUE(conn != nullptr);
+
+  const uint8_t data[] = {1, 2, 3, 4};
+  EXPECT_EQ(turn_port_->SendTo(data, udp_port_->Candidates()[0].address(),
+                               AsyncSocketPacketOptions(), /*payload=*/true),
+            SOCKET_ERROR);
+  EXPECT_EQ(turn_port_->GetError(), EINVAL);
+  // No channel bind is requested for data that wasn't sent.
+  EXPECT_FALSE(turn_port_->request_manager().HasRequestForTest(
+      TURN_CHANNEL_BIND_REQUEST));
+
+  // Release the TURN port before the customizer.
+  turn_port_.reset();
 }
 
 TEST_F(TurnPortTest, TestOverlongUsername) {
