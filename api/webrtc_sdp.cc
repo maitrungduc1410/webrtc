@@ -1630,12 +1630,27 @@ bool ParseDtlsSetup(absl::string_view line,
   return ParseFailed(line, "Invalid attribute value.", error);
 }
 
+// RFC 3611: a=rtcp-xr:<format>[ <format>]... Accept rcvr-rtt=all and
+// rcvr-rtt=sender. Match whole space-separated tokens, not a substring, and
+// require the '=' so partial matches are rejected.
+bool HasRtcpXrRcvrRtt(absl::string_view line) {
+  absl::string_view xr_value;
+  if (!GetValue(line, kAttributeRtcpXr, &xr_value, nullptr)) {
+    return false;
+  }
+  return absl::c_any_of(
+      split(xr_value, kSdpDelimiterSpaceChar), [](absl::string_view format) {
+        return absl::StartsWith(format, kRtcpXrFormatRcvrRttPrefix);
+      });
+}
+
 bool ParseSessionDescription(absl::string_view message,
                              size_t* pos,
                              std::string* session_id,
                              std::string* session_version,
                              TransportDescription* session_td,
                              RtpHeaderExtensions* session_extmaps,
+                             bool* session_rcvr_rtt,
                              SocketAddress* connection_addr,
                              SessionDescription* desc,
                              SdpParseError* error) {
@@ -1797,6 +1812,8 @@ bool ParseSessionDescription(absl::string_view message,
       session_extmaps->push_back(extmap);
     } else if (attr == kAttributeCryptex) {
       desc->set_cryptex(true);
+    } else if (attr == kAttributeRtcpXr) {
+      *session_rcvr_rtt |= HasRtcpXrRcvrRtt(*aline);
     }
   }
   return true;
@@ -2542,6 +2559,7 @@ bool ParseContent(absl::string_view message,
   SimulcastSdpSerializer deserializer;
   std::vector<RidDescription> rids;
   SimulcastDescription simulcast;
+  bool seen_rtcp_xr = false;
 
   // Loop until the next m line
   while (!IsLineType(message, kLineTypeMedia, *pos)) {
@@ -2711,19 +2729,12 @@ bool ParseContent(absl::string_view message,
       } else if (attr == kAttributeRtcpReducedSize) {
         media_desc->set_rtcp_reduced_size(true);
       } else if (attr == kAttributeRtcpXr) {
-        // RFC 3611: a=rtcp-xr:<format>[ <format>]... Consume the rcvr-rtt
-        // format (receiver reference time report); accept rcvr-rtt=all and
-        // rcvr-rtt=sender. Match whole space-separated tokens, not a
-        // substring, and require the '=' so partial matches are rejected.
-        absl::string_view xr_value;
-        if (GetValue(*line, kAttributeRtcpXr, &xr_value, error)) {
-          for (absl::string_view format :
-               split(xr_value, kSdpDelimiterSpaceChar)) {
-            if (absl::StartsWith(format, kRtcpXrFormatRcvrRttPrefix)) {
-              media_desc->set_receive_non_sender_rtt(true);
-              break;
-            }
-          }
+        // RFC 3611: media level rtcp-xr replaces the session level one.
+        if (!std::exchange(seen_rtcp_xr, true)) {
+          media_desc->set_receive_non_sender_rtt(false);
+        }
+        if (HasRtcpXrRcvrRtt(*line)) {
+          media_desc->set_receive_non_sender_rtt(true);
         }
       } else if (attr == kAttributeRtcpRemoteEstimate) {
         media_desc->set_remote_estimate(true);
@@ -2996,6 +3007,7 @@ std::unique_ptr<MediaContentDescription> ParseContentDescription(
     std::string* content_name,
     bool* bundle_only,
     int* msid_signaling,
+    bool session_rcvr_rtt,
     TransportDescription* transport,
     IceCandidateCollection& candidates,
     SdpParseError* error) {
@@ -3012,6 +3024,7 @@ std::unique_ptr<MediaContentDescription> ParseContentDescription(
   media_desc->set_extmap_allow_mixed_level(
       MediaContentDescription::AttributeLevel::kNone);
   media_desc->set_cryptex_level(MediaContentDescription::AttributeLevel::kNone);
+  media_desc->set_receive_non_sender_rtt(session_rcvr_rtt);
   if (!ParseContent(message, media_type, mline_index, protocol, payload_types,
                     pos, content_name, bundle_only, msid_signaling,
                     media_desc.get(), transport, candidates, error)) {
@@ -3057,6 +3070,7 @@ bool ParseMediaDescription(
     absl::string_view message,
     const TransportDescription& session_td,
     const RtpHeaderExtensions& session_extmaps,
+    bool session_rcvr_rtt,
     size_t* pos,
     const SocketAddress& session_connection_addr,
     SessionDescription* desc,
@@ -3127,13 +3141,13 @@ bool ParseMediaDescription(
     if (media_type == kSdpMediaTypeVideo) {
       content = ParseContentDescription(
           message, MediaType::VIDEO, mline_index, protocol, payload_types, pos,
-          &content_name, &bundle_only, &section_msid_signaling, &transport,
-          section_candidates, error);
+          &content_name, &bundle_only, &section_msid_signaling,
+          session_rcvr_rtt, &transport, section_candidates, error);
     } else if (media_type == kSdpMediaTypeAudio) {
       content = ParseContentDescription(
           message, MediaType::AUDIO, mline_index, protocol, payload_types, pos,
-          &content_name, &bundle_only, &section_msid_signaling, &transport,
-          section_candidates, error);
+          &content_name, &bundle_only, &section_msid_signaling,
+          session_rcvr_rtt, &transport, section_candidates, error);
     } else if (media_type == kSdpMediaTypeData && IsDtlsSctp(protocol)) {
       // The draft-03 format is:
       // m=application <port> DTLS/SCTP <sctp-port>...
@@ -3367,6 +3381,7 @@ std::unique_ptr<SessionDescriptionInterface> SdpDeserialize(
   std::string session_version;
   TransportDescription session_td("", "");
   RtpHeaderExtensions session_extmaps;
+  bool session_rcvr_rtt = false;
   SocketAddress session_connection_addr;
   auto desc = std::make_unique<SessionDescription>();
   size_t current_pos = 0;
@@ -3374,15 +3389,16 @@ std::unique_ptr<SessionDescriptionInterface> SdpDeserialize(
   // Session Description
   if (!ParseSessionDescription(message, &current_pos, &session_id,
                                &session_version, &session_td, &session_extmaps,
-                               &session_connection_addr, desc.get(), error)) {
+                               &session_rcvr_rtt, &session_connection_addr,
+                               desc.get(), error)) {
     return nullptr;
   }
 
   // Media Description
   std::vector<IceCandidateCollection> candidates;
-  if (!ParseMediaDescription(message, session_td, session_extmaps, &current_pos,
-                             session_connection_addr, desc.get(), candidates,
-                             error)) {
+  if (!ParseMediaDescription(
+          message, session_td, session_extmaps, session_rcvr_rtt, &current_pos,
+          session_connection_addr, desc.get(), candidates, error)) {
     return nullptr;
   }
 

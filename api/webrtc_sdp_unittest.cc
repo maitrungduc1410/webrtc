@@ -3435,6 +3435,30 @@ TEST_F(WebRtcSdpTest, DeserializeSerializeRtcpXrRcvrRtt) {
   EXPECT_THAT(reserialized, Not(HasSubstr("rrtr")));
 }
 
+TEST_F(WebRtcSdpTest, DeserializeSessionLevelRtcpXrRcvrRtt) {
+  const char kSdp[] =
+      "v=0\r\n"
+      "o=- 18446744069414584320 18446462598732840960 IN IP4 127.0.0.1\r\n"
+      "s=-\r\n"
+      "t=0 0\r\n"
+      "a=rtcp-xr:rcvr-rtt=all\r\n"
+      "m=audio 9 RTP/SAVPF 111\r\n"
+      "a=rtpmap:111 opus/48000/2\r\n"
+      "m=video 9 RTP/SAVPF 96\r\n"
+      "a=rtpmap:96 VP8/90000\r\n"
+      "a=rtcp-xr:stat-summary=loss\r\n";
+  std::unique_ptr<SessionDescriptionInterface> jdesc = SdpDeserialize(kSdp);
+  ASSERT_THAT(jdesc, NotNull());
+  const AudioContentDescription* acd =
+      GetFirstAudioContentDescription(jdesc->description());
+  ASSERT_THAT(acd, NotNull());
+  EXPECT_TRUE(acd->receive_non_sender_rtt());
+  const VideoContentDescription* vcd =
+      GetFirstVideoContentDescription(jdesc->description());
+  ASSERT_THAT(vcd, NotNull());
+  EXPECT_FALSE(vcd->receive_non_sender_rtt());
+}
+
 // The legacy non-standard a=rtcp-fb:<pt> rrtr stays a codec feedback param,
 // separate from the rcvr-rtt flag, and round-trips unchanged.
 TEST_F(WebRtcSdpTest, DeserializeSerializeLegacyRtcpFbRrtr) {
