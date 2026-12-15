@@ -502,8 +502,6 @@ class Call final : public webrtc::Call,
 
   bool is_started_ RTC_GUARDED_BY(network_thread_) = false;
 
-  std::optional<SentPacketInfo> last_sent_packet_
-      RTC_GUARDED_BY(network_thread_);
   // Encoder queues retired by asynchronous VideoStreamEncoder stops, owned
   // until they have drained.
   RetiredEncoderQueues retired_encoder_queues_;
@@ -1334,19 +1332,6 @@ void Call::OnUpdateSyncGroup(webrtc::AudioReceiveStreamInterface& stream,
 
 void Call::OnSentPacket(const SentPacketInfo& sent_packet) {
   RTC_DCHECK_RUN_ON(network_thread_);
-  // When bundling is in effect, multiple senders may be sharing the same
-  // transport. It means every |sent_packet| will be multiply notified from
-  // different channels, WebRtcVoiceMediaChannel or WebRtcVideoChannel. Record
-  // |last_sent_packet_| to deduplicate redundant notifications to downstream.
-  // (https://crbug.com/webrtc/13437): Pass all packets without a |packet_id| to
-  // downstream.
-  if (last_sent_packet_.has_value() && last_sent_packet_->packet_id != -1 &&
-      last_sent_packet_->packet_id == sent_packet.packet_id &&
-      last_sent_packet_->send_time_ms == sent_packet.send_time_ms) {
-    return;
-  }
-  last_sent_packet_ = sent_packet;
-
   Timestamp sent_time = env_.clock().CurrentTime();
   video_send_delay_stats_->OnSentPacket(sent_packet.packet_id, sent_time);
   transport_send_->OnSentPacket(sent_packet);

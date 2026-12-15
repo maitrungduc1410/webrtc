@@ -64,7 +64,6 @@
 #include "rtc_base/async_packet_socket.h"
 #include "rtc_base/containers/flat_set.h"
 #include "rtc_base/copy_on_write_buffer.h"
-#include "rtc_base/network/sent_packet.h"
 #include "rtc_base/network_route.h"
 #include "rtc_base/socket.h"
 #include "rtc_base/strings/string_builder.h"
@@ -203,9 +202,6 @@ class MediaSendChannelInterface {
   // SSRC must be the first SSRC of the media stream if the stream uses
   // multiple SSRCs.
   virtual bool RemoveSendStream(uint32_t ssrc) = 0;
-  // Called on the network thread after a transport has finished sending a
-  // packet.
-  virtual void OnPacketSent(const SentPacketInfo& sent_packet) = 0;
   // Called when the socket's ability to send has changed.
   virtual void OnReadyToSend(bool ready) = 0;
   // Called when the network route used for sending packets changed.

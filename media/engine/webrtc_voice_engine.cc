@@ -97,7 +97,6 @@
 #include "rtc_base/dscp.h"
 #include "rtc_base/experiments/struct_parameters_parser.h"
 #include "rtc_base/logging.h"
-#include "rtc_base/network/sent_packet.h"
 #include "rtc_base/network_route.h"
 #include "rtc_base/race_checker.h"
 #include "rtc_base/string_encode.h"
@@ -1847,17 +1846,6 @@ bool WebRtcVoiceSendChannel::InsertDtmf(std::optional<uint32_t> ssrc,
   RTC_DCHECK_NE(-1, dtmf_payload_freq_);
   return it->second->SendTelephoneEvent(*dtmf_payload_type_, dtmf_payload_freq_,
                                         event, duration);
-}
-
-void WebRtcVoiceSendChannel::OnPacketSent(const SentPacketInfo& sent_packet) {
-  RTC_DCHECK_RUN_ON(&network_thread_checker_);
-  // TODO(tommi): We shouldn't need to go through call_ to deliver this
-  // notification. We should already have direct access to
-  // video_send_delay_stats_ and transport_send_ptr_ via `stream_`.
-  // So we should be able to remove OnSentPacket from Call and handle this per
-  // channel instead. At the moment Call::OnSentPacket calls OnSentPacket for
-  // the video stats, which we should be able to skip.
-  call_->OnSentPacket(sent_packet);
 }
 
 void WebRtcVoiceSendChannel::OnNetworkRouteChanged(

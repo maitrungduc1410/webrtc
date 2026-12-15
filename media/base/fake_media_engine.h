@@ -81,7 +81,6 @@
 #include "rtc_base/checks.h"
 #include "rtc_base/containers/flat_set.h"
 #include "rtc_base/copy_on_write_buffer.h"
-#include "rtc_base/network/sent_packet.h"
 #include "rtc_base/network_route.h"
 #include "rtc_base/system/file_wrapper.h"
 #include "test/create_test_field_trials.h"
@@ -409,7 +408,6 @@ class RtpSendChannelHelper : public Base, public MediaChannelUtil {
     send_extensions_ = extensions;
     return true;
   }
-  void OnPacketSent(const SentPacketInfo& /* sent_packet */) override {}
   void OnReadyToSend(bool ready) override { ready_to_send_ = ready; }
   void OnNetworkRouteChanged(absl::string_view /* transport_name */,
                              const NetworkRoute& network_route) override {

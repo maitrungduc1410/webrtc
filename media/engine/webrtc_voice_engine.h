@@ -67,7 +67,6 @@
 #include "modules/sframe/sframe_decryption_config.h"
 #include "modules/sframe/sframe_encryption_config.h"
 #include "rtc_base/checks.h"
-#include "rtc_base/network/sent_packet.h"
 #include "rtc_base/network_route.h"
 #include "rtc_base/system/file_wrapper.h"
 #include "rtc_base/thread_annotations.h"
@@ -282,7 +281,6 @@ class WebRtcVoiceSendChannel final : public MediaChannelUtil,
                   int event,
                   int duration) override;
 
-  void OnPacketSent(const SentPacketInfo& sent_packet) override;
   void OnNetworkRouteChanged(absl::string_view transport_name,
                              const NetworkRoute& network_route) override;
   void OnReadyToSend(bool ready) override;

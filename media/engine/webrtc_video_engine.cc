@@ -1742,18 +1742,6 @@ WebRtcVideoSendChannel::GetStatsTask() {
   };
 }
 
-void WebRtcVideoSendChannel::OnPacketSent(const SentPacketInfo& sent_packet) {
-  RTC_DCHECK_RUN_ON(&network_thread_checker_);
-  // TODO(tommi): We shouldn't need to go through call_ to deliver this
-  // notification. We should already have direct access to
-  // video_send_delay_stats_ and transport_send_ptr_ via `stream_`.
-  // So we should be able to remove OnSentPacket from Call and handle this per
-  // channel instead. At the moment Call::OnSentPacket calls OnSentPacket for
-  // the video stats, for all sent packets, including audio, which causes
-  // unnecessary lookups.
-  call_->OnSentPacket(sent_packet);
-}
-
 void WebRtcVideoSendChannel::OnReadyToSend(bool ready) {
   RTC_DCHECK_RUN_ON(&network_thread_checker_);
   RTC_LOG(LS_VERBOSE) << "OnReadyToSend: " << (ready ? "Ready." : "Not ready.");
