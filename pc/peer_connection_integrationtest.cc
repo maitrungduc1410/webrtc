@@ -6483,6 +6483,145 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
   EXPECT_EQ(signaled_inbound[0]->ssrc, 0u);
 }
 
+// Verifies that when a remote endpoint offers an audio or video m-section as
+// a=inactive while retaining a=ssrc lines, subsequent routine renegotiation by
+// the local peer does not decode or play media sent on those SSRCs.
+TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
+       InactiveRemoteOfferWithSsrcDoesNotPlayOrDecodeMedia) {
+  ASSERT_TRUE(CreatePeerConnectionWrappers());
+  ConnectFakeSignaling();
+  caller()->AddAudioTrack();
+  caller()->AddAudioTrack();
+  caller()->AddVideoTrack();
+
+  uint32_t injected_audio_ssrc = 0;
+  uint32_t injected_video_ssrc = 0;
+  caller()->SetGeneratedSdpMunger(
+      [&](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        ASSERT_THAT(sdp->description()->contents(), SizeIs(3));
+        const auto& audio_streams =
+            sdp->description()->contents()[1].media_description()->streams();
+        const auto& video_streams =
+            sdp->description()->contents()[2].media_description()->streams();
+        if (!audio_streams.empty() && audio_streams[0].has_ssrcs()) {
+          injected_audio_ssrc = audio_streams[0].first_ssrc();
+        }
+        if (!video_streams.empty() && video_streams[0].has_ssrcs()) {
+          injected_video_ssrc = video_streams[0].first_ssrc();
+        }
+      });
+
+  // Make the callee see m-sections 1 and 2 as a=inactive (with a=ssrc kept).
+  callee()->SetReceivedSdpMunger(
+      [](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        auto& contents = sdp->description()->contents();
+        ASSERT_THAT(contents, SizeIs(3));
+        contents[1].media_description()->set_direction(
+            RtpTransceiverDirection::kInactive);
+        contents[2].media_description()->set_direction(
+            RtpTransceiverDirection::kInactive);
+      });
+
+  // Make the caller see the callee's answers for m-sections 1 and 2 as
+  // a=recvonly so the caller actively transmits audio and video RTP on those
+  // SSRCs over DTLS-SRTP.
+  caller()->SetReceivedSdpMunger(
+      [](std::unique_ptr<SessionDescriptionInterface>& sdp) {
+        auto& contents = sdp->description()->contents();
+        ASSERT_THAT(contents, SizeIs(3));
+        contents[1].media_description()->set_direction(
+            RtpTransceiverDirection::kRecvOnly);
+        contents[2].media_description()->set_direction(
+            RtpTransceiverDirection::kRecvOnly);
+      });
+
+  caller()->CreateAndSetAndSignalOffer();
+  ASSERT_TRUE(WaitUntil([&] { return SignalingStateStable(); }));
+  ASSERT_TRUE(WaitUntil([&] { return DtlsConnected(); }));
+  ASSERT_NE(injected_audio_ssrc, 0u);
+  ASSERT_NE(injected_video_ssrc, 0u);
+
+  auto callee_transceivers = callee()->pc()->GetTransceivers();
+  ASSERT_THAT(callee_transceivers, SizeIs(3));
+  EXPECT_EQ(callee_transceivers[1]->current_direction(),
+            RtpTransceiverDirection::kInactive);
+  EXPECT_EQ(callee_transceivers[2]->current_direction(),
+            RtpTransceiverDirection::kInactive);
+  EXPECT_EQ(callee_transceivers[1]->direction(),
+            RtpTransceiverDirection::kRecvOnly);
+  EXPECT_EQ(callee_transceivers[2]->direction(),
+            RtpTransceiverDirection::kRecvOnly);
+
+  auto control_transformer =
+      make_ref_counted<CountingPassThroughFrameTransformer>();
+  auto inactive_audio_transformer =
+      make_ref_counted<CountingPassThroughFrameTransformer>();
+  auto inactive_video_transformer =
+      make_ref_counted<CountingPassThroughFrameTransformer>();
+  callee_transceivers[0]->receiver()->SetFrameTransformer(control_transformer);
+  callee_transceivers[1]->receiver()->SetFrameTransformer(
+      inactive_audio_transformer);
+  callee_transceivers[1]->receiver()->track()->set_enabled(false);
+  callee_transceivers[2]->receiver()->SetFrameTransformer(
+      inactive_video_transformer);
+
+  // Trigger a routine local re-offer by the callee (which advertises recvonly
+  // on transceivers 1 and 2) answered with a=inactive (with SSRCs kept) by the
+  // remote side.
+  callee()->CreateAndSetAndSignalOffer();
+  ASSERT_TRUE(WaitUntil([&] { return SignalingStateStable(); }));
+
+  // Wait until the caller has sent plenty of RTP packets on the injected SSRCs
+  // and the control track is flowing on the callee.
+  EXPECT_TRUE(WaitUntil(
+      [&] {
+        scoped_refptr<const RTCStatsReport> caller_report =
+            caller()->NewGetStats();
+        if (!caller_report) {
+          return false;
+        }
+        bool audio_sent = false;
+        bool video_sent = false;
+        for (const auto* outbound :
+             caller_report->GetStatsOfType<RTCOutboundRtpStreamStats>()) {
+          if (outbound->ssrc == injected_audio_ssrc &&
+              outbound->packets_sent.value_or(0) > 20) {
+            audio_sent = true;
+          }
+          if (outbound->ssrc == injected_video_ssrc &&
+              outbound->packets_sent.value_or(0) > 20) {
+            video_sent = true;
+          }
+        }
+        return audio_sent && video_sent;
+      },
+      {.timeout = kDefaultTimeout}));
+
+  MediaExpectations control_expectations;
+  control_expectations.CalleeExpectsSomeAudio(/*expected_min_frames=*/10);
+  ASSERT_TRUE(ExpectNewFrames(control_expectations));
+  EXPECT_GT(control_transformer->transformed_frames(), 0);
+
+  EXPECT_EQ(callee_transceivers[1]->current_direction(),
+            RtpTransceiverDirection::kInactive);
+  EXPECT_EQ(callee_transceivers[2]->current_direction(),
+            RtpTransceiverDirection::kInactive);
+  EXPECT_EQ(inactive_video_transformer->transformed_frames(), 0);
+
+  scoped_refptr<const RTCStatsReport> callee_report = callee()->NewGetStats();
+  ASSERT_NE(callee_report, nullptr);
+  for (const auto* inbound :
+       callee_report->GetStatsOfType<RTCInboundRtpStreamStats>()) {
+    if (inbound->ssrc == injected_audio_ssrc) {
+      EXPECT_EQ(inbound->total_samples_received.value_or(0), 0u);
+      EXPECT_EQ(inbound->total_audio_energy.value_or(0.0), 0.0);
+    }
+    if (inbound->ssrc == injected_video_ssrc) {
+      EXPECT_EQ(inbound->frames_decoded.value_or(0), 0u);
+    }
+  }
+}
+
 }  // namespace
 
 }  // namespace webrtc

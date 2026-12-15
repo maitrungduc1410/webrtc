@@ -585,8 +585,9 @@ void BaseChannel::DisableMedia_n() {
 
 void BaseChannel::UpdateMediaSendRecvState_n() {
   RTC_DCHECK_DISALLOW_THREAD_BLOCKING_CALLS();
-  bool receive =
-      enabled() && RtpTransceiverDirectionHasRecv(local_content_direction());
+  bool receive = enabled() &&
+                 RtpTransceiverDirectionHasRecv(local_content_direction()) &&
+                 RtpTransceiverDirectionHasSend(remote_content_direction());
   media_receive_channel()->SetReceive(receive);
 
   bool send = IsReadyToSendMedia_n();

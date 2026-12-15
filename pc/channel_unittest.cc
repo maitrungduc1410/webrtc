@@ -910,7 +910,7 @@ class ChannelTest : public ::testing::Test {
         channel1_->SetLocalContent(&local_media_content1_, SdpType::kOffer)
             .ok());
     if (verify_playout_) {
-      EXPECT_TRUE(media_receive_channel1_impl()->playout());
+      EXPECT_FALSE(media_receive_channel1_impl()->playout());
     }
     EXPECT_FALSE(media_send_channel1_impl()->sending());
     EXPECT_TRUE(
@@ -929,7 +929,7 @@ class ChannelTest : public ::testing::Test {
     EXPECT_FALSE(media_send_channel2_impl()->sending());
     ConnectFakeTransports();
     if (verify_playout_) {
-      EXPECT_TRUE(media_receive_channel1_impl()->playout());
+      EXPECT_FALSE(media_receive_channel1_impl()->playout());
     }
     EXPECT_FALSE(media_send_channel1_impl()->sending());
     if (verify_playout_) {
@@ -982,7 +982,8 @@ class ChannelTest : public ::testing::Test {
     ConnectFakeTransports();
 
     if (verify_playout_) {
-      EXPECT_TRUE(media_receive_channel1_impl()->playout());
+      EXPECT_FALSE(
+          media_receive_channel1_impl()->playout());  // remote InActive
     }
     EXPECT_FALSE(media_send_channel1_impl()->sending());  // remote InActive
     if (verify_playout_) {
@@ -997,7 +998,8 @@ class ChannelTest : public ::testing::Test {
         channel1_->SetRemoteContent(&content2, SdpType::kPrAnswer).ok());
 
     if (verify_playout_) {
-      EXPECT_TRUE(media_receive_channel1_impl()->playout());
+      EXPECT_FALSE(
+          media_receive_channel1_impl()->playout());  // remote RecvOnly
     }
     EXPECT_TRUE(media_send_channel1_impl()->sending());
     if (verify_playout_) {
@@ -1028,6 +1030,7 @@ class ChannelTest : public ::testing::Test {
     content2.set_direction(RtpTransceiverDirection::kRecvOnly);
     EXPECT_TRUE(channel1_->SetRemoteContent(&content2, SdpType::kAnswer).ok());
     if (verify_playout_) {
+      EXPECT_FALSE(media_receive_channel1_impl()->playout());
       EXPECT_FALSE(media_receive_channel2_impl()->playout());
     }
     EXPECT_TRUE(media_send_channel1_impl()->sending());
@@ -1039,6 +1042,7 @@ class ChannelTest : public ::testing::Test {
     EXPECT_TRUE(channel2_->SetLocalContent(&content2, SdpType::kAnswer).ok());
     EXPECT_TRUE(channel1_->SetRemoteContent(&content2, SdpType::kAnswer).ok());
     if (verify_playout_) {
+      EXPECT_TRUE(media_receive_channel1_impl()->playout());
       EXPECT_TRUE(media_receive_channel2_impl()->playout());
     }
     EXPECT_TRUE(media_send_channel1_impl()->sending());
@@ -1050,7 +1054,7 @@ class ChannelTest : public ::testing::Test {
     EXPECT_FALSE(IsSrtpActive(channel1_));
     EXPECT_TRUE(SendInitiate());
     if (verify_playout_) {
-      EXPECT_TRUE(media_receive_channel1_impl()->playout());
+      EXPECT_FALSE(media_receive_channel1_impl()->playout());
     }
     EXPECT_FALSE(media_send_channel1_impl()->sending());
     EXPECT_TRUE(SendAccept());
@@ -1058,6 +1062,7 @@ class ChannelTest : public ::testing::Test {
     EXPECT_TRUE(media_send_channel1_impl()->sending());
     EXPECT_EQ(1U, media_send_channel1_impl()->send_codecs().size());
     if (verify_playout_) {
+      EXPECT_TRUE(media_receive_channel1_impl()->playout());
       EXPECT_TRUE(media_receive_channel2_impl()->playout());
     }
     EXPECT_TRUE(media_send_channel2_impl()->sending());
