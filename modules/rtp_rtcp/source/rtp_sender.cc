@@ -282,13 +282,14 @@ std::span<const RtpExtensionSize> RTPSender::AudioExtensionSizes() {
 }
 
 void RTPSender::SetExtmapAllowMixed(bool extmap_allow_mixed) {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
   rtp_header_extension_map_.SetExtmapAllowMixed(extmap_allow_mixed);
 }
 
 bool RTPSender::RegisterRtpHeaderExtension(absl::string_view uri,
                                            RtpHeaderExtensionId id) {
-  RTC_DCHECK_RUN_ON(&worker_checker_);
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
   bool registered = rtp_header_extension_map_.RegisterByUri(id, uri);
   supports_bwe_extension_ = HasBweExtension(rtp_header_extension_map_);
@@ -297,7 +298,7 @@ bool RTPSender::RegisterRtpHeaderExtension(absl::string_view uri,
 }
 
 void RTPSender::DeregisterRtpHeaderExtension(absl::string_view uri) {
-  RTC_DCHECK_RUN_ON(&worker_checker_);
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
   rtp_header_extension_map_.Deregister(uri);
   supports_bwe_extension_ = HasBweExtension(rtp_header_extension_map_);
@@ -305,6 +306,7 @@ void RTPSender::DeregisterRtpHeaderExtension(absl::string_view uri) {
 }
 
 void RTPSender::SetMaxRtpPacketSize(size_t max_packet_size) {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   RTC_DCHECK_GE(max_packet_size, 100);
   RTC_DCHECK_LE(max_packet_size, IP_PACKET_SIZE);
   MutexLock lock(&send_mutex_);
@@ -312,11 +314,13 @@ void RTPSender::SetMaxRtpPacketSize(size_t max_packet_size) {
 }
 
 size_t RTPSender::MaxRtpPacketSize() const {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
   return max_packet_size_;
 }
 
 int32_t RTPSender::ReSendPacket(uint16_t packet_id) {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   int32_t packet_size = 0;
   const bool rtx = (RtxStatus() & kRtxRetransmitted) > 0;
 
@@ -366,6 +370,7 @@ int32_t RTPSender::ReSendPacket(uint16_t packet_id) {
 
 void RTPSender::OnReceivedAckOnSsrc(
     int64_t /* extended_highest_sequence_number */) {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
   bool update_required = !ssrc_has_acked_;
   ssrc_has_acked_ = true;
@@ -376,6 +381,7 @@ void RTPSender::OnReceivedAckOnSsrc(
 
 void RTPSender::OnReceivedAckOnRtxSsrc(
     int64_t /* extended_highest_sequence_number */) {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
   bool update_required = !rtx_ssrc_has_acked_;
   rtx_ssrc_has_acked_ = true;
@@ -387,6 +393,7 @@ void RTPSender::OnReceivedAckOnRtxSsrc(
 void RTPSender::OnReceivedNack(
     const std::vector<uint16_t>& nack_sequence_numbers,
     int64_t avg_rtt) {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   packet_history_->SetRtt(TimeDelta::Millis(5 + avg_rtt));
   for (uint16_t seq_no : nack_sequence_numbers) {
     const int32_t bytes_sent = ReSendPacket(seq_no);
@@ -400,13 +407,13 @@ void RTPSender::OnReceivedNack(
 }
 
 bool RTPSender::SupportsPadding() const {
-  RTC_DCHECK_RUN_ON(&worker_checker_);
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   // Only `sending_media_` requires `send_mutex_`, so check it last.
   return supports_bwe_extension_ && SendingMedia();
 }
 
 bool RTPSender::SupportsRtxPayloadPadding() const {
-  RTC_DCHECK_RUN_ON(&worker_checker_);
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   // Only `sending_media_` requires `send_mutex_`, so check it last.
   return supports_bwe_extension_ && (rtx_ & kRtxRedundantPayloads) &&
          SendingMedia();
@@ -416,7 +423,7 @@ std::vector<std::unique_ptr<RtpPacketToSend>> RTPSender::GeneratePadding(
     size_t target_size_bytes,
     bool media_has_been_sent,
     bool can_send_padding_on_media_ssrc) {
-  RTC_DCHECK_RUN_ON(&worker_checker_);
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   // This method does not actually send packets, it just generates
   // them and returns them to the caller, which puts them in the pacer queue.
 
@@ -515,6 +522,7 @@ std::unique_ptr<RtpPacketToSend> RTPSender::BuildPaddingPacket(
 
 void RTPSender::EnqueuePackets(
     std::vector<std::unique_ptr<RtpPacketToSend>> packets) {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   RTC_DCHECK(!packets.empty());
   Timestamp now = clock_->CurrentTime();
   for (auto& packet : packets) {
@@ -530,17 +538,20 @@ void RTPSender::EnqueuePackets(
 }
 
 size_t RTPSender::FecOrPaddingPacketMaxRtpHeaderLength() const {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
   return max_padding_fec_packet_header_;
 }
 
 size_t RTPSender::ExpectedPerPacketOverhead() const {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
   return max_media_packet_header_;
 }
 
 std::unique_ptr<RtpPacketToSend> RTPSender::AllocatePacket(
     std::span<const uint32_t> csrcs) {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
   UpdateMaxNumCsrcs(csrcs.size());
   return BuildMediaPacket(csrcs);
@@ -563,6 +574,7 @@ std::unique_ptr<RtpPacketToSend> RTPSender::BuildMediaPacket(
 }
 
 size_t RTPSender::RtxPacketOverhead() const {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
   if (rtx_ == kRtxOff) {
     return 0;
@@ -596,11 +608,13 @@ size_t RTPSender::RtxPacketOverhead() const {
 }
 
 void RTPSender::SetSendingMediaStatus(bool enabled) {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
   sending_media_ = enabled;
 }
 
 bool RTPSender::SendingMedia() const {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
   return sending_media_;
 }
@@ -715,6 +729,7 @@ std::unique_ptr<RtpPacketToSend> RTPSender::BuildRtxPacket(
 }
 
 RtpState RTPSender::GetRtpState() const {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
 
   RtpState state;
@@ -724,6 +739,7 @@ RtpState RTPSender::GetRtpState() const {
 }
 
 RtpState RTPSender::GetRtxRtpState() const {
+  RTC_DCHECK_RUN_ON(&network_thread_checker_);
   MutexLock lock(&send_mutex_);
 
   RtpState state;

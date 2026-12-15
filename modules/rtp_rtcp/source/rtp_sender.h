@@ -44,25 +44,19 @@ class RtpPacketToSend;
 constexpr size_t kMaxPaddingLength = 255;
 
 // Threading model:
-// `RTPSender` is used from two kinds of threads:
-// * The worker thread. This is where the object is configured and, when used
-//   via `Call`, where it is constructed, where the pacer runs and where RTCP
-//   feedback is handled. State that is only used on this sequence, i.e.
-//   whether a header extension usable for bandwidth estimation has been
-//   registered, is guarded by `worker_checker_`.
-//   Methods that access that state must be called on the worker thread.
-//   `worker_checker_` is detached at construction and binds to the sequence of
-//   the first call to such a method, so the object may be constructed on a
-//   different thread.
-// * Media threads, such as encoder and frame transformer queues, which call
-//   methods needed for packetization, e.g. `AllocatePacket()`,
-//   `MaxRtpPacketSize()`, `TimestampOffset()`, `RtxPacketOverhead()`,
-//   `FecOrPaddingPacketMaxRtpHeaderLength()` and `EnqueuePackets()`. Note that
-//   these threads do not necessarily form a single sequence.
-// State that is accessed from both kinds of threads is guarded by
-// `send_mutex_`. State that is set at construction and doesn't change
-// afterwards, such as the timestamp offset, the MID and the RTX
-// configuration, is const and can be read from any thread.
+// `RTPSender` is used on the network thread. This is where the object is
+// configured, where packets are allocated for packetization and enqueued, where
+// the pacer runs and where RTCP feedback is handled. This applies both when
+// used via `Call` and with the VoIP API.
+// `network_thread_checker_` is detached at construction and binds to the
+// sequence of the first call to a method that checks it, so the object may be
+// constructed on a different thread.
+// TODO: bugs.webrtc.org/42223727 - State that is guarded by `send_mutex_` is
+// only accessed on the network thread. Remove the mutex once downstream users
+// have been verified to follow this threading model.
+// State that is set at construction and doesn't change afterwards, such as the
+// timestamp offset, the MID and the RTX configuration, is const and can be read
+// from any thread.
 class RTPSender {
  public:
   RTPSender(const Environment& env,
@@ -202,7 +196,7 @@ class RTPSender {
   RtpPacketHistory* const packet_history_;
   RtpPacketSender* const paced_sender_;
 
-  RTC_NO_UNIQUE_ADDRESS SequenceChecker worker_checker_;
+  RTC_NO_UNIQUE_ADDRESS SequenceChecker network_thread_checker_;
   mutable Mutex send_mutex_;
 
   bool sending_media_ RTC_GUARDED_BY(send_mutex_);
@@ -231,7 +225,7 @@ class RTPSender {
   // Declared after `rtx_payload_type_map_`, since its initial value depends on
   // the mapping.
   const int rtx_;
-  bool supports_bwe_extension_ RTC_GUARDED_BY(worker_checker_);
+  bool supports_bwe_extension_ RTC_GUARDED_BY(network_thread_checker_);
 
   RateLimiter* const retransmission_rate_limiter_;
 };

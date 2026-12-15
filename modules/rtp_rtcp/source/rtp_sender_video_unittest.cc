@@ -231,16 +231,13 @@ class RtpSenderVideoTest : public ::testing::Test {
              .local_media_ssrc = kSsrc,
              .rtx_send_ssrc = kRtxSsrc,
              .rtp_state = {{.sequence_number = kSeqNum, .start_timestamp = 0}},
-             .rid = "myrid"})),
-        send_queue_(time_controller_.GetTaskQueueFactory()->CreateTaskQueue(
-            "send_queue",
-            TaskQueueFactory::Priority::kNormal)) {}
+             .rid = "myrid"})) {}
 
-  // Transformed frames are sent on `send_queue_` unless the test sets
-  // `options.send_queue`.
+  // Transformed frames are sent on the main thread, where `rtp_module_` is
+  // created and used, unless the test sets `options.send_queue`.
   TestRtpSenderVideo Create(TestRtpSenderOptions options = {}) {
     if (options.send_queue == nullptr) {
-      options.send_queue = send_queue_.get();
+      options.send_queue = time_controller_.GetMainThread();
     }
     return TestRtpSenderVideo(env_, rtp_module_->RtpSender(), options);
   }
@@ -250,7 +247,6 @@ class RtpSenderVideoTest : public ::testing::Test {
   const Environment env_;
   LoopbackTransportTest transport_;
   const std::unique_ptr<ModuleRtpRtcpImpl2> rtp_module_;
-  const std::unique_ptr<TaskQueueBase, TaskQueueDeleter> send_queue_;
 };
 
 TEST_F(RtpSenderVideoTest, KeyFrameHasCVO) {
@@ -2307,9 +2303,8 @@ TEST_F(RtpSenderVideoTest, OnTransformedFrameSendsVideo) {
 }
 
 TEST_F(RtpSenderVideoTest, OnTransformedFrameSendsVideoOnSendQueue) {
-  std::unique_ptr<TaskQueueBase, TaskQueueDeleter> send_queue =
-      time_controller_.GetTaskQueueFactory()->CreateTaskQueue(
-          "send_queue", TaskQueueFactory::Priority::kNormal);
+  // The send queue is the sequence that `rtp_module_` is used on.
+  TaskQueueBase* const send_queue = time_controller_.GetMainThread();
   std::unique_ptr<TaskQueueBase, TaskQueueDeleter> transformer_queue =
       time_controller_.GetTaskQueueFactory()->CreateTaskQueue(
           "transformer_queue", TaskQueueFactory::Priority::kNormal);
@@ -2318,8 +2313,8 @@ TEST_F(RtpSenderVideoTest, OnTransformedFrameSendsVideoOnSendQueue) {
   scoped_refptr<TransformedFrameCallback> callback;
   EXPECT_CALL(*mock_frame_transformer, RegisterTransformedFrameSinkCallback)
       .WillOnce(SaveArg<0>(&callback));
-  TestRtpSenderVideo rtp_sender_video = Create(
-      {.transformer = mock_frame_transformer, .send_queue = send_queue.get()});
+  TestRtpSenderVideo rtp_sender_video =
+      Create({.transformer = mock_frame_transformer, .send_queue = send_queue});
   ASSERT_TRUE(callback);
 
   // Complete the transform on another queue, like an asynchronous transformer.

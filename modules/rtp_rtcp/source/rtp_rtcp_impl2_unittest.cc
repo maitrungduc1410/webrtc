@@ -28,7 +28,6 @@
 #include "api/rtp_headers.h"
 #include "api/rtp_parameters.h"
 #include "api/task_queue/task_queue_base.h"
-#include "api/task_queue/task_queue_factory.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
 #include "api/video/video_codec_type.h"
@@ -108,15 +107,13 @@ class RtcpRttStatsTestImpl : public RtcpRttStats {
 
 class SendTransport : public Transport {
  public:
-  SendTransport(TimeDelta delay, TaskQueueFactory& task_queue_factory)
+  explicit SendTransport(TimeDelta delay)
       : receiver_(nullptr),
         delay_(delay),
         rtp_packets_sent_(0),
         rtcp_packets_sent_(0),
         last_packet_(&header_extensions_),
-        rtcp_packets_(task_queue_factory.CreateTaskQueue(
-            "transport",
-            TaskQueueFactory::Priority::kNormal)) {}
+        rtcp_queue_(TaskQueueBase::Current()) {}
 
   ~SendTransport() override = default;
 
@@ -139,7 +136,7 @@ class SendTransport : public Transport {
     } else {
       ModuleRtpRtcpImpl2* receiver = receiver_;
       std::vector<uint8_t> packet(data.begin(), data.end());
-      rtcp_packets_->PostDelayedTask(
+      rtcp_queue_->PostDelayedTask(
           [receiver, packet = std::move(packet)] {
             receiver->IncomingRtcpPacket(packet);
           },
@@ -159,7 +156,9 @@ class SendTransport : public Transport {
   std::vector<uint16_t> last_nack_list_;
   RtpHeaderExtensionMap header_extensions_;
   RtpPacketReceived last_packet_;
-  std::unique_ptr<TaskQueueBase, TaskQueueDeleter> rtcp_packets_;
+  // RTCP is delivered on the sequence that the modules are created and used
+  // on, as on the network thread in production.
+  TaskQueueBase* const rtcp_queue_;
 };
 
 class RtpRtcpModule : public RtcpPacketTypeCounterObserver,
@@ -178,7 +177,7 @@ class RtpRtcpModule : public RtcpPacketTypeCounterObserver,
       : env_(env),
         is_sender_(is_sender),
         receive_statistics_(ReceiveStatistics::Create(&env.clock())),
-        transport_(kOneWayNetworkDelay, env_.task_queue_factory()) {
+        transport_(kOneWayNetworkDelay) {
     CreateModuleImpl();
   }
 
