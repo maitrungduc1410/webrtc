@@ -390,12 +390,7 @@ std::vector<RtpStreamSender> CreateRtpStreamSenders(
       video_config.fec_overhead_bytes = fec_generator->MaxPacketOverhead();
     }
     video_config.frame_transformer = frame_transformer;
-    if (!video_config.field_trials->IsDisabled(
-            "WebRTC-Video-FrameTransformer-SendQueue")) {
-      video_config.send_queue = network_queue;
-    } else {
-      video_config.task_queue_factory = &env.task_queue_factory();
-    }
+    video_config.send_queue = network_queue;
     video_config.raw_packetization = rtp_config.raw_payload;
 
     auto sender_video = std::make_unique<RTPSenderVideo>(video_config);

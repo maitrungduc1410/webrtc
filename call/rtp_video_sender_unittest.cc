@@ -1617,44 +1617,6 @@ TEST(RtpVideoSenderTest, SendsTransformedFramesOnTransportQueue) {
       .WillOnce([&] { callback = nullptr; });
 }
 
-TEST(RtpVideoSenderTest,
-     SendQueueKillSwitchSendsTransformedFramesOnSeparateQueue) {
-  auto transformer = make_ref_counted<NiceMock<MockFrameTransformer>>();
-  scoped_refptr<TransformedFrameCallback> callback;
-  EXPECT_CALL(*transformer, RegisterTransformedFrameSinkCallback(_, kSsrc1))
-      .WillOnce(SaveArg<0>(&callback));
-  std::unique_ptr<TransformableFrameInterface> transformed_frame;
-  EXPECT_CALL(*transformer, Transform)
-      .WillOnce([&](std::unique_ptr<TransformableFrameInterface> frame) {
-        transformed_frame = std::move(frame);
-      });
-
-  RtpVideoSenderTestFixture test(
-      {kSsrc1}, {}, kPayloadType, {}, /*frame_count_observer=*/nullptr,
-      transformer, "WebRTC-Video-FrameTransformer-SendQueue/Disabled/");
-  ASSERT_THAT(callback, NotNull());
-  test.SetSending(true);
-  EXPECT_CALL(test.transport(), SendRtp).WillOnce(Return(true));
-
-  TaskQueueBase* send_queue = nullptr;
-  EncodedImage encoded_image;
-  encoded_image.set_frame_type(VideoFrameType::kVideoFrameKey);
-  encoded_image.SetEncodedData(
-      make_ref_counted<QueueRecordingEncodedImageBuffer>(&send_queue));
-  EXPECT_EQ(test.router()->OnEncodedImage(encoded_image, nullptr).error,
-            EncodedImageCallback::Result::OK);
-  ASSERT_THAT(transformed_frame, NotNull());
-  EXPECT_THAT(send_queue, IsNull());
-
-  callback->OnTransformedFrame(std::move(transformed_frame));
-  test.AdvanceTime(TimeDelta::Millis(33));
-  EXPECT_THAT(send_queue, NotNull());
-  EXPECT_NE(send_queue, test.network_queue());
-
-  EXPECT_CALL(*transformer, UnregisterTransformedFrameSinkCallback(kSsrc1))
-      .WillOnce([&] { callback = nullptr; });
-}
-
 TEST(RtpVideoSenderTest, ReportsZeroBitratesBeforeFirstBitrateUpdate) {
   RtpVideoSenderTestFixture test({kSsrc1}, {}, kPayloadType, {});
   EXPECT_EQ(test.router()->GetPayloadBitrateBps(), 0u);
