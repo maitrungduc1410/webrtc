@@ -63,10 +63,9 @@ class PeerConnectionDataChannelOpenTest
         background_thread_(std::make_unique<Thread>(&vss_)) {
     RTC_CHECK(background_thread_->Start());
     // Delay is set to 50ms so we get a 100ms RTT.
-    background_thread_->BlockingCall([this] {
-      vss_.set_delay_mean(/*delay_mean=*/50);
-      vss_.UpdateDelayDistribution();
-    });
+    vss_.set_delay_mean(/*delay_mean=*/50);
+    background_thread_->BlockingCall(
+        [this] { vss_.UpdateDelayDistribution(); });
   }
 
   scoped_refptr<PeerConnectionTestWrapper> CreatePc(

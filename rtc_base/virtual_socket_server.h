@@ -229,9 +229,6 @@ class VirtualSocket : public Socket {
 // interface can create as many addresses as you want.  All of the sockets
 // created by this network will be able to communicate with one another, unless
 // they are bound to addresses from incompatible families.
-//
-// The network configuration and state belong to the thread that runs the
-// server (see SetMessageQueue()). Configure the network on that thread.
 class VirtualSocketServer : public SocketServer {
  public:
   VirtualSocketServer();
@@ -250,39 +247,40 @@ class VirtualSocketServer : public SocketServer {
 
   // Limits the network bandwidth (maximum bytes per second).  Zero means that
   // all sends occur instantly.  Defaults to 0.
-  void set_bandwidth(uint32_t bandwidth);
+  void set_bandwidth(uint32_t bandwidth) RTC_LOCKS_EXCLUDED(mutex_);
 
   // Limits the amount of data which can be in flight on the network without
   // packet loss (on a per sender basis).  Defaults to 64 KB.
-  void set_network_capacity(uint32_t capacity);
+  void set_network_capacity(uint32_t capacity) RTC_LOCKS_EXCLUDED(mutex_);
 
   // The amount of data which can be buffered by tcp on the sender's side
-  uint32_t send_buffer_capacity() const;
-  void set_send_buffer_capacity(uint32_t capacity);
+  uint32_t send_buffer_capacity() const RTC_LOCKS_EXCLUDED(mutex_);
+  void set_send_buffer_capacity(uint32_t capacity) RTC_LOCKS_EXCLUDED(mutex_);
 
   // The amount of data which can be buffered by tcp on the receiver's side
-  uint32_t recv_buffer_capacity() const;
-  void set_recv_buffer_capacity(uint32_t capacity);
+  uint32_t recv_buffer_capacity() const RTC_LOCKS_EXCLUDED(mutex_);
+  void set_recv_buffer_capacity(uint32_t capacity) RTC_LOCKS_EXCLUDED(mutex_);
 
   // Controls the (transit) delay for packets sent in the network.  This does
   // not inclue the time required to sit in the send queue.  Both of these
   // values are measured in milliseconds.  Defaults to no delay.
-  void set_delay_mean(uint32_t delay_mean);
-  void set_delay_stddev(uint32_t delay_stddev);
-  void set_delay_samples(uint32_t delay_samples);
+  void set_delay_mean(uint32_t delay_mean) RTC_LOCKS_EXCLUDED(mutex_);
+  void set_delay_stddev(uint32_t delay_stddev) RTC_LOCKS_EXCLUDED(mutex_);
+  void set_delay_samples(uint32_t delay_samples) RTC_LOCKS_EXCLUDED(mutex_);
 
   // If the (transit) delay parameters are modified, this method should be
-  // called to recompute the new distribution.
-  void UpdateDelayDistribution();
+  // called to recompute the new distribution. Must be called on the thread
+  // that runs this server.
+  void UpdateDelayDistribution() RTC_LOCKS_EXCLUDED(mutex_);
 
   // Controls the (uniform) probability that any sent packet is dropped.  This
   // is separate from calculations to drop based on queue size.
-  void set_drop_probability(double drop_prob);
+  void set_drop_probability(double drop_prob) RTC_LOCKS_EXCLUDED(mutex_);
 
   // Controls the maximum UDP payload for the networks simulated
   // by this server. Any UDP payload sent that is larger than this will
   // be dropped.
-  void set_max_udp_payload(size_t payload_size);
+  void set_max_udp_payload(size_t payload_size) RTC_LOCKS_EXCLUDED(mutex_);
 
   // If `blocked` is true, subsequent attempts to send will result in -1 being
   // returned, with the socket error set to EWOULDBLOCK.
@@ -292,7 +290,7 @@ class VirtualSocketServer : public SocketServer {
   //
   // This can be used to simulate the send buffer on a network interface being
   // full, and test functionality related to EWOULDBLOCK/SignalWriteEvent.
-  void SetSendingBlocked(bool blocked);
+  void SetSendingBlocked(bool blocked) RTC_LOCKS_EXCLUDED(mutex_);
 
   // SocketFactory:
   VirtualSocket* CreateSocket(int family, int type) override;
@@ -303,6 +301,7 @@ class VirtualSocketServer : public SocketServer {
   void WakeUp() override;
   bool CanCreateSockets() const override { return true; }
 
+  // Must be called on the thread that runs this server.
   void SetDelayOnAddress(const SocketAddress& address, int delay_ms);
 
   // Used by TurnPortTest and TcpPortTest (for example), to mimic a case where
@@ -337,7 +336,7 @@ class VirtualSocketServer : public SocketServer {
 
   // Number of packets that clients have attempted to send through this virtual
   // socket server. Intended to be used for test assertions.
-  uint32_t sent_packets() const;
+  uint32_t sent_packets() const RTC_LOCKS_EXCLUDED(mutex_);
 
   // Assign IP and Port if application's address is unspecified. Also apply
   // `alternative_address_mapping_`.
@@ -376,13 +375,13 @@ class VirtualSocketServer : public SocketServer {
               const SocketAddress& remote_addr);
 
   // Moves as much data as possible from the sender's buffer to the network
-  void SendTcp(VirtualSocket* socket);
+  void SendTcp(VirtualSocket* socket) RTC_LOCKS_EXCLUDED(mutex_);
 
   // Like above, but lookup sender by address.
-  void SendTcp(const SocketAddress& addr);
+  void SendTcp(const SocketAddress& addr) RTC_LOCKS_EXCLUDED(mutex_);
 
   // Computes the number of milliseconds required to send a packet of this size.
-  uint32_t SendDelay(uint32_t size);
+  uint32_t SendDelay(uint32_t size) RTC_LOCKS_EXCLUDED(mutex_);
 
   // Sending was previously blocked, but now isn't.
   void SubscribeReadyToSend(void* tag, absl::AnyInvocable<void()> callback) {
@@ -466,28 +465,30 @@ class VirtualSocketServer : public SocketServer {
   IPAddress default_source_address_v4_;
   IPAddress default_source_address_v6_;
 
-  uint32_t bandwidth_ RTC_GUARDED_BY(msg_queue_);
-  uint32_t network_capacity_ RTC_GUARDED_BY(msg_queue_);
-  uint32_t send_buffer_capacity_ RTC_GUARDED_BY(msg_queue_);
-  uint32_t recv_buffer_capacity_ RTC_GUARDED_BY(msg_queue_);
-  uint32_t delay_mean_ RTC_GUARDED_BY(msg_queue_);
-  uint32_t delay_stddev_ RTC_GUARDED_BY(msg_queue_);
-  uint32_t delay_samples_ RTC_GUARDED_BY(msg_queue_);
+  mutable Mutex mutex_;
+
+  uint32_t bandwidth_ RTC_GUARDED_BY(mutex_);
+  uint32_t network_capacity_ RTC_GUARDED_BY(mutex_);
+  uint32_t send_buffer_capacity_ RTC_GUARDED_BY(mutex_);
+  uint32_t recv_buffer_capacity_ RTC_GUARDED_BY(mutex_);
+  uint32_t delay_mean_ RTC_GUARDED_BY(mutex_);
+  uint32_t delay_stddev_ RTC_GUARDED_BY(mutex_);
+  uint32_t delay_samples_ RTC_GUARDED_BY(mutex_);
 
   // Used for testing.
-  uint32_t sent_packets_ RTC_GUARDED_BY(msg_queue_) = 0;
+  uint32_t sent_packets_ RTC_GUARDED_BY(mutex_) = 0;
 
   std::map<IPAddress, int> delay_by_ip_ RTC_GUARDED_BY(msg_queue_);
   std::map<IPAddress, IPAddress> alternative_address_mapping_;
   std::unique_ptr<Function> delay_dist_ RTC_GUARDED_BY(msg_queue_);
 
-  double drop_prob_ RTC_GUARDED_BY(msg_queue_);
+  double drop_prob_ RTC_GUARDED_BY(mutex_);
   // The largest UDP payload permitted on this virtual socket server.
   // The default is the max size of IPv4 fragmented UDP packet payload:
   // 65535 bytes - 8 bytes UDP header - 20 bytes IP header.
-  size_t max_udp_payload_ RTC_GUARDED_BY(msg_queue_) = 65507;
+  size_t max_udp_payload_ RTC_GUARDED_BY(mutex_) = 65507;
 
-  bool sending_blocked_ RTC_GUARDED_BY(msg_queue_) = false;
+  bool sending_blocked_ RTC_GUARDED_BY(mutex_) = false;
   CallbackList<> ready_to_send_callbacks_;
 };
 

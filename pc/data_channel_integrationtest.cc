@@ -50,6 +50,7 @@
 #include "rtc_base/strings/string_builder.h"
 #include "rtc_base/task_queue_for_test.h"
 #include "rtc_base/thread.h"
+#include "rtc_base/virtual_socket_server.h"
 #include "test/gmock.h"
 #include "test/gtest.h"
 #include "test/run_loop.h"
@@ -154,7 +155,7 @@ TEST_P(DataChannelIntegrationTest, DataChannelWhileDisconnected) {
                 Eq(data1)),
       IsRtcOk());
   // Cause a network outage
-  SetNetworkDropProbability(1.0);
+  virtual_socket_server()->set_drop_probability(1.0);
   EXPECT_THAT(
       WaitUntil([&] { return caller()->standardized_ice_connection_state(); },
                 Eq(PeerConnectionInterface::kIceConnectionDisconnected),
@@ -163,7 +164,7 @@ TEST_P(DataChannelIntegrationTest, DataChannelWhileDisconnected) {
   std::string data2 = "hello second";
   caller()->data_channel()->Send(DataBuffer(data2));
   // Remove the network outage. The connection should reestablish.
-  SetNetworkDropProbability(0.0);
+  virtual_socket_server()->set_drop_probability(0.0);
   EXPECT_THAT(
       WaitUntil([&] { return callee()->data_observer()->last_message(); },
                 Eq(data2)),
@@ -188,7 +189,7 @@ TEST_P(DataChannelIntegrationTest, DataChannelWhileDisconnectedIceRestart) {
                 Eq(data1)),
       IsRtcOk());
   // Cause a network outage
-  SetNetworkDropProbability(1.0);
+  virtual_socket_server()->set_drop_probability(1.0);
   ASSERT_THAT(
       WaitUntil([&] { return caller()->standardized_ice_connection_state(); },
                 Eq(PeerConnectionInterface::kIceConnectionDisconnected),
@@ -203,7 +204,7 @@ TEST_P(DataChannelIntegrationTest, DataChannelWhileDisconnectedIceRestart) {
   caller()->CreateAndSetAndSignalOffer();
   ASSERT_TRUE(WaitUntil([&] { return SignalingStateStable(); }));
   // Remove the network outage. The connection should reestablish.
-  SetNetworkDropProbability(0.0);
+  virtual_socket_server()->set_drop_probability(0.0);
   EXPECT_THAT(
       WaitUntil([&] { return callee()->data_observer()->last_message(); },
                 Eq(data2)),
@@ -501,7 +502,7 @@ TEST_P(DataChannelIntegrationTest,
   EXPECT_TRUE(WaitUntil([&] { return caller()->data_observer()->IsOpen(); }));
   EXPECT_TRUE(WaitUntil([&] { return callee()->data_observer()->IsOpen(); }));
 
-  SetNetworkMaxUdpPayload(kLowestSafePayloadSizeLimit);
+  virtual_socket_server()->set_max_udp_payload(kLowestSafePayloadSizeLimit);
   for (int message_size = 1140; message_size < 1240; message_size += 1) {
     std::string data(message_size, 'a');
     caller()->data_channel()->Send(DataBuffer(data));
@@ -544,7 +545,7 @@ TEST_P(DataChannelIntegrationTest, EndToEndCallWithSctpDataChannelHarmfulMtu) {
     GTEST_SKIP() << "DTLS1.3 fragments packets larger than MTU";
   }
 
-  SetNetworkMaxUdpPayload(kLowestSafePayloadSizeLimit - 1);
+  virtual_socket_server()->set_max_udp_payload(kLowestSafePayloadSizeLimit - 1);
   // Probe for an undelivered or slowly delivered message. The exact
   // size limit seems to be dependent on the message history, so make the
   // code easily able to find the current value.
@@ -1103,9 +1104,9 @@ TEST_P(DataChannelIntegrationTest, ClosingConnectionStopsPacketFlow) {
   // Close PeerConnections.
   ClosePeerConnections();
   // Pump messages for a second, and ensure no new packets end up sent.
-  uint32_t sent_packets_a = NetworkSentPackets();
+  uint32_t sent_packets_a = virtual_socket_server()->sent_packets();
   run_loop().RunFor(TimeDelta::Seconds(1));
-  uint32_t sent_packets_b = NetworkSentPackets();
+  uint32_t sent_packets_b = virtual_socket_server()->sent_packets();
   EXPECT_EQ(sent_packets_a, sent_packets_b);
 }
 
@@ -1287,7 +1288,7 @@ TEST_P(DataChannelIntegrationTest, QueuedPacketsGetDeliveredInReliableMode) {
           Eq(1u)),
       IsRtcOk());
   // Cause a temporary network outage
-  SetNetworkDropProbability(1.0);
+  virtual_socket_server()->set_drop_probability(1.0);
   for (int i = 1; i <= 10; i++) {
     caller()->data_channel()->Send(DataBuffer("Sent while blocked"));
   }
@@ -1298,7 +1299,7 @@ TEST_P(DataChannelIntegrationTest, QueuedPacketsGetDeliveredInReliableMode) {
           Eq(1u)),
       IsRtcOk());
   // Reverse outage
-  SetNetworkDropProbability(0.0);
+  virtual_socket_server()->set_drop_probability(0.0);
   // All packets should be delivered.
   EXPECT_THAT(
       WaitUntil(
@@ -1324,7 +1325,7 @@ TEST_P(DataChannelIntegrationTest, QueuedPacketsGetDroppedInUnreliableMode) {
           Eq(1u)),
       IsRtcOk());
   // Cause a temporary network outage
-  SetNetworkDropProbability(1.0);
+  virtual_socket_server()->set_drop_probability(1.0);
   // Send a few packets. Note that all get dropped only when all packets
   // fit into the receiver receive window/congestion window, so that they
   // actually get sent.
@@ -1336,7 +1337,7 @@ TEST_P(DataChannelIntegrationTest, QueuedPacketsGetDroppedInUnreliableMode) {
   run_loop().RunFor(TimeDelta::Millis(10));
   EXPECT_EQ(1u, callee()->data_observer()->received_message_count());
   // Reverse the network outage.
-  SetNetworkDropProbability(0.0);
+  virtual_socket_server()->set_drop_probability(0.0);
   // Send a new packet, and wait for it to be delivered.
   caller()->data_channel()->Send(DataBuffer("After block"));
   EXPECT_THAT(
@@ -1370,7 +1371,7 @@ TEST_P(DataChannelIntegrationTest,
           Eq(1u)),
       IsRtcOk());
   // Cause a temporary network outage
-  SetNetworkDropProbability(1.0);
+  virtual_socket_server()->set_drop_probability(1.0);
   for (int i = 1; i <= 200; i++) {
     caller()->data_channel()->Send(DataBuffer("Sent while blocked"));
   }
@@ -1380,7 +1381,7 @@ TEST_P(DataChannelIntegrationTest,
   run_loop().RunFor(TimeDelta::Millis(10));
   EXPECT_EQ(1u, callee()->data_observer()->received_message_count());
   // Reverse the network outage.
-  SetNetworkDropProbability(0.0);
+  virtual_socket_server()->set_drop_probability(0.0);
   // Send a new packet, and wait for it to be delivered.
   caller()->data_channel()->Send(DataBuffer("After block"));
   EXPECT_THAT(
@@ -1415,7 +1416,7 @@ TEST_P(DataChannelIntegrationTest,
           Eq(1u)),
       IsRtcOk());
   // Cause a temporary network outage
-  SetNetworkDropProbability(1.0);
+  virtual_socket_server()->set_drop_probability(1.0);
   // Fill the SCTP socket buffer until queued data starts to build.
   constexpr size_t kBufferedDataInSctpSocket = 2'000'000;
   size_t packet_counter = 0;
@@ -1436,7 +1437,7 @@ TEST_P(DataChannelIntegrationTest,
   run_loop().RunFor(TimeDelta::Millis(10));
   EXPECT_EQ(1u, callee()->data_observer()->received_message_count());
   // Reverse the network outage.
-  SetNetworkDropProbability(0.0);
+  virtual_socket_server()->set_drop_probability(0.0);
   // Send a new packet, and wait for it to be delivered.
   caller()->data_channel()->Send(DataBuffer("After block"));
   EXPECT_THAT(

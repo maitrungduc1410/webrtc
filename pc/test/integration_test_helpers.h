@@ -1006,12 +1006,9 @@ class PeerConnectionIntegrationTestBase : public ::testing::Test {
 
   void SetSignalIceCandidates(bool signal);
 
-  // Configure and query the virtual network. The network thread owns the
-  // virtual network, so these run there.
+  // Sets the transit delay of the virtual network. The network thread owns the
+  // virtual network, so the delay is updated there.
   void SetNetworkDelay(uint32_t mean_ms, uint32_t stddev_ms = 0);
-  void SetNetworkDropProbability(double drop_probability);
-  void SetNetworkMaxUdpPayload(size_t payload_size);
-  uint32_t NetworkSentPackets();
 
   // Messages may get lost on the unreliable DataChannel, so we send multiple
   // times to avoid test flakiness.
@@ -1020,6 +1017,8 @@ class PeerConnectionIntegrationTestBase : public ::testing::Test {
                               int retries);
 
   Thread* network_thread() { return network_thread_.get(); }
+
+  VirtualSocketServer* virtual_socket_server() { return ss_.get(); }
 
   PeerConnectionIntegrationWrapper* caller() { return caller_.get(); }
 
