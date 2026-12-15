@@ -20,8 +20,9 @@
 #include "api/rtc_error.h"
 #include "api/scoped_refptr.h"
 #include "api/sequence_checker.h"
+#include "api/sframe/sframe_media_decryptor_interface.h"
 #include "api/sframe/sframe_types.h"
-#include "modules/sframe/sframe_media_decryptor_interface.h"
+#include "modules/sframe/sframe_media_decryptor_internal.h"
 #include "rtc_base/system/no_unique_address.h"
 #include "rtc_base/thread_annotations.h"
 
@@ -31,7 +32,7 @@ class Context;
 
 namespace webrtc {
 
-class SframeDecryptor : public SframeMediaDecryptorInterface {
+class SframeDecryptor : public SframeMediaDecryptorInternal {
  public:
   // Creates a new SframeDecryptor. This factory method never fails.
   static absl_nonnull scoped_refptr<SframeDecryptor> Create(
@@ -39,7 +40,7 @@ class SframeDecryptor : public SframeMediaDecryptorInterface {
 
   ~SframeDecryptor() override;
 
-  // SframeMediaDecryptorInterface implementation.
+  // SframeMediaDecryptorInternal implementation.
   RTCError AddDecryptionKey(uint64_t key_id,
                             std::span<const uint8_t> key_material) override;
   RTCError RemoveDecryptionKey(uint64_t key_id) override;
@@ -47,7 +48,7 @@ class SframeDecryptor : public SframeMediaDecryptorInterface {
                               std::span<const uint8_t> additional_data,
                               std::span<uint8_t> frame) override;
 
-  size_t GetMaxPlaintextByteSize(size_t encrypted_frame_size) override;
+  size_t GetMaxPlaintextByteSize(size_t encrypted_frame_size) const override;
 
  protected:
   explicit SframeDecryptor(SframeCipherSuite cipher_suite);

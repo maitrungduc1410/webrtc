@@ -13,8 +13,8 @@
 
 #include "absl/base/nullability.h"
 #include "api/scoped_refptr.h"
+#include "api/sframe/sframe_media_decryptor_interface.h"
 #include "modules/sframe/sframe_decrypt_error_reporter.h"
-#include "modules/sframe/sframe_media_decryptor_interface.h"
 
 namespace webrtc {
 

@@ -19,9 +19,9 @@
 
 #include "api/rtc_error.h"
 #include "api/scoped_refptr.h"
+#include "api/sframe/sframe_media_decryptor_interface.h"
 #include "api/sframe/sframe_types.h"
 #include "modules/sframe/sframe_decryptor.h"
-#include "modules/sframe/sframe_media_decryptor_interface.h"
 #include "rtc_base/event.h"
 #include "rtc_base/task_queue_for_test.h"
 #include "test/gmock.h"

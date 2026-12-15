@@ -32,6 +32,12 @@ enum class SframeCipherSuite {
   kAes256CtrHmacSha512_32,
 };
 
+enum class SframeDecryptErrorType {
+  kAuthentication,  // Authentication tag validation failed.
+  kKeyId,           // Unknown key identifier in the Sframe header.
+  kSyntax,          // Payload does not follow the Sframe format.
+};
+
 // Invoked with the result of an Sframe key update.
 using SframeKeyUpdateCallback = absl::AnyInvocable<void(RTCError) &&>;
 

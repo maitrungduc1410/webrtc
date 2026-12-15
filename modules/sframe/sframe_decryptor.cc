@@ -19,9 +19,9 @@
 #include "api/rtc_error.h"
 #include "api/scoped_refptr.h"
 #include "api/sequence_checker.h"
+#include "api/sframe/sframe_media_decryptor_interface.h"
 #include "api/sframe/sframe_types.h"
 #include "modules/sframe/sframe_context_factory.h"
-#include "modules/sframe/sframe_media_decryptor_interface.h"
 #include "third_party/sframe/src/include/sframe/result.h"
 #include "third_party/sframe/src/include/sframe/sframe.h"
 
@@ -101,7 +101,8 @@ SframeDecryptResult SframeDecryptor::Decrypt(
   return ToSframeDecryptFailure(result.error());
 }
 
-size_t SframeDecryptor::GetMaxPlaintextByteSize(size_t encrypted_frame_size) {
+size_t SframeDecryptor::GetMaxPlaintextByteSize(
+    size_t encrypted_frame_size) const {
   // Decryption strips the Sframe header and authentication tag, so the
   // plaintext is never larger than the ciphertext.
   return encrypted_frame_size;

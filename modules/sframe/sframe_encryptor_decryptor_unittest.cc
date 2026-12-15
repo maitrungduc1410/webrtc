@@ -17,11 +17,10 @@
 
 #include "api/rtc_error.h"
 #include "api/scoped_refptr.h"
-#include "api/sframe/sframe_decryptor_interface.h"
+#include "api/sframe/sframe_media_decryptor_interface.h"
 #include "api/sframe/sframe_types.h"
 #include "modules/sframe/sframe_decryptor.h"
 #include "modules/sframe/sframe_encryptor.h"
-#include "modules/sframe/sframe_media_decryptor_interface.h"
 #include "test/gtest.h"
 
 namespace webrtc {

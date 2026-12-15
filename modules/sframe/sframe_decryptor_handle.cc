@@ -22,7 +22,7 @@
 #include "api/sframe/sframe_types.h"
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/task_queue/task_queue_base.h"
-#include "modules/sframe/sframe_media_decryptor_interface.h"
+#include "modules/sframe/sframe_media_decryptor_internal.h"
 #include "rtc_base/buffer.h"
 #include "rtc_base/checks.h"
 
@@ -31,7 +31,7 @@ namespace webrtc {
 scoped_refptr<SframeDecryptorHandle> SframeDecryptorHandle::Create(
     TaskQueueBase& callback_queue,
     TaskQueueBase& decryptor_queue,
-    absl_nonnull scoped_refptr<SframeMediaDecryptorInterface> decryptor) {
+    absl_nonnull scoped_refptr<SframeMediaDecryptorInternal> decryptor) {
   return make_ref_counted<SframeDecryptorHandle>(
       callback_queue, decryptor_queue, std::move(decryptor));
 }
@@ -39,7 +39,7 @@ scoped_refptr<SframeDecryptorHandle> SframeDecryptorHandle::Create(
 SframeDecryptorHandle::SframeDecryptorHandle(
     TaskQueueBase& callback_queue,
     TaskQueueBase& decryptor_queue,
-    absl_nonnull scoped_refptr<SframeMediaDecryptorInterface> decryptor)
+    absl_nonnull scoped_refptr<SframeMediaDecryptorInternal> decryptor)
     : callback_queue_(callback_queue),
       decryptor_queue_(decryptor_queue),
       callback_safety_(
@@ -62,7 +62,7 @@ void SframeDecryptorHandle::AddDecryptionKey(
   // copy, which is wiped when the update is destroyed.
   ZeroOnFreeBuffer<uint8_t> key(key_material.data(), key_material.size());
   PostKeyUpdate(
-      [key_id, key = std::move(key)](SframeMediaDecryptorInterface& decryptor) {
+      [key_id, key = std::move(key)](SframeMediaDecryptorInternal& decryptor) {
         return decryptor.AddDecryptionKey(key_id, key);
       },
       std::move(callback));
@@ -72,7 +72,7 @@ void SframeDecryptorHandle::RemoveDecryptionKey(
     uint64_t key_id,
     absl_nonnull SframeKeyUpdateCallback callback) {
   PostKeyUpdate(
-      [key_id](SframeMediaDecryptorInterface& decryptor) {
+      [key_id](SframeMediaDecryptorInternal& decryptor) {
         return decryptor.RemoveDecryptionKey(key_id);
       },
       std::move(callback));

@@ -17,12 +17,12 @@
 
 #include "absl/base/nullability.h"
 #include "api/scoped_refptr.h"
+#include "api/sframe/sframe_media_decryptor_interface.h"
 #include "api/video/video_codec_type.h"
 #include "modules/rtp_rtcp/source/frame_object.h"
 #include "modules/rtp_rtcp/source/rtp_packet_received.h"
 #include "modules/sframe/sframe_decrypt_error_reporter.h"
 #include "modules/sframe/sframe_decryption_config.h"
-#include "modules/sframe/sframe_media_decryptor_interface.h"
 
 namespace webrtc {
 

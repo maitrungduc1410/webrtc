@@ -1924,7 +1924,6 @@ rtc_library("rtp_receiver") {
     "../modules/sframe:sframe_decryption_config",
     "../modules/sframe:sframe_decryptor",
     "../modules/sframe:sframe_decryptor_handle",
-    "../modules/sframe:sframe_media_decryptor_interface",
     "../rtc_base:checks",
     "../rtc_base:logging",
     "../rtc_base:macromagic",

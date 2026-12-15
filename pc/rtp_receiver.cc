@@ -41,7 +41,6 @@
 #include "modules/sframe/sframe_decryption_config.h"
 #include "modules/sframe/sframe_decryptor.h"
 #include "modules/sframe/sframe_decryptor_handle.h"
-#include "modules/sframe/sframe_media_decryptor_interface.h"
 #include "pc/media_stream.h"
 #include "pc/media_stream_proxy.h"
 #include "rtc_base/checks.h"
@@ -272,7 +271,7 @@ RtpReceiverBase::CreateSframeDecryptorOrError(
     return error;
   }
 
-  scoped_refptr<SframeMediaDecryptorInterface> decryptor =
+  scoped_refptr<SframeDecryptor> decryptor =
       SframeDecryptor::Create(cipher_suite);
   scoped_refptr<SframeDecryptErrorReporter> error_reporter =
       SframeDecryptErrorReporter::Create(std::move(error_callback));

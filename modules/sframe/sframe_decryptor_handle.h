@@ -22,7 +22,7 @@
 #include "api/sframe/sframe_types.h"
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/task_queue/task_queue_base.h"
-#include "modules/sframe/sframe_media_decryptor_interface.h"
+#include "modules/sframe/sframe_media_decryptor_internal.h"
 
 namespace webrtc {
 
@@ -35,7 +35,7 @@ class SframeDecryptorHandle : public SframeDecryptorInterface {
   static absl_nonnull scoped_refptr<SframeDecryptorHandle> Create(
       TaskQueueBase& callback_queue,
       TaskQueueBase& decryptor_queue,
-      absl_nonnull scoped_refptr<SframeMediaDecryptorInterface> decryptor);
+      absl_nonnull scoped_refptr<SframeMediaDecryptorInternal> decryptor);
 
   // Must be destroyed on `callback_queue`. Key updates that are still pending
   // are applied, but their callbacks are dropped.
@@ -53,11 +53,11 @@ class SframeDecryptorHandle : public SframeDecryptorInterface {
   SframeDecryptorHandle(
       TaskQueueBase& callback_queue,
       TaskQueueBase& decryptor_queue,
-      absl_nonnull scoped_refptr<SframeMediaDecryptorInterface> decryptor);
+      absl_nonnull scoped_refptr<SframeMediaDecryptorInternal> decryptor);
 
  private:
   using KeyUpdate =
-      absl::AnyInvocable<RTCError(SframeMediaDecryptorInterface&) &&>;
+      absl::AnyInvocable<RTCError(SframeMediaDecryptorInternal&) &&>;
 
   // Runs `update` on `decryptor_queue_`, then `callback` on `callback_queue_`.
   void PostKeyUpdate(KeyUpdate update, SframeKeyUpdateCallback callback);
@@ -69,7 +69,7 @@ class SframeDecryptorHandle : public SframeDecryptorInterface {
   const absl_nonnull scoped_refptr<PendingTaskSafetyFlag> callback_safety_;
 
   // Used only on `decryptor_queue_`.
-  const absl_nonnull scoped_refptr<SframeMediaDecryptorInterface> decryptor_;
+  const absl_nonnull scoped_refptr<SframeMediaDecryptorInternal> decryptor_;
 };
 
 }  // namespace webrtc

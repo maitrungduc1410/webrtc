@@ -8,8 +8,8 @@
  *  be found in the AUTHORS file in the root of the source tree.
  */
 
-#ifndef MODULES_SFRAME_SFRAME_MEDIA_DECRYPTOR_INTERFACE_H_
-#define MODULES_SFRAME_SFRAME_MEDIA_DECRYPTOR_INTERFACE_H_
+#ifndef API_SFRAME_SFRAME_MEDIA_DECRYPTOR_INTERFACE_H_
+#define API_SFRAME_SFRAME_MEDIA_DECRYPTOR_INTERFACE_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -18,8 +18,7 @@
 #include <variant>
 
 #include "api/ref_count.h"
-#include "api/rtc_error.h"
-#include "api/sframe/sframe_decryptor_interface.h"
+#include "api/sframe/sframe_types.h"
 
 namespace webrtc {
 
@@ -52,14 +51,11 @@ struct SframeDecryptFailure {
 using SframeDecryptResult =
     std::variant<SframeDecryptSuccess, SframeDecryptFailure>;
 
-// Internal media pipeline interface for Sframe decryption.
+// Decrypts the media of an RTP receiver with Sframe. The receiver only
+// decrypts, on a single sequence; keys are managed by whoever created the
+// decryptor.
 class SframeMediaDecryptorInterface : public RefCountInterface {
  public:
-  virtual RTCError AddDecryptionKey(uint64_t key_id,
-                                    std::span<const uint8_t> key_material) = 0;
-
-  virtual RTCError RemoveDecryptionKey(uint64_t key_id) = 0;
-
   // Decrypts `encrypted_frame` into `frame`, authenticating it against
   // `additional_data`. The key id is read from the Sframe header, so the
   // matching decryption key must have been added beforehand. This is pure
@@ -68,7 +64,7 @@ class SframeMediaDecryptorInterface : public RefCountInterface {
                                       std::span<const uint8_t> additional_data,
                                       std::span<uint8_t> frame) = 0;
 
-  virtual size_t GetMaxPlaintextByteSize(size_t encrypted_frame_size) = 0;
+  virtual size_t GetMaxPlaintextByteSize(size_t encrypted_frame_size) const = 0;
 
  protected:
   ~SframeMediaDecryptorInterface() override = default;
@@ -76,4 +72,4 @@ class SframeMediaDecryptorInterface : public RefCountInterface {
 
 }  // namespace webrtc
 
-#endif  // MODULES_SFRAME_SFRAME_MEDIA_DECRYPTOR_INTERFACE_H_
+#endif  // API_SFRAME_SFRAME_MEDIA_DECRYPTOR_INTERFACE_H_

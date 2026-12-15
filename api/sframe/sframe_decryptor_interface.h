@@ -24,12 +24,6 @@
 
 namespace webrtc {
 
-enum class SframeDecryptErrorType {
-  kAuthentication,  // Authentication tag validation failed.
-  kKeyId,           // Unknown key identifier in the Sframe header.
-  kSyntax,          // Payload does not follow the Sframe format.
-};
-
 // The error reported when Sframe decryption fails,
 // aligned with SFrameTransformErrorEvent:
 // https://w3c.github.io/webrtc-encoded-transform/#dom-sframetransformerrorrevent

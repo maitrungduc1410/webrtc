@@ -17,7 +17,7 @@ group("sframe") {
     ":sframe_decryptor_handle",
     ":sframe_encryption_config",
     ":sframe_encryptor",
-    ":sframe_media_decryptor_interface",
+    ":sframe_media_decryptor_internal",
     ":sframe_media_encryptor_internal",
     ":synchronized_sframe_encryptor",
   ]
@@ -78,8 +78,8 @@ rtc_source_set("sframe_decryption_config") {
   sources = [ "sframe_decryption_config.h" ]
   deps = [
     ":sframe_decrypt_error_reporter",
-    ":sframe_media_decryptor_interface",
     "../../api:scoped_refptr",
+    "../../api:sframe_media_decryptor_interface",
     "//third_party/abseil-cpp/absl/base:nullability",
   ]
 }
@@ -122,13 +122,12 @@ rtc_library("synchronized_sframe_encryptor") {
   ]
 }
 
-rtc_library("sframe_media_decryptor_interface") {
-  visibility = [ "*" ]
-  sources = [ "sframe_media_decryptor_interface.h" ]
+rtc_library("sframe_media_decryptor_internal") {
+  visibility = [ ":*" ]
+  sources = [ "sframe_media_decryptor_internal.h" ]
   deps = [
-    "../../api:ref_count",
     "../../api:rtc_error",
-    "../../api:sframe_decryptor_interface",
+    "../../api:sframe_media_decryptor_interface",
   ]
 }
 
@@ -140,12 +139,13 @@ rtc_library("sframe_decryptor") {
   ]
   deps = [
     ":sframe_context_factory",
-    ":sframe_media_decryptor_interface",
+    ":sframe_media_decryptor_internal",
     "../../api:make_ref_counted",
     "../../api:rtc_error",
     "../../api:scoped_refptr",
     "../../api:sequence_checker",
     "../../api:sframe_decryptor_interface",
+    "../../api:sframe_media_decryptor_interface",
     "../../api:sframe_types",
     "../../rtc_base:checks",
     "../../rtc_base:macromagic",
@@ -162,7 +162,7 @@ rtc_library("sframe_decryptor_handle") {
     "sframe_decryptor_handle.h",
   ]
   deps = [
-    ":sframe_media_decryptor_interface",
+    ":sframe_media_decryptor_internal",
     "../../api:make_ref_counted",
     "../../api:rtc_error",
     "../../api:scoped_refptr",
@@ -204,8 +204,9 @@ if (rtc_include_tests) {
     testonly = true
     sources = [ "mock_sframe_media_decryptor.h" ]
     deps = [
-      ":sframe_media_decryptor_interface",
+      ":sframe_media_decryptor_internal",
       "../../api:rtc_error",
+      "../../api:sframe_media_decryptor_interface",
       "../../test:test_support",
     ]
   }
@@ -270,10 +271,9 @@ if (rtc_include_tests) {
     deps = [
       ":sframe_decryptor",
       ":sframe_encryptor",
-      ":sframe_media_decryptor_interface",
       "../../api:rtc_error",
       "../../api:scoped_refptr",
-      "../../api:sframe_decryptor_interface",
+      "../../api:sframe_media_decryptor_interface",
       "../../api:sframe_types",
       "../../test:test_support",
     ]
@@ -283,10 +283,10 @@ if (rtc_include_tests) {
     sources = [ "synchronized_sframe_encryptor_unittest.cc" ]
     deps = [
       ":sframe_decryptor",
-      ":sframe_media_decryptor_interface",
       ":synchronized_sframe_encryptor",
       "../../api:rtc_error",
       "../../api:scoped_refptr",
+      "../../api:sframe_media_decryptor_interface",
       "../../api:sframe_types",
       "../../rtc_base:rtc_event",
       "../../rtc_base:task_queue_for_test",

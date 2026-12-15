@@ -293,6 +293,15 @@ rtc_library("sframe_media_encryptor_interface") {
   ]
 }
 
+rtc_library("sframe_media_decryptor_interface") {
+  visibility = [ "*" ]
+  sources = [ "sframe/sframe_media_decryptor_interface.h" ]
+  deps = [
+    ":ref_count",
+    ":sframe_types",
+  ]
+}
+
 rtc_library("sframe_decryptor_interface") {
   visibility = [ "*" ]
   sources = [ "sframe/sframe_decryptor_interface.h" ]
