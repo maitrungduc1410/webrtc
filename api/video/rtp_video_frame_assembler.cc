@@ -249,10 +249,13 @@ bool RtpVideoFrameAssembler::Impl::ParseDependenciesDescriptorExtension(
 
   if (!rtp_packet.GetExtension<RtpDependencyDescriptorExtension>(
           video_structure_.get(), &dependency_descriptor)) {
-    // Descriptor is either malformed, or the template referenced is not in
-    // the `video_structure_` currently being held.
+    // Before the first `video_structure_` is received, packets without an
+    // attached structure cannot be parsed. Otherwise, the descriptor is either
+    // malformed or references a template not in `video_structure_`.
     // TODO(bugs.webrtc.org/10342): Improve packet reordering behavior.
-    RTC_LOG(LS_WARNING) << "ssrc: " << rtp_packet.Ssrc()
+    const LoggingSeverity severity =
+        video_structure_ != nullptr ? LS_WARNING : LS_VERBOSE;
+    RTC_LOG_V(severity) << "ssrc: " << rtp_packet.Ssrc()
                         << " Failed to parse dependency descriptor.";
     return false;
   }
