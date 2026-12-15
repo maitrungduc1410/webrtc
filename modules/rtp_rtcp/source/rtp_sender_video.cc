@@ -35,7 +35,6 @@
 #include "api/scoped_refptr.h"
 #include "api/sframe/sframe_media_encryptor_interface.h"
 #include "api/sframe/sframe_types.h"
-#include "api/task_queue/task_queue_factory.h"
 #include "api/transport/rtp/corruption_detection_message.h"
 #include "api/transport/rtp/dependency_descriptor.h"
 #include "api/units/data_rate.h"
@@ -178,22 +177,13 @@ bool PacketWillLikelyBeRequestedForRestransmissionIfLost(
 scoped_refptr<RTPSenderVideoFrameTransformerDelegate>
 CreateFrameTransformerDelegate(RTPVideoFrameSenderInterface* sender,
                                const RTPSenderVideo::Config& config) {
-  RTC_DCHECK(config.send_queue == nullptr ||
-             config.task_queue_factory == nullptr);
   if (config.frame_transformer == nullptr) {
     return nullptr;
   }
-  if (config.send_queue != nullptr) {
-    return make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
-        sender, config.frame_transformer, config.rtp_sender->SSRC(),
-        config.rtp_sender->Rid(), config.send_queue);
-  }
-  // TODO: bugs.webrtc.org/42223727 - Remove once downstream users set
-  // `send_queue`.
+  RTC_DCHECK(config.send_queue != nullptr);
   return make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       sender, config.frame_transformer, config.rtp_sender->SSRC(),
-      config.rtp_sender->Rid(), config.task_queue_factory,
-      TaskQueueFactory::Priority::kVideo);
+      config.rtp_sender->Rid(), config.send_queue);
 }
 
 }  // namespace

@@ -199,9 +199,6 @@ class TestRtpSenderVideo : public RTPSenderVideo {
           config.rtp_sender = rtp_sender;
           config.field_trials = &env.field_trials();
           config.send_queue = options.send_queue;
-          config.task_queue_factory = options.send_queue != nullptr
-                                          ? nullptr
-                                          : &env.task_queue_factory();
           config.raw_packetization = options.raw_packetization;
           config.frame_transformer = std::move(options.transformer);
           config.frame_encryptor = options.frame_encryptor;
@@ -234,9 +231,17 @@ class RtpSenderVideoTest : public ::testing::Test {
              .local_media_ssrc = kSsrc,
              .rtx_send_ssrc = kRtxSsrc,
              .rtp_state = {{.sequence_number = kSeqNum, .start_timestamp = 0}},
-             .rid = "myrid"})) {}
+             .rid = "myrid"})),
+        send_queue_(time_controller_.GetTaskQueueFactory()->CreateTaskQueue(
+            "send_queue",
+            TaskQueueFactory::Priority::kNormal)) {}
 
+  // Transformed frames are sent on `send_queue_` unless the test sets
+  // `options.send_queue`.
   TestRtpSenderVideo Create(TestRtpSenderOptions options = {}) {
+    if (options.send_queue == nullptr) {
+      options.send_queue = send_queue_.get();
+    }
     return TestRtpSenderVideo(env_, rtp_module_->RtpSender(), options);
   }
 
@@ -245,6 +250,7 @@ class RtpSenderVideoTest : public ::testing::Test {
   const Environment env_;
   LoopbackTransportTest transport_;
   const std::unique_ptr<ModuleRtpRtcpImpl2> rtp_module_;
+  const std::unique_ptr<TaskQueueBase, TaskQueueDeleter> send_queue_;
 };
 
 TEST_F(RtpSenderVideoTest, KeyFrameHasCVO) {

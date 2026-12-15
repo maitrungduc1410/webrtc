@@ -96,7 +96,10 @@ class RtpSenderVideoFrameTransformerDelegateTest : public ::testing::Test {
  protected:
   RtpSenderVideoFrameTransformerDelegateTest()
       : frame_transformer_(make_ref_counted<MockFrameTransformer>()),
-        time_controller_(Timestamp::Seconds(0)) {}
+        time_controller_(Timestamp::Seconds(0)),
+        send_queue_(time_controller_.GetTaskQueueFactory()->CreateTaskQueue(
+            "send_queue",
+            TaskQueueFactory::Priority::kNormal)) {}
 
   ~RtpSenderVideoFrameTransformerDelegateTest() override = default;
 
@@ -129,14 +132,14 @@ class RtpSenderVideoFrameTransformerDelegateTest : public ::testing::Test {
   MockRTPVideoFrameSenderInterface test_sender_;
   scoped_refptr<MockFrameTransformer> frame_transformer_;
   GlobalSimulatedTimeController time_controller_;
+  const std::unique_ptr<TaskQueueBase, TaskQueueDeleter> send_queue_;
 };
 
 TEST_F(RtpSenderVideoFrameTransformerDelegateTest,
        RegisterTransformedFrameCallbackSinkOnInit) {
   auto delegate = make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       &test_sender_, frame_transformer_,
-      /*ssrc=*/1111, /*rid=*/"rid",
-      time_controller_.CreateTaskQueueFactory().get());
+      /*ssrc=*/1111, /*rid=*/"rid", send_queue_.get());
   EXPECT_CALL(*frame_transformer_,
               RegisterTransformedFrameSinkCallback(_, 1111));
   delegate->Init();
@@ -146,8 +149,7 @@ TEST_F(RtpSenderVideoFrameTransformerDelegateTest,
        UnregisterTransformedFrameSinkCallbackOnReset) {
   auto delegate = make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       &test_sender_, frame_transformer_,
-      /*ssrc=*/1111, /*rid=*/"rid",
-      time_controller_.CreateTaskQueueFactory().get());
+      /*ssrc=*/1111, /*rid=*/"rid", send_queue_.get());
   EXPECT_CALL(*frame_transformer_,
               UnregisterTransformedFrameSinkCallback(1111));
   delegate->Reset();
@@ -157,8 +159,7 @@ TEST_F(RtpSenderVideoFrameTransformerDelegateTest,
        TransformFrameCallsTransform) {
   auto delegate = make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       &test_sender_, frame_transformer_,
-      /*ssrc=*/1111, /*rid=*/"myrid",
-      time_controller_.CreateTaskQueueFactory().get());
+      /*ssrc=*/1111, /*rid=*/"myrid", send_queue_.get());
   VideoFrameMetadata metadata;
   std::optional<std::string> rid;
   EXPECT_CALL(*frame_transformer_, Transform)
@@ -185,8 +186,7 @@ TEST_F(RtpSenderVideoFrameTransformerDelegateTest,
        OnTransformedFrameCallsSenderSendVideo) {
   auto delegate = make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       &test_sender_, frame_transformer_,
-      /*ssrc=*/1111, /*rid=*/"rid",
-      time_controller_.CreateTaskQueueFactory().get());
+      /*ssrc=*/1111, /*rid=*/"rid", send_queue_.get());
 
   scoped_refptr<TransformedFrameCallback> callback;
   EXPECT_CALL(*frame_transformer_, RegisterTransformedFrameSinkCallback)
@@ -212,12 +212,9 @@ TEST_F(RtpSenderVideoFrameTransformerDelegateTest,
 
 TEST_F(RtpSenderVideoFrameTransformerDelegateTest,
        OnTransformedFrameSendsVideoOnSendQueue) {
-  std::unique_ptr<TaskQueueBase, TaskQueueDeleter> send_queue =
-      time_controller_.GetTaskQueueFactory()->CreateTaskQueue(
-          "send_queue", TaskQueueFactory::Priority::kNormal);
   auto delegate = make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       &test_sender_, frame_transformer_,
-      /*ssrc=*/1111, /*rid=*/"rid", send_queue.get());
+      /*ssrc=*/1111, /*rid=*/"rid", send_queue_.get());
 
   scoped_refptr<TransformedFrameCallback> callback;
   EXPECT_CALL(*frame_transformer_, RegisterTransformedFrameSinkCallback)
@@ -230,7 +227,7 @@ TEST_F(RtpSenderVideoFrameTransformerDelegateTest,
   ASSERT_TRUE(frame);
 
   EXPECT_CALL(test_sender_, SendVideoFrame).WillOnce(WithoutArgs([&] {
-    EXPECT_TRUE(send_queue->IsCurrent());
+    EXPECT_TRUE(send_queue_->IsCurrent());
     return true;
   }));
   callback->OnTransformedFrame(std::move(frame));
@@ -240,8 +237,7 @@ TEST_F(RtpSenderVideoFrameTransformerDelegateTest,
 TEST_F(RtpSenderVideoFrameTransformerDelegateTest, CloneSenderVideoFrame) {
   auto delegate = make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       &test_sender_, frame_transformer_,
-      /*ssrc=*/1111, /*rid=*/"rid",
-      time_controller_.CreateTaskQueueFactory().get());
+      /*ssrc=*/1111, /*rid=*/"rid", send_queue_.get());
 
   std::unique_ptr<TransformableFrameInterface> frame =
       GetTransformableFrame(delegate);
@@ -269,8 +265,7 @@ TEST_F(RtpSenderVideoFrameTransformerDelegateTest, CloneSenderVideoFrame) {
 TEST_F(RtpSenderVideoFrameTransformerDelegateTest, CloneKeyFrame) {
   auto delegate = make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       &test_sender_, frame_transformer_,
-      /*ssrc=*/1111, /*rid=*/"rid",
-      time_controller_.CreateTaskQueueFactory().get());
+      /*ssrc=*/1111, /*rid=*/"rid", send_queue_.get());
 
   std::unique_ptr<TransformableFrameInterface> frame =
       GetTransformableFrame(delegate, /*key_frame=*/true);
@@ -298,8 +293,7 @@ TEST_F(RtpSenderVideoFrameTransformerDelegateTest, CloneKeyFrame) {
 TEST_F(RtpSenderVideoFrameTransformerDelegateTest, MetadataAfterSetMetadata) {
   auto delegate = make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       &test_sender_, frame_transformer_,
-      /*ssrc=*/1111, /*rid=*/"rid",
-      time_controller_.CreateTaskQueueFactory().get());
+      /*ssrc=*/1111, /*rid=*/"rid", send_queue_.get());
 
   std::unique_ptr<TransformableFrameInterface> frame =
       GetTransformableFrame(delegate);
@@ -327,8 +321,7 @@ TEST_F(RtpSenderVideoFrameTransformerDelegateTest,
        ReceiverFrameConvertedToSenderFrame) {
   auto delegate = make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       &test_sender_, frame_transformer_,
-      /*ssrc=*/1111, /*rid=*/"rid",
-      time_controller_.CreateTaskQueueFactory().get());
+      /*ssrc=*/1111, /*rid=*/"rid", send_queue_.get());
 
   const uint8_t payload_type = 1;
   const RtpTimestampInfo timestamp = RtpTimestampWithOffset{2};
@@ -377,8 +370,7 @@ TEST_F(RtpSenderVideoFrameTransformerDelegateTest,
 TEST_F(RtpSenderVideoFrameTransformerDelegateTest, SettingRTPTimestamp) {
   auto delegate = make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       &test_sender_, frame_transformer_,
-      /*ssrc=*/1111, /*rid=*/"rid",
-      time_controller_.CreateTaskQueueFactory().get());
+      /*ssrc=*/1111, /*rid=*/"rid", send_queue_.get());
 
   std::unique_ptr<TransformableFrameInterface> frame =
       GetTransformableFrame(delegate);
@@ -402,8 +394,7 @@ TEST_F(RtpSenderVideoFrameTransformerDelegateTest,
        ShortCircuitingSkipsTransform) {
   auto delegate = make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       &test_sender_, frame_transformer_,
-      /*ssrc=*/1111, /*rid=*/"rid",
-      time_controller_.CreateTaskQueueFactory().get());
+      /*ssrc=*/1111, /*rid=*/"rid", send_queue_.get());
   EXPECT_CALL(*frame_transformer_,
               RegisterTransformedFrameSinkCallback(_, 1111));
   delegate->Init();
@@ -429,8 +420,7 @@ TEST_F(RtpSenderVideoFrameTransformerDelegateTest,
        StopShortCircuitingResumesTransform) {
   auto delegate = make_ref_counted<RTPSenderVideoFrameTransformerDelegate>(
       &test_sender_, frame_transformer_,
-      /*ssrc=*/1111, /*rid=*/"rid",
-      time_controller_.CreateTaskQueueFactory().get());
+      /*ssrc=*/1111, /*rid=*/"rid", send_queue_.get());
   EXPECT_CALL(*frame_transformer_,
               RegisterTransformedFrameSinkCallback(_, 1111));
   delegate->Init();

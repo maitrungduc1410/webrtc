@@ -25,7 +25,6 @@
 #include "api/scoped_refptr.h"
 #include "api/sequence_checker.h"
 #include "api/task_queue/task_queue_base.h"
-#include "api/task_queue/task_queue_factory.h"
 #include "api/transport/rtp/dependency_descriptor.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
@@ -203,22 +202,6 @@ RTPSenderVideoFrameTransformerDelegate::RTPSenderVideoFrameTransformerDelegate(
       ssrc_(ssrc),
       rid_(std::move(rid)),
       transformation_queue_(*send_queue) {}
-
-RTPSenderVideoFrameTransformerDelegate::RTPSenderVideoFrameTransformerDelegate(
-    RTPVideoFrameSenderInterface* sender,
-    scoped_refptr<FrameTransformerInterface> frame_transformer,
-    uint32_t ssrc,
-    std::string rid,
-    TaskQueueFactory* task_queue_factory,
-    TaskQueueFactory::Priority transformation_queue_priority)
-    : sender_(sender),
-      frame_transformer_(std::move(frame_transformer)),
-      ssrc_(ssrc),
-      rid_(std::move(rid)),
-      owned_transformation_queue_(
-          task_queue_factory->CreateTaskQueue("VideoFrameTransformerQueue",
-                                              transformation_queue_priority)),
-      transformation_queue_(*owned_transformation_queue_) {}
 
 void RTPSenderVideoFrameTransformerDelegate::Init() {
   frame_transformer_->RegisterTransformedFrameSinkCallback(
