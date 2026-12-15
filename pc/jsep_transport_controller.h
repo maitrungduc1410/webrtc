@@ -62,6 +62,7 @@
 #include "pc/transport_stats.h"
 #include "rtc_base/containers/flat_map.h"
 #include "rtc_base/copy_on_write_buffer.h"
+#include "rtc_base/network/sent_packet.h"
 #include "rtc_base/rtc_certificate.h"
 #include "rtc_base/ssl_certificate.h"
 #include "rtc_base/ssl_stream_adapter.h"
@@ -125,6 +126,11 @@ class JsepTransportController final {
         rtcp_handler;
     absl::AnyInvocable<void(const RtpPacketReceived& parsed_packet) const>
         un_demuxable_packet_handler;
+    // Called on the network thread for every packet sent on a transport. With
+    // BUNDLE, it's called once per packet, not once per m= section.
+    absl_nonnull
+    absl::AnyInvocable<void(const SentPacketInfo& sent_packet) const>
+        sent_packet_handler = [](const SentPacketInfo&) {};
 
     // Factory for SCTP transports.
     SctpTransportFactoryInterface* sctp_factory = nullptr;

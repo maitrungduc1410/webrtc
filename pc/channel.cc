@@ -241,9 +241,6 @@ bool BaseChannel::ConnectToRtpTransport_n(RtpTransportInternal* rtp_transport) {
       this, [this](bool ready) { OnTransportReadyToSend(ready); });
   rtp_transport_->SubscribeWritableState(
       this, [this](bool state) { OnWritableState(state); });
-  rtp_transport_->SubscribeSentPacket(
-      this,
-      [this](const SentPacketInfo& packet) { SignalSentPacket_n(packet); });
   return true;
 }
 
@@ -253,7 +250,6 @@ void BaseChannel::DisconnectFromRtpTransport_n(bool permanent_teardown) {
   rtp_transport_->UnregisterRtpDemuxerSink(this);
   rtp_transport_->UnsubscribeReadyToSend(this);
   rtp_transport_->UnsubscribeWritableState(this);
-  rtp_transport_->UnsubscribeSentPacket(this);
   rtp_transport_ = nullptr;
   media_send_channel()->SetInterface(nullptr);
   if (permanent_teardown) {
@@ -1037,12 +1033,6 @@ RtpHeaderExtensions BaseChannel::GetDeduplicatedRtpHeaderExtensions(
     const RtpHeaderExtensions& extensions) {
   return RtpExtension::DeduplicateHeaderExtensions(extensions,
                                                    extensions_filter_);
-}
-
-void BaseChannel::SignalSentPacket_n(const SentPacketInfo& sent_packet) {
-  RTC_DCHECK_RUN_ON(network_thread_);
-  RTC_DCHECK(network_initialized());
-  media_send_channel()->OnPacketSent(sent_packet);
 }
 
 }  // namespace webrtc

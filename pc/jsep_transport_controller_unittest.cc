@@ -59,6 +59,7 @@
 #include "rtc_base/fake_ssl_identity.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/net_helper.h"
+#include "rtc_base/network/sent_packet.h"
 #include "rtc_base/rtc_certificate.h"
 #include "rtc_base/socket_address.h"
 #include "rtc_base/ssl_certificate.h"
@@ -633,6 +634,39 @@ TEST_F(JsepTransportControllerTest, LookupDtlsTransportByMidFollowsBundling) {
       transport_controller_->GetTransportState(kVideoMid1);
   ASSERT_TRUE(video_state);
   EXPECT_EQ(video_state->transport_name, kAudioMid1);
+}
+
+// With BUNDLE, the m= sections share a transport. `sent_packet_handler` is
+// called once for each packet sent on it, not once per m= section.
+TEST_F(JsepTransportControllerTest,
+       SentPacketHandlerCalledOncePerPacketWithBundle) {
+  std::vector<int64_t> sent_packet_ids;
+  JsepTransportController::Config config;
+  config.sent_packet_handler =
+      [&sent_packet_ids](const SentPacketInfo& sent_packet) {
+        sent_packet_ids.push_back(sent_packet.packet_id);
+      };
+  CreateJsepTransportController(std::move(config));
+  auto description = CreateSessionDescriptionWithBundleGroup();
+  EXPECT_TRUE(
+      transport_controller_
+          ->SetLocalDescription(SdpType::kOffer, description.get(), nullptr)
+          .ok());
+  EXPECT_TRUE(transport_controller_
+                  ->SetRemoteDescription(SdpType::kAnswer, description.get(),
+                                         description.get())
+                  .ok());
+  FakeDtlsTransport* fake_dtls = GetFakeDtlsTransport(kAudioMid1);
+  ASSERT_NE(fake_dtls, nullptr);
+  ASSERT_EQ(fake_dtls, GetFakeDtlsTransport(kVideoMid1));
+
+  SendTask(network_thread_.get(), [&] {
+    fake_dtls->NotifySentPacket(
+        fake_dtls, SentPacketInfo(/*packet_id=*/1, /*send_time_ms=*/10));
+    fake_dtls->NotifySentPacket(
+        fake_dtls, SentPacketInfo(/*packet_id=*/2, /*send_time_ms=*/20));
+  });
+  EXPECT_THAT(sent_packet_ids, ElementsAre(1, 2));
 }
 
 // A rejected mid has no transport state, even though its transport is kept

@@ -45,7 +45,6 @@
 #include "rtc_base/checks.h"
 #include "rtc_base/containers/flat_set.h"
 #include "rtc_base/copy_on_write_buffer.h"
-#include "rtc_base/network/sent_packet.h"
 #include "rtc_base/socket.h"
 #include "rtc_base/thread.h"
 #include "rtc_base/thread_annotations.h"
@@ -268,7 +267,6 @@ class BaseChannel : public ChannelInterface,
       RTC_RUN_ON(network_thread_);
   void DisconnectFromRtpTransport_n(bool permanent_teardown)
       RTC_RUN_ON(network_thread_);
-  void SignalSentPacket_n(const SentPacketInfo& sent_packet);
   // Only called on the network thread.
   RtpDemuxerCriteria demuxer_criteria() const RTC_RUN_ON(network_thread_);
 

@@ -115,6 +115,7 @@
 #include "rtc_base/logging.h"
 #include "rtc_base/net_helper.h"
 #include "rtc_base/net_helpers.h"
+#include "rtc_base/network/sent_packet.h"
 #include "rtc_base/network_constants.h"
 #include "rtc_base/rtc_certificate.h"
 #include "rtc_base/socket_address.h"
@@ -641,6 +642,12 @@ PeerConnection::InitializeNetworkThread(
   config.transport_observer = this;
   config.rtcp_handler = InitializeRtcpCallback();
   config.un_demuxable_packet_handler = InitializeUnDemuxablePacketHandler();
+  if (call_ptr_ != nullptr) {
+    config.sent_packet_handler = [this](const SentPacketInfo& sent_packet) {
+      RTC_DCHECK_RUN_ON(network_thread());
+      call_->OnSentPacket(sent_packet);
+    };
+  }
 
   // DTLS has to be enabled to use SCTP.
   if (dtls_enabled_) {

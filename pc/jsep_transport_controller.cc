@@ -68,6 +68,7 @@
 #include "rtc_base/containers/flat_map.h"
 #include "rtc_base/copy_on_write_buffer.h"
 #include "rtc_base/logging.h"
+#include "rtc_base/network/sent_packet.h"
 #include "rtc_base/rtc_certificate.h"
 #include "rtc_base/ssl_certificate.h"
 #include "rtc_base/ssl_stream_adapter.h"
@@ -128,6 +129,7 @@ JsepTransportController::JsepTransportController(
   // The `transport_observer` is assumed to be non-null.
   RTC_DCHECK(config_.transport_observer);
   RTC_DCHECK(config_.rtcp_handler);
+  RTC_DCHECK(config_.sent_packet_handler);
   RTC_DCHECK(config_.ice_transport_factory);
   RTC_DCHECK(config_.on_dtls_handshake_error);
   RTC_DCHECK(config_.signal_ice_candidates_gathered);
@@ -811,6 +813,11 @@ std::unique_ptr<RtpTransport> JsepTransportController::CreateRtpTransport(
         RTC_DCHECK_RUN_ON(network_thread_);
         OnUnDemuxableRtpPacketReceived_n(packet);
       });
+  rtp_transport->SubscribeSentPacket(this,
+                                     [this](const SentPacketInfo& sent_packet) {
+                                       RTC_DCHECK_RUN_ON(network_thread_);
+                                       config_.sent_packet_handler(sent_packet);
+                                     });
   return rtp_transport;
 }
 
