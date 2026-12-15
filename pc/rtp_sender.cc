@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/strings/string_view.h"
 #include "api/audio_codecs/audio_encoder_factory.h"
@@ -45,6 +46,8 @@
 #include "api/scoped_refptr.h"
 #include "api/sequence_checker.h"
 #include "api/sframe/sframe_encryptor_interface.h"
+#include "api/sframe/sframe_media_encryptor_interface.h"
+#include "api/sframe/sframe_types.h"
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/task_queue/task_queue_base.h"
 #include "api/video_codecs/video_encoder_factory.h"
@@ -1402,10 +1405,26 @@ RTCErrorOr<scoped_refptr<SframeEncryptorInterface>>
 RtpSenderBase::CreateSframeEncryptorOrError(
     const SframeEncryptorInit& options) {
   RTC_DCHECK_RUN_ON(signaling_thread_);
+  scoped_refptr<SynchronizedSframeEncryptor> encryptor =
+      SynchronizedSframeEncryptor::Create(options.cipher_suite);
+  RTCError error = SetSframeEncryptor(options.mode, encryptor);
+  if (!error.ok()) {
+    return error;
+  }
+
+  return scoped_refptr<SframeEncryptorInterface>(SframeEncryptorHandle::Create(
+      signaling_thread_, network_thread_, std::move(encryptor)));
+}
+
+RTCError RtpSenderBase::SetSframeEncryptor(
+    SframeMode mode,
+    absl_nonnull scoped_refptr<SframeMediaEncryptorInterface> encryptor) {
+  RTC_DCHECK_RUN_ON(signaling_thread_);
+  RTC_DCHECK(encryptor);
 
   if (stopped_) {
     return RTCError::InvalidState()
-           << "Cannot create an Sframe encryptor on a stopped sender.";
+           << "Cannot set an Sframe encryptor on a stopped sender.";
   }
 
   if (!enable_sframe_at_owner_) {
@@ -1418,13 +1437,11 @@ RtpSenderBase::CreateSframeEncryptorOrError(
     return error;
   }
 
-  scoped_refptr<SynchronizedSframeEncryptor> encryptor =
-      SynchronizedSframeEncryptor::Create(options.cipher_suite);
-  SframeEncryptionConfig sframe_encryption_config{.mode = options.mode,
-                                                  .encryptor = encryptor};
-
-  network_thread_->PostTask(
-      SafeTask(network_safety_, [this, sframe_encryption_config]() mutable {
+  SframeEncryptionConfig sframe_encryption_config = {
+      .mode = mode, .encryptor = std::move(encryptor)};
+  network_thread_->PostTask(SafeTask(
+      network_safety_, [this, sframe_encryption_config = std::move(
+                                  sframe_encryption_config)]() mutable {
         RTC_DCHECK_RUN_ON(network_thread_);
         sframe_encryption_config_ = std::move(sframe_encryption_config);
 
@@ -1433,8 +1450,7 @@ RtpSenderBase::CreateSframeEncryptorOrError(
         }
       }));
 
-  return scoped_refptr<SframeEncryptorInterface>(SframeEncryptorHandle::Create(
-      signaling_thread_, network_thread_, std::move(encryptor)));
+  return RTCError::OK();
 }
 
 LocalAudioSinkAdapter::LocalAudioSinkAdapter() : sink_(nullptr) {}

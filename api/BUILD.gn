@@ -324,10 +324,13 @@ rtc_library("rtp_sender_interface") {
     ":rtp_parameters",
     ":scoped_refptr",
     ":sframe_encryptor_interface",
+    ":sframe_media_encryptor_interface",
+    ":sframe_types",
     "../rtc_base:checks",
     "../rtc_base/system:rtc_export",
     "crypto:frame_encryptor_interface",
     "video_codecs:video_codecs_api",
+    "//third_party/abseil-cpp/absl/base:nullability",
     "//third_party/abseil-cpp/absl/functional:any_invocable",
   ]
 }
@@ -1632,6 +1635,8 @@ if (rtc_include_tests) {
       ":rtp_transceiver_direction",
       ":rtp_transceiver_interface",
       ":scoped_refptr",
+      ":sframe_media_encryptor_interface",
+      ":sframe_types",
       "../rtc_base:refcount",
       "../test:test_support",
       "crypto:frame_decryptor_interface",

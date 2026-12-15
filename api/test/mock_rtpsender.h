@@ -27,6 +27,8 @@
 #include "api/rtp_parameters.h"
 #include "api/rtp_sender_interface.h"
 #include "api/scoped_refptr.h"
+#include "api/sframe/sframe_media_encryptor_interface.h"
+#include "api/sframe/sframe_types.h"
 #include "api/video_codecs/video_encoder_factory.h"
 #include "rtc_base/ref_counted_object.h"
 #include "test/gmock.h"
@@ -84,6 +86,10 @@ class MockRtpSender : public RtpSenderInterface {
               (scoped_refptr<VideoEncoderFactory::EncoderSelectorInterface>),
               (override));
   MOCK_METHOD(void, SetObserver, (RtpSenderObserverInterface*), (override));
+  MOCK_METHOD(RTCError,
+              SetSframeEncryptor,
+              (SframeMode, scoped_refptr<SframeMediaEncryptorInterface>),
+              (override));
 };
 
 static_assert(!std::is_abstract_v<RefCountedObject<MockRtpSender>>, "");

@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/functional/any_invocable.h"
 #include "api/crypto/frame_encryptor_interface.h"
 #include "api/dtls_transport_interface.h"
@@ -34,6 +35,8 @@
 #include "api/rtp_parameters.h"
 #include "api/scoped_refptr.h"
 #include "api/sframe/sframe_encryptor_interface.h"
+#include "api/sframe/sframe_media_encryptor_interface.h"
+#include "api/sframe/sframe_types.h"
 #include "api/video_codecs/video_encoder_factory.h"
 #include "rtc_base/checks.h"
 #include "rtc_base/system/rtc_export.h"
@@ -161,12 +164,31 @@ class RTC_EXPORT RtpSenderInterface : public RefCountInterface,
   // Creates an internal Sframe encrypter and returns a handle for key
   // management.
   // Default implementation of CreateSframeEncryptorOrError.
-  // TODO: bugs.webrtc.org/479862368 - remove when all implementations are
-  // updated
+  // TODO(bugs.webrtc.org/479862368): Deprecate in favor of
+  // PeerConnectionFactoryInterface::CreateSframeEncryptorOrError() and
+  // SetSframeEncryptor(); mark it [[deprecated]] once Chromium has migrated.
   virtual RTCErrorOr<scoped_refptr<SframeEncryptorInterface>>
   CreateSframeEncryptorOrError(const SframeEncryptorInit& options) {
     RTC_DCHECK_NOTREACHED();
     return RTCError();
+  }
+
+  // Encrypts the media of the sender with Sframe in `mode`, instead of the
+  // encryptor set before, if any. `encryptor` can be created with
+  // PeerConnectionFactoryInterface::CreateSframeEncryptorOrError() and its
+  // keys set before. Fails with INVALID_MODIFICATION if negotiation has
+  // settled on not using Sframe, with INVALID_STATE if the sender is stopped or
+  // has no media channel, e.g. after a rollback, and with INTERNAL_ERROR if the
+  // sender doesn't belong to a transceiver.
+  // TODO(bugs.webrtc.org/479862368): Make pure virtual when all
+  // implementations are updated.
+  virtual RTCError SetSframeEncryptor(
+      SframeMode /* mode */,
+      absl_nonnull scoped_refptr<SframeMediaEncryptorInterface>
+      /* encryptor */) {
+    RTC_DCHECK_NOTREACHED();
+    return RTCError(RTCErrorType::UNSUPPORTED_OPERATION,
+                    "Sframe encryption is not supported");
   }
 
   // TODO(crbug.com/1354101): make pure virtual again after Chrome roll.

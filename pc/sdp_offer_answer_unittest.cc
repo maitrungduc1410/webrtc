@@ -44,6 +44,7 @@
 #include "api/sframe/sframe_decryptor_interface.h"
 #include "api/sframe/sframe_encryptor_interface.h"
 #include "api/sframe/sframe_types.h"
+#include "api/units/time_delta.h"
 #include "api/video_codecs/sdp_video_format.h"
 #include "api/video_codecs/video_decoder_factory_template.h"
 #include "api/video_codecs/video_decoder_factory_template_dav1d_adapter.h"
@@ -68,8 +69,8 @@
 #include "pc/test/fake_audio_capture_module.h"
 #include "pc/test/integration_test_helpers.h"
 #include "pc/test/mock_peer_connection_observers.h"
+#include "rtc_base/event.h"
 #include "rtc_base/ssl_stream_adapter.h"
-#include "rtc_base/task_queue_for_test.h"
 #include "rtc_base/thread.h"
 #include "system_wrappers/include/metrics.h"
 #include "test/create_test_field_trials.h"
@@ -3429,32 +3430,65 @@ TEST_F(SdpOfferAnswerTest,
                   ->sframe_enabled());
 }
 
-// Rolling back the initial offer removes the media channel, so new Sframe
-// handles can't be created until the next negotiation creates a new one.
-TEST_F(SdpOfferAnswerTest,
-       CreatingSframeHandlesFailsAfterRollbackOfFirstOffer) {
-  constexpr SframeEncryptorInit kEncryptorInit = {
-      .mode = SframeMode::kPerFrame,
-      .cipher_suite = SframeCipherSuite::kAes128GcmSha256_128};
-  auto caller = CreatePeerConnection();
+// Rolling back the initial offer removes the media channel, so Sframe can't be
+// used until the next negotiation creates a new one.
+TEST_F(SdpOfferAnswerTest, UsingSframeFailsAfterRollbackOfFirstOffer) {
+  std::unique_ptr<PeerConnectionWrapper> caller = CreatePeerConnection();
+  RTCErrorOr<scoped_refptr<SframeEncryptorInterface>> encryptor =
+      pc_factory_->CreateSframeEncryptorOrError(
+          SframeCipherSuite::kAes128GcmSha256_128);
+  ASSERT_TRUE(encryptor.ok());
 
-  auto transceiver = caller->AddTransceiver(MediaType::AUDIO);
-  RTCErrorOr<scoped_refptr<SframeEncryptorInterface>> first_encryptor =
-      transceiver->sender()->CreateSframeEncryptorOrError(kEncryptorInit);
-  ASSERT_TRUE(first_encryptor.ok());
-  // The encryptor must be released on the signaling thread.
-  SendTask(signaling_thread_.get(), [&] { first_encryptor.value() = nullptr; });
+  scoped_refptr<RtpTransceiverInterface> transceiver =
+      caller->AddTransceiver(MediaType::AUDIO);
+  ASSERT_TRUE(transceiver->sender()
+                  ->SetSframeEncryptor(SframeMode::kPerFrame, encryptor.value())
+                  .ok());
   caller->CreateOfferAndSetAsLocal();
   ASSERT_TRUE(caller->SetLocalDescription(caller->CreateRollback()));
 
-  RTCErrorOr<scoped_refptr<SframeEncryptorInterface>> encryptor =
-      transceiver->sender()->CreateSframeEncryptorOrError(kEncryptorInit);
-  EXPECT_EQ(encryptor.error().type(), RTCErrorType::INVALID_STATE);
+  EXPECT_EQ(transceiver->sender()
+                ->SetSframeEncryptor(SframeMode::kPerFrame, encryptor.value())
+                .type(),
+            RTCErrorType::INVALID_STATE);
 
   RTCErrorOr<scoped_refptr<SframeDecryptorInterface>> decryptor =
       transceiver->receiver()->CreateSframeDecryptorOrError(
           SframeCipherSuite::kAes128GcmSha256_128, [](SframeDecryptError) {});
   EXPECT_EQ(decryptor.error().type(), RTCErrorType::INVALID_STATE);
+}
+
+// The application can set the key of an encryptor before a sender uses it.
+TEST_F(SdpOfferAnswerTest, OffersSframeWithEncryptorWhoseKeyWasSetBefore) {
+  std::unique_ptr<PeerConnectionWrapper> caller = CreatePeerConnection();
+  RTCErrorOr<scoped_refptr<SframeEncryptorInterface>> encryptor =
+      pc_factory_->CreateSframeEncryptorOrError(
+          SframeCipherSuite::kAes128GcmSha256_128);
+  ASSERT_TRUE(encryptor.ok());
+  std::optional<RTCError> key_update_result;
+  Event key_updated;
+  encryptor.value()->SetEncryptionKey(
+      /*key_id=*/1, std::vector<uint8_t>(16, 0xab),
+      /*callback=*/[&](RTCError error) {
+        key_update_result = std::move(error);
+        key_updated.Set();
+      });
+  ASSERT_TRUE(key_updated.Wait(TimeDelta::Seconds(10)));
+  EXPECT_TRUE(key_update_result->ok());
+
+  scoped_refptr<RtpTransceiverInterface> transceiver =
+      caller->AddTransceiver(MediaType::VIDEO);
+  ASSERT_TRUE(transceiver->sender()
+                  ->SetSframeEncryptor(SframeMode::kPerFrame, encryptor.value())
+                  .ok());
+
+  std::unique_ptr<SessionDescriptionInterface> offer =
+      caller->CreateOfferAndSetAsLocal();
+  ASSERT_THAT(offer->description()->contents(), SizeIs(1));
+  EXPECT_TRUE(offer->description()
+                  ->contents()[0]
+                  .media_description()
+                  ->sframe_enabled());
 }
 
 // Verify that after a full negotiation with SFrame enabled, the state

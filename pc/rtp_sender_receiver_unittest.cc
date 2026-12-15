@@ -72,6 +72,7 @@
 #include "media/base/stream_params.h"
 #include "media/base/test_utils.h"
 #include "media/engine/fake_webrtc_call.h"
+#include "modules/sframe/mock_sframe_media_encryptor.h"
 #include "modules/sframe/sframe_decryption_config.h"
 #include "modules/sframe/sframe_encryption_config.h"
 #include "p2p/base/p2p_constants.h"
@@ -3390,6 +3391,40 @@ TEST_F(RtpSenderReceiverTest, VideoSenderPushesSframeEncryptorToMediaChannel) {
             nullptr);
   EXPECT_EQ(mock_channel_ptr->last_set_sframe_encryption_config_->mode,
             options.mode);
+}
+
+TEST_F(RtpSenderReceiverTest,
+       VideoSenderPushesSetSframeEncryptorToMediaChannel) {
+  auto mock_channel = std::make_unique<MockVideoMediaSendChannel>(
+      VideoOptions(), network_thread_.get());
+  MockVideoMediaSendChannel* mock_channel_ptr = mock_channel.get();
+  // RtpSenderReceiverTest takes ownership of the channel.
+  video_media_send_channel_ = std::move(mock_channel);
+  CreateVideoRtpSenderWithSframe();
+  SetSsrc(kVideoSsrc, *video_rtp_sender_);
+  scoped_refptr<MockSframeMediaEncryptor> encryptor =
+      make_ref_counted<MockSframeMediaEncryptor>();
+
+  EXPECT_TRUE(
+      video_rtp_sender_->SetSframeEncryptor(SframeMode::kPerPacket, encryptor)
+          .ok());
+
+  FlushNetwork();
+  ASSERT_TRUE(mock_channel_ptr->last_set_sframe_encryption_config_.has_value());
+  EXPECT_EQ(mock_channel_ptr->last_set_sframe_encryption_config_->encryptor,
+            encryptor);
+  EXPECT_EQ(mock_channel_ptr->last_set_sframe_encryption_config_->mode,
+            SframeMode::kPerPacket);
+}
+
+TEST_F(RtpSenderReceiverTest, SenderSetSframeEncryptorFailsWhenStopped) {
+  CreateVideoRtpSenderWithSframe();
+  video_rtp_sender_->Stop();
+
+  EXPECT_THAT(
+      video_rtp_sender_->SetSframeEncryptor(
+          SframeMode::kPerFrame, make_ref_counted<MockSframeMediaEncryptor>()),
+      IsRtcErrorWithType(RTCErrorType::INVALID_STATE));
 }
 
 // The application may create the encryptor before the local description has

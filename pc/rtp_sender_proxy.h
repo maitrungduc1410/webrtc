@@ -29,6 +29,8 @@
 #include "api/rtp_sender_interface.h"
 #include "api/scoped_refptr.h"
 #include "api/sframe/sframe_encryptor_interface.h"
+#include "api/sframe/sframe_media_encryptor_interface.h"
+#include "api/sframe/sframe_types.h"
 #include "api/video_codecs/video_encoder_factory.h"
 #include "pc/proxy.h"
 
@@ -68,6 +70,10 @@ PROXY_METHOD1(void,
 PROXY_METHOD1(RTCErrorOr<scoped_refptr<SframeEncryptorInterface>>,
               CreateSframeEncryptorOrError,
               const SframeEncryptorInit&)
+PROXY_METHOD2(RTCError,
+              SetSframeEncryptor,
+              SframeMode,
+              scoped_refptr<SframeMediaEncryptorInterface>)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 PROXY_METHOD1(void,

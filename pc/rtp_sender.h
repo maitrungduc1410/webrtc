@@ -25,6 +25,7 @@
 #include <variant>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/strings/string_view.h"
 #include "api/audio_codecs/audio_encoder_factory.h"
@@ -43,6 +44,8 @@
 #include "api/scoped_refptr.h"
 #include "api/sequence_checker.h"
 #include "api/sframe/sframe_encryptor_interface.h"
+#include "api/sframe/sframe_media_encryptor_interface.h"
+#include "api/sframe/sframe_types.h"
 #include "api/task_queue/pending_task_safety_flag.h"
 #include "api/task_queue/task_queue_base.h"
 #include "api/video_codecs/video_encoder_factory.h"
@@ -287,6 +290,10 @@ class RtpSenderBase : public RtpSenderInternal, public ObserverInterface {
 
   RTCErrorOr<scoped_refptr<SframeEncryptorInterface>>
   CreateSframeEncryptorOrError(const SframeEncryptorInit& options) override;
+  RTCError SetSframeEncryptor(
+      SframeMode mode,
+      absl_nonnull scoped_refptr<SframeMediaEncryptorInterface> encryptor)
+      override;
 
   void SetEncoderSelector(
       std::unique_ptr<VideoEncoderFactory::EncoderSelectorInterface>
