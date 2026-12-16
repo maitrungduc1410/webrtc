@@ -1491,5 +1491,216 @@ TEST_F(VideoSendStreamImplTest,
   vss_impl->OnEncoderQueuesDrained(tracker.DrainedSoFar());
 }
 
+TEST_F(VideoSendStreamImplTest,
+       DefersOnlyLatestSetSourceUntilRetiringEncodersDrained) {
+  RetiredQueueTracker tracker;
+  const RetiredQueueTracker::QueueId id = tracker.BeginDraining();
+  auto vss_impl = CreateVideoSendStreamImpl(TestVideoEncoderConfig(),
+                                            /*field_trials=*/nullptr,
+                                            tracker.CurrentlyRetiring());
+  MockFrameForwarder source1;
+  MockFrameForwarder source2;
+  MockFunction<void()> checkpoint;
+  {
+    InSequence seq;
+    EXPECT_CALL(checkpoint, Call());
+    EXPECT_CALL(
+        *video_stream_encoder_,
+        SetSource(&source2, DegradationPreference::MAINTAIN_RESOLUTION));
+    EXPECT_CALL(source2, RequestRefreshFrame());
+  }
+  EXPECT_CALL(*video_stream_encoder_, SetSource(&source1, _)).Times(0);
+  EXPECT_CALL(source1, RequestRefreshFrame()).Times(0);
+
+  vss_impl->SetSource(&source1, DegradationPreference::MAINTAIN_FRAMERATE);
+  vss_impl->SetSource(&source2, DegradationPreference::MAINTAIN_RESOLUTION);
+  vss_impl->OnEncoderQueuesDrained(tracker.DrainedSoFar());
+  checkpoint.Call();
+
+  tracker.EndDraining(id);
+  vss_impl->OnEncoderQueuesDrained(tracker.DrainedSoFar());
+}
+
+TEST_F(VideoSendStreamImplTest,
+       DeferredSetSourceToNullDoesNotRequestRefreshFrame) {
+  RetiredQueueTracker tracker;
+  const RetiredQueueTracker::QueueId id = tracker.BeginDraining();
+  auto vss_impl = CreateVideoSendStreamImpl(TestVideoEncoderConfig(),
+                                            /*field_trials=*/nullptr,
+                                            tracker.CurrentlyRetiring());
+  MockFrameForwarder source;
+  MockFunction<void()> checkpoint;
+  {
+    InSequence seq;
+    EXPECT_CALL(checkpoint, Call());
+    EXPECT_CALL(*video_stream_encoder_,
+                SetSource(nullptr, DegradationPreference::BALANCED));
+  }
+  EXPECT_CALL(*video_stream_encoder_, SetSource(&source, _)).Times(0);
+  EXPECT_CALL(source, RequestRefreshFrame()).Times(0);
+
+  vss_impl->SetSource(&source, DegradationPreference::MAINTAIN_FRAMERATE);
+  vss_impl->SetSource(nullptr, DegradationPreference::BALANCED);
+  checkpoint.Call();
+
+  tracker.EndDraining(id);
+  vss_impl->OnEncoderQueuesDrained(tracker.DrainedSoFar());
+}
+
+TEST_F(VideoSendStreamImplTest,
+       AppliesDeferredBitrateUpdateBeforeDeferredSetSourceOnDrain) {
+  RetiredQueueTracker tracker;
+  const RetiredQueueTracker::QueueId id = tracker.BeginDraining();
+  auto vss_impl = CreateVideoSendStreamImpl(TestVideoEncoderConfig(),
+                                            /*field_trials=*/nullptr,
+                                            tracker.CurrentlyRetiring());
+  MockFrameForwarder source;
+  constexpr uint32_t kBitrateBps = 250000;
+  MockFunction<void()> checkpoint;
+  {
+    InSequence seq;
+    EXPECT_CALL(checkpoint, Call());
+    EXPECT_CALL(*video_stream_encoder_,
+                OnBitrateUpdated(DataRate::BitsPerSec(kBitrateBps),
+                                 DataRate::BitsPerSec(kBitrateBps), _, _, _));
+    EXPECT_CALL(*video_stream_encoder_,
+                SetSource(&source, DegradationPreference::MAINTAIN_FRAMERATE));
+    EXPECT_CALL(source, RequestRefreshFrame());
+  }
+
+  vss_impl->Start();
+  EXPECT_CALL(rtp_video_sender_, GetPayloadBitrateBps())
+      .WillOnce(Return(kBitrateBps));
+  static_cast<BitrateAllocatorObserver*>(vss_impl.get())
+      ->OnBitrateUpdated(CreateAllocation(kBitrateBps));
+  vss_impl->SetSource(&source, DegradationPreference::MAINTAIN_FRAMERATE);
+  checkpoint.Call();
+
+  tracker.EndDraining(id);
+  vss_impl->OnEncoderQueuesDrained(tracker.DrainedSoFar());
+
+  EXPECT_CALL(*video_stream_encoder_, OnBitrateUpdated);
+  vss_impl->Stop();
+}
+
+TEST_F(VideoSendStreamImplTest,
+       ReconfigureVideoEncoderForwardsImmediatelyWhileDeferred) {
+  RetiredQueueTracker tracker;
+  const RetiredQueueTracker::QueueId id = tracker.BeginDraining();
+  auto vss_impl = CreateVideoSendStreamImpl(TestVideoEncoderConfig(),
+                                            /*field_trials=*/nullptr,
+                                            tracker.CurrentlyRetiring());
+
+  vss_impl->Start();
+  VideoEncoderConfig inactive_config = TestVideoEncoderConfig();
+  inactive_config.simulcast_layers[0].active = false;
+  EXPECT_CALL(*video_stream_encoder_, MockedConfigureEncoder(_, _)).Times(1);
+  EXPECT_CALL(bitrate_allocator_, RemoveObserver(vss_impl.get())).Times(1);
+  vss_impl->ReconfigureVideoEncoder(std::move(inactive_config), nullptr);
+
+  // Re-activating encodings while still deferred re-registers with
+  // BitrateAllocator, and subsequent bitrate updates stay deferred until drain.
+  VideoEncoderConfig active_config = TestVideoEncoderConfig();
+  EXPECT_CALL(bitrate_allocator_, AddObserver(vss_impl.get(), _)).Times(1);
+  EXPECT_CALL(*video_stream_encoder_, MockedConfigureEncoder(_, _)).Times(1);
+  vss_impl->ReconfigureVideoEncoder(std::move(active_config), nullptr);
+
+  constexpr uint32_t kBitrateBps = 300000;
+  MockFunction<void()> checkpoint;
+  {
+    InSequence seq;
+    EXPECT_CALL(checkpoint, Call());
+    EXPECT_CALL(*video_stream_encoder_,
+                OnBitrateUpdated(DataRate::BitsPerSec(kBitrateBps),
+                                 DataRate::BitsPerSec(kBitrateBps), _, _, _));
+    EXPECT_CALL(*video_stream_encoder_, OnBitrateUpdated);
+  }
+  EXPECT_CALL(rtp_video_sender_, GetPayloadBitrateBps())
+      .WillOnce(Return(kBitrateBps));
+  static_cast<BitrateAllocatorObserver*>(vss_impl.get())
+      ->OnBitrateUpdated(CreateAllocation(kBitrateBps));
+  checkpoint.Call();
+
+  tracker.EndDraining(id);
+  vss_impl->OnEncoderQueuesDrained(tracker.DrainedSoFar());
+
+  EXPECT_CALL(bitrate_allocator_, RemoveObserver(vss_impl.get())).Times(1);
+  vss_impl->Stop();
+}
+
+TEST_F(VideoSendStreamImplTest,
+       StopPermanentlyWhileDeferredDoesNotFlushDeferredState) {
+  RetiredQueueTracker tracker;
+  tracker.BeginDraining();
+  auto vss_impl = CreateVideoSendStreamImpl(TestVideoEncoderConfig(),
+                                            /*field_trials=*/nullptr,
+                                            tracker.CurrentlyRetiring());
+  MockFrameForwarder source;
+  // StopPermanentlyAndGetRtpStates() must not synchronously flush deferred
+  // state into the stopped encoder: neither the deferred source, the deferred
+  // 200 kbps update nor the zero update from StopVideoSendStream() may reach
+  // it. (No drain is delivered afterwards; in production Call removes the
+  // stream from its drain fan-out before stopping it permanently.)
+  EXPECT_CALL(*video_stream_encoder_, SetSource(_, _)).Times(0);
+  EXPECT_CALL(source, RequestRefreshFrame()).Times(0);
+  EXPECT_CALL(*video_stream_encoder_, OnBitrateUpdated).Times(0);
+
+  vss_impl->SetSource(&source, DegradationPreference::MAINTAIN_FRAMERATE);
+  vss_impl->Start();
+  constexpr uint32_t kBitrateBps = 200000;
+  EXPECT_CALL(rtp_video_sender_, GetPayloadBitrateBps())
+      .WillOnce(Return(kBitrateBps));
+  static_cast<BitrateAllocatorObserver*>(vss_impl.get())
+      ->OnBitrateUpdated(CreateAllocation(kBitrateBps));
+
+  VideoSendStreamImpl::RtpStateMap rtp_states;
+  VideoSendStreamImpl::RtpPayloadStateMap payload_states;
+  static_cast<void>(
+      vss_impl->StopPermanentlyAndGetRtpStates(&rtp_states, &payload_states));
+}
+
+TEST_F(VideoSendStreamImplTest,
+       OnEncoderQueuesDrainedWhileNotRunningAttachesSourceWithoutStarting) {
+  RetiredQueueTracker tracker;
+  const RetiredQueueTracker::QueueId id = tracker.BeginDraining();
+  auto vss_impl = CreateVideoSendStreamImpl(TestVideoEncoderConfig(),
+                                            /*field_trials=*/nullptr,
+                                            tracker.CurrentlyRetiring());
+  MockFrameForwarder source;
+  EXPECT_CALL(*video_stream_encoder_,
+              SetSource(&source, DegradationPreference::MAINTAIN_FRAMERATE))
+      .Times(1);
+  EXPECT_CALL(source, RequestRefreshFrame()).Times(1);
+
+  vss_impl->SetSource(&source, DegradationPreference::MAINTAIN_FRAMERATE);
+  tracker.EndDraining(id);
+  vss_impl->OnEncoderQueuesDrained(tracker.DrainedSoFar());
+
+  // IsRunning() must still be false: if drain had wrongly started the activity
+  // task, Start() would skip StartupVideoSendStream() and never add the
+  // observer.
+  EXPECT_CALL(bitrate_allocator_, AddObserver(vss_impl.get(), _)).Times(1);
+  vss_impl->Start();
+  vss_impl->Stop();
+}
+
+TEST_F(VideoSendStreamImplTest, RedundantOnEncoderQueuesDrainedIsNoOp) {
+  RetiredQueueTracker tracker;
+  const RetiredQueueTracker::QueueId id = tracker.BeginDraining();
+  auto vss_impl = CreateVideoSendStreamImpl(TestVideoEncoderConfig(),
+                                            /*field_trials=*/nullptr,
+                                            tracker.CurrentlyRetiring());
+  MockFrameForwarder source;
+  EXPECT_CALL(*video_stream_encoder_,
+              SetSource(&source, DegradationPreference::MAINTAIN_FRAMERATE))
+      .Times(1);
+  EXPECT_CALL(source, RequestRefreshFrame()).Times(1);
+
+  vss_impl->SetSource(&source, DegradationPreference::MAINTAIN_FRAMERATE);
+  tracker.EndDraining(id);
+  vss_impl->OnEncoderQueuesDrained(tracker.DrainedSoFar());
+  vss_impl->OnEncoderQueuesDrained(tracker.DrainedSoFar());
+}
+
 }  // namespace internal
 }  // namespace webrtc
