@@ -61,16 +61,14 @@ struct RTPVideoHeader;
 // on behalf of a single media stream (incoming or outgoing).
 //
 // Threading and locking model:
-// Instances of ModuleRtpRtcpImpl2 are created and destroyed on the worker
-// queue.
-// The RTP sender lives on the RTP packet producing thread,
-// identified by rtp_sender_->sequencing_checker; calls that are forwarded
-// to the rtp_sender_ need to be called on this thread.
+// Instances of ModuleRtpRtcpImpl2 are created and destroyed on the network
+// thread, and incoming RTCP packets are processed there.
+// The RTP sender is used on the same thread, identified by
+// rtp_sender_->sequencing_checker; calls that are forwarded to the
+// rtp_sender_ need to be called on this thread.
 // The RTCPSender allows multithread access using its `mutex_rtcp_sender_`.
 // The RTCPReceiver does the same using `mutex_receiver_lock_`.
 // These three objects are therefore not marked with guarding in this class.
-// Incoming RTCP packets are processed on the thread bound to
-// `rtcp_thread_checker_`.
 // `mutex_rtt_` allows multi-thread access to the "rtt" member.
 
 class ModuleRtpRtcpImpl2 final : public RtpRtcpInterface,
@@ -268,7 +266,7 @@ class ModuleRtpRtcpImpl2 final : public RtpRtcpInterface,
 
   struct RtpSenderContext {
     explicit RtpSenderContext(const Environment& env,
-                              TaskQueueBase& worker_queue,
+                              TaskQueueBase& network_thread,
                               const RtpRtcpInterface::Configuration& config);
     // Storage of packets, for retransmissions and padding, if applicable.
     RtpPacketHistory packet_history;
@@ -294,15 +292,16 @@ class ModuleRtpRtcpImpl2 final : public RtpRtcpInterface,
 
   bool TimeToSendFullNackList(int64_t now) const;
 
-  // Called on a timer, once a second, on the worker_queue_, to update the RTT,
-  // check if we need to send RTCP report, send TMMBR updates and fire events.
+  // Called on a timer, once a second, on the network_thread_, to update the
+  // RTT, check if we need to send RTCP report, send TMMBR updates and fire
+  // events.
   void PeriodicUpdate();
 
   // Returns true if the module is configured to store packets.
   bool StorePackets() const;
 
   // Used from RtcpSenderMediator to maybe send rtcp.
-  void MaybeSendRtcp() RTC_RUN_ON(worker_queue_);
+  void MaybeSendRtcp() RTC_RUN_ON(network_thread_);
 
   // Called when `rtcp_sender_` informs of the next RTCP instant. The method may
   // be called on various sequences, and is called under a RTCPSenderLock.
@@ -312,7 +311,7 @@ class ModuleRtpRtcpImpl2 final : public RtpRtcpInterface,
   // TODO(bugs.webrtc.org/12889): Consider removing this function when the issue
   // is resolved.
   void MaybeSendRtcpAtOrAfterTimestamp(Timestamp execution_time)
-      RTC_RUN_ON(worker_queue_);
+      RTC_RUN_ON(network_thread_);
 
   // Schedules a call to MaybeSendRtcpAtOrAfterTimestamp delayed by `duration`.
   void ScheduleMaybeSendRtcpAtOrAfterTimestamp(Timestamp execution_time,
@@ -325,12 +324,7 @@ class ModuleRtpRtcpImpl2 final : public RtpRtcpInterface,
   uint32_t RtcpSenderSourceSsrc();
 
   const Environment env_;
-  TaskQueueBase* const worker_queue_;
-  // Thread checker used for guarding the IncomingRtcpPacket call.
-  RTC_NO_UNIQUE_ADDRESS SequenceChecker rtcp_thread_checker_;
-  // Thread checker used for guarding member variables in this class.
-  RTC_NO_UNIQUE_ADDRESS SequenceChecker rtcp_module_checker_;
-  // TODO: issues.webrtc.org/48665180 - figure out why these are different.
+  TaskQueueBase* const network_thread_;
 
   RTC_NO_UNIQUE_ADDRESS ScopedTaskSafety task_safety_;
 
@@ -346,11 +340,11 @@ class ModuleRtpRtcpImpl2 final : public RtpRtcpInterface,
   const uint16_t packet_overhead_;
 
   // Send side
-  int64_t nack_last_time_sent_full_ms_ RTC_GUARDED_BY(rtcp_module_checker_);
-  uint16_t nack_last_seq_number_sent_ RTC_GUARDED_BY(rtcp_module_checker_);
+  int64_t nack_last_time_sent_full_ms_ RTC_GUARDED_BY(network_thread_);
+  uint16_t nack_last_seq_number_sent_ RTC_GUARDED_BY(network_thread_);
 
-  RtcpRttStats* const rtt_stats_ RTC_PT_GUARDED_BY(worker_queue_);
-  RepeatingTaskHandle rtt_update_task_ RTC_GUARDED_BY(worker_queue_);
+  RtcpRttStats* const rtt_stats_ RTC_PT_GUARDED_BY(network_thread_);
+  RepeatingTaskHandle rtt_update_task_ RTC_GUARDED_BY(network_thread_);
 
   // The processed RTT from RtcpRttStats.
   mutable Mutex mutex_rtt_;

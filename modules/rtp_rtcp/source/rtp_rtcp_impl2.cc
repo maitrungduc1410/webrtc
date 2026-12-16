@@ -61,7 +61,7 @@ constexpr TimeDelta kRttUpdateInterval = TimeDelta::Millis(1000);
 
 ModuleRtpRtcpImpl2::RtpSenderContext::RtpSenderContext(
     const Environment& env,
-    TaskQueueBase& worker_queue,
+    TaskQueueBase& network_thread,
     const RtpRtcpInterface::Configuration& config)
     : packet_history(env, RtpPacketHistory::PaddingMode::kRecentLargePacket),
       sequencer(config.local_media_ssrc,
@@ -69,7 +69,7 @@ ModuleRtpRtcpImpl2::RtpSenderContext::RtpSenderContext(
                 /*require_marker_before_media_padding=*/!config.audio,
                 &env.clock()),
       packet_sender(env, config, &packet_history),
-      non_paced_sender(worker_queue, &packet_sender, &sequencer),
+      non_paced_sender(network_thread, &packet_sender, &sequencer),
       packet_generator(
           env,
           config,
@@ -90,12 +90,12 @@ ModuleRtpRtcpImpl2::ModuleRtpRtcpImpl2(
     const Configuration& configuration,
     absl::AnyInvocable<uint32_t(void) const> recv_ssrc_callback)
     : env_(env),
-      worker_queue_(TaskQueueBase::Current()),
+      network_thread_(TaskQueueBase::Current()),
       recv_ssrc_callback_(std::move(recv_ssrc_callback)),
       rtp_sender_(configuration.receiver_only
                       ? nullptr
                       : std::make_unique<RtpSenderContext>(env_,
-                                                           *worker_queue_,
+                                                           *network_thread_,
                                                            configuration)),
       rtcp_sender_(
           env_,
@@ -128,8 +128,7 @@ ModuleRtpRtcpImpl2::ModuleRtpRtcpImpl2(
       nack_last_seq_number_sent_(0),
       rtt_stats_(configuration.rtt_stats),
       rtt_ms_(0) {
-  RTC_DCHECK(worker_queue_);
-  rtcp_thread_checker_.Detach();
+  RTC_DCHECK(network_thread_);
   if (!configuration.receiver_only) {
     // Make sure rtcp sender use same timestamp offset as rtp sender.
     rtcp_sender_.SetTimestampOffset(
@@ -148,14 +147,14 @@ ModuleRtpRtcpImpl2::ModuleRtpRtcpImpl2(
   const size_t kTcpOverIpv4HeaderSize = 40;
   SetMaxRtpPacketSize(IP_PACKET_SIZE - kTcpOverIpv4HeaderSize);
   rtt_update_task_ = RepeatingTaskHandle::DelayedStart(
-      worker_queue_, kRttUpdateInterval, [this]() {
+      network_thread_, kRttUpdateInterval, [this]() {
         PeriodicUpdate();
         return kRttUpdateInterval;
       });
 }
 
 ModuleRtpRtcpImpl2::~ModuleRtpRtcpImpl2() {
-  RTC_DCHECK_RUN_ON(worker_queue_);
+  RTC_DCHECK_RUN_ON(network_thread_);
   rtt_update_task_.Stop();
 }
 
@@ -176,7 +175,7 @@ std::optional<uint32_t> ModuleRtpRtcpImpl2::FlexfecSsrc() const {
 
 void ModuleRtpRtcpImpl2::IncomingRtcpPacket(
     std::span<const uint8_t> rtcp_packet) {
-  RTC_DCHECK_RUN_ON(&rtcp_thread_checker_);
+  RTC_DCHECK_RUN_ON(network_thread_);
   rtcp_receiver_.IncomingPacket(rtcp_packet);
 }
 
@@ -228,7 +227,7 @@ void ModuleRtpRtcpImpl2::SetNonSenderRttMeasurement(bool enabled) {
 }
 
 std::optional<uint32_t> ModuleRtpRtcpImpl2::local_media_ssrc() const {
-  RTC_DCHECK_RUN_ON(&rtcp_thread_checker_);
+  RTC_DCHECK_RUN_ON(network_thread_);
   std::optional<uint32_t> local_ssrc = rtcp_receiver_.local_media_ssrc();
   if (rtp_sender_) {
     RTC_DCHECK(local_ssrc.has_value());
@@ -323,16 +322,17 @@ bool ModuleRtpRtcpImpl2::OnSendingRtpFrame(uint32_t timestamp,
 
   auto closure = [this, timestamp, capture_time, payload_type_optional,
                   force_sender_report] {
-    RTC_DCHECK_RUN_ON(worker_queue_);
+    RTC_DCHECK_RUN_ON(network_thread_);
     rtcp_sender_.SetLastRtpTime(timestamp, capture_time, payload_type_optional);
     // Make sure an RTCP report isn't queued behind a key frame.
     if (rtcp_sender_.TimeToSendRTCPReport(force_sender_report))
       rtcp_sender_.SendRTCP(GetFeedbackState(), kRtcpReport);
   };
-  if (worker_queue_->IsCurrent()) {
+  if (network_thread_->IsCurrent()) {
     closure();
   } else {
-    worker_queue_->PostTask(SafeTask(task_safety_.flag(), std::move(closure)));
+    network_thread_->PostTask(
+        SafeTask(task_safety_.flag(), std::move(closure)));
   }
   return true;
 }
@@ -452,7 +452,7 @@ size_t ModuleRtpRtcpImpl2::MaxRtpPacketSize() const {
 }
 
 void ModuleRtpRtcpImpl2::SetMaxRtpPacketSize(size_t rtp_packet_size) {
-  RTC_DCHECK_RUN_ON(&rtcp_module_checker_);
+  RTC_DCHECK_RUN_ON(network_thread_);
   RTC_DCHECK_LE(rtp_packet_size, IP_PACKET_SIZE)
       << "rtp packet size too large: " << rtp_packet_size;
   RTC_DCHECK_GT(rtp_packet_size, packet_overhead_)
@@ -570,7 +570,7 @@ void ModuleRtpRtcpImpl2::SetTmmbn(std::vector<rtcp::TmmbItem> bounding_set) {
 // Send a Negative acknowledgment packet.
 int32_t ModuleRtpRtcpImpl2::SendNACK(const uint16_t* nack_list,
                                      const uint16_t size) {
-  RTC_DCHECK_RUN_ON(&rtcp_module_checker_);
+  RTC_DCHECK_RUN_ON(network_thread_);
   uint16_t nack_length = size;
   uint16_t start_id = 0;
   int64_t now_ms = env_.clock().TimeInMilliseconds();
@@ -609,7 +609,7 @@ void ModuleRtpRtcpImpl2::SendNack(
 }
 
 bool ModuleRtpRtcpImpl2::TimeToSendFullNackList(int64_t now) const {
-  RTC_DCHECK_RUN_ON(&rtcp_module_checker_);
+  RTC_DCHECK_RUN_ON(network_thread_);
   // Use RTT from RtcpRttStats class if provided.
   int64_t rtt = rtt_ms();
   if (rtt == 0) {
@@ -702,7 +702,7 @@ void ModuleRtpRtcpImpl2::OnReceivedRtcpReportBlocks(
 }
 
 void ModuleRtpRtcpImpl2::set_rtt_ms(int64_t rtt_ms) {
-  RTC_DCHECK_RUN_ON(worker_queue_);
+  RTC_DCHECK_RUN_ON(network_thread_);
   {
     MutexLock lock(&mutex_rtt_);
     rtt_ms_ = rtt_ms;
@@ -726,7 +726,7 @@ const RTPSender* ModuleRtpRtcpImpl2::RtpSender() const {
 }
 
 void ModuleRtpRtcpImpl2::PeriodicUpdate() {
-  RTC_DCHECK_RUN_ON(worker_queue_);
+  RTC_DCHECK_RUN_ON(network_thread_);
 
   Timestamp check_since = env_.clock().CurrentTime() - kRttUpdateInterval;
   std::optional<TimeDelta> rtt =
@@ -740,7 +740,7 @@ void ModuleRtpRtcpImpl2::PeriodicUpdate() {
 }
 
 void ModuleRtpRtcpImpl2::MaybeSendRtcp() {
-  RTC_DCHECK_RUN_ON(worker_queue_);
+  RTC_DCHECK_RUN_ON(network_thread_);
   if (rtcp_sender_.TimeToSendRTCPReport())
     rtcp_sender_.SendRTCP(GetFeedbackState(), kRtcpReport);
 }
@@ -749,7 +749,7 @@ void ModuleRtpRtcpImpl2::MaybeSendRtcp() {
 // is resolved.
 void ModuleRtpRtcpImpl2::MaybeSendRtcpAtOrAfterTimestamp(
     Timestamp execution_time) {
-  RTC_DCHECK_RUN_ON(worker_queue_);
+  RTC_DCHECK_RUN_ON(network_thread_);
   Timestamp now = env_.clock().CurrentTime();
   if (now >= execution_time) {
     MaybeSendRtcp();
@@ -767,14 +767,14 @@ void ModuleRtpRtcpImpl2::MaybeSendRtcpAtOrAfterTimestamp(
 }
 
 void ModuleRtpRtcpImpl2::ScheduleRtcpSendEvaluation(TimeDelta duration) {
-  // We end up here under various sequences including the worker queue, and
+  // We end up here under various sequences including the network thread, and
   // the RTCPSender lock is held.
   // We're assuming that the fact that RTCPSender executes under other sequences
-  // than the worker queue on which it's created on implies that external
+  // than the network thread on which it's created on implies that external
   // synchronization is present and removes this activity before destruction.
   if (duration.IsZero()) {
-    worker_queue_->PostTask(SafeTask(task_safety_.flag(), [this] {
-      RTC_DCHECK_RUN_ON(worker_queue_);
+    network_thread_->PostTask(SafeTask(task_safety_.flag(), [this] {
+      RTC_DCHECK_RUN_ON(network_thread_);
       MaybeSendRtcp();
     }));
   } else {
@@ -786,21 +786,21 @@ void ModuleRtpRtcpImpl2::ScheduleRtcpSendEvaluation(TimeDelta duration) {
 void ModuleRtpRtcpImpl2::ScheduleMaybeSendRtcpAtOrAfterTimestamp(
     Timestamp execution_time,
     TimeDelta duration) {
-  // We end up here under various sequences including the worker queue, and
+  // We end up here under various sequences including the network thread, and
   // the RTCPSender lock is held.
-  // See note in ScheduleRtcpSendEvaluation about why `worker_queue_` can be
+  // See note in ScheduleRtcpSendEvaluation about why `network_thread_` can be
   // accessed.
-  worker_queue_->PostDelayedTask(
+  network_thread_->PostDelayedTask(
       SafeTask(task_safety_.flag(),
                [this, execution_time] {
-                 RTC_DCHECK_RUN_ON(worker_queue_);
+                 RTC_DCHECK_RUN_ON(network_thread_);
                  MaybeSendRtcpAtOrAfterTimestamp(execution_time);
                }),
       duration.RoundUpTo(TimeDelta::Millis(1)));
 }
 
 uint32_t ModuleRtpRtcpImpl2::RtcpSenderSourceSsrc() {
-  RTC_DCHECK_RUN_ON(&rtcp_module_checker_);
+  RTC_DCHECK_RUN_ON(network_thread_);
   uint32_t ssrc = recv_ssrc_callback_();
   // Inform the RtcpReceiver that this is now the SSRC to listen for
   rtcp_receiver_.set_local_media_ssrc(ssrc);
