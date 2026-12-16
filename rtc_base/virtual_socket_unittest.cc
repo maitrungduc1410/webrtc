@@ -44,6 +44,7 @@
 #include "test/create_test_environment.h"
 #include "test/gmock.h"
 #include "test/gtest.h"
+#include "test/run_loop.h"
 #include "test/time_controller/simulated_time_controller.h"
 
 namespace webrtc {
@@ -1195,6 +1196,19 @@ TEST_F(VirtualSocketServerTest, CreatesStandardDistribution) {
       }
     }
   }
+}
+
+// Before a thread is attached to the server, it can be configured from any
+// thread.
+TEST(VirtualSocketServerWithoutThreadTest,
+     ConfiguresDelayBeforeThreadIsAttached) {
+  // Makes the test thread a thread that runs another socket server.
+  test::RunLoop loop;
+  VirtualSocketServer ss;
+  ss.SetDelayOnAddress(SocketAddress("1.1.1.1", 0), 10);
+  ss.set_delay_mean(10);
+  ss.set_delay_stddev(1);
+  ss.UpdateDelayDistribution();
 }
 
 #if RTC_DCHECK_IS_ON && GTEST_HAS_DEATH_TEST && !defined(WEBRTC_ANDROID)

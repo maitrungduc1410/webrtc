@@ -270,7 +270,7 @@ class VirtualSocketServer : public SocketServer {
 
   // If the (transit) delay parameters are modified, this method should be
   // called to recompute the new distribution. Must be called on the thread
-  // that runs this server.
+  // that runs this server, or before a thread is attached to it.
   void UpdateDelayDistribution() RTC_LOCKS_EXCLUDED(mutex_);
 
   // Controls the (uniform) probability that any sent packet is dropped.  This
@@ -301,7 +301,8 @@ class VirtualSocketServer : public SocketServer {
   void WakeUp() override;
   bool CanCreateSockets() const override { return true; }
 
-  // Must be called on the thread that runs this server.
+  // Must be called on the thread that runs this server, or before a thread is
+  // attached to it.
   void SetDelayOnAddress(const SocketAddress& address, int delay_ms);
 
   // Used by TurnPortTest and TcpPortTest (for example), to mimic a case where
@@ -421,6 +422,11 @@ class VirtualSocketServer : public SocketServer {
   // delay. Otherwise, returns a random transit delay chosen from the
   // appropriate distribution.
   uint32_t GetTransitDelay(Socket* socket);
+
+  // Checks that the current thread is the one that runs this server. Before a
+  // thread is attached (`msg_queue_` is null), the server can be set up from
+  // any thread, since nothing runs on it yet.
+  void AssertOnServerThread() const RTC_ASSERT_EXCLUSIVE_LOCK(msg_queue_);
 
   // Basic operations on functions.
   static std::unique_ptr<Function> Accumulate(std::unique_ptr<Function> f);

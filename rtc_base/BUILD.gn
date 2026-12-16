@@ -2593,6 +2593,7 @@ if (rtc_include_tests) {
         "../api/units:time_delta",
         "../api/units:timestamp",
         "../test:create_test_environment",
+        "../test:run_loop",
         "../test:test_support",
         "../test/time_controller",
         "network:received_packet",

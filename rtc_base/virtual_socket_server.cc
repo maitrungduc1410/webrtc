@@ -775,7 +775,7 @@ void VirtualSocketServer::WakeUp() {
 
 void VirtualSocketServer::SetDelayOnAddress(const SocketAddress& address,
                                             int delay_ms) {
-  RTC_DCHECK_RUN_ON(msg_queue_);
+  AssertOnServerThread();
   delay_by_ip_[address.ipaddr()] = delay_ms;
 }
 
@@ -1169,7 +1169,7 @@ void PrintFunction(std::vector<std::pair<double, double> >* f) {
 #endif  // <unused>
 
 void VirtualSocketServer::UpdateDelayDistribution() {
-  RTC_DCHECK_RUN_ON(msg_queue_);
+  AssertOnServerThread();
   MutexLock lock(&mutex_);
   delay_dist_ = CreateDistribution(delay_mean_, delay_stddev_, delay_samples_);
 }
@@ -1225,6 +1225,10 @@ uint32_t VirtualSocketServer::GetTransitDelay(Socket* socket) {
   double delay = (*delay_dist_)[index].second;
   // RTC_LOG_F(LS_INFO) << "random[" << index << "] = " << delay;
   return static_cast<uint32_t>(delay);
+}
+
+void VirtualSocketServer::AssertOnServerThread() const {
+  RTC_DCHECK(msg_queue_ == nullptr || msg_queue_->IsCurrent());
 }
 
 struct FunctionDomainCmp {
