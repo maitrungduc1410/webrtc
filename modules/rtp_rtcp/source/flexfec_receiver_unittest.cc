@@ -167,18 +167,13 @@ TEST_F(FlexfecReceiverTest, FailsOnTruncatedFecPacket) {
 }
 
 TEST_F(FlexfecReceiverTest, FailsOnUnknownMediaSsrc) {
-  const size_t kNumMediaPackets = 1;
-
-  PacketList media_packets;
-  PacketizeFrame(kNumMediaPackets, 0, &media_packets);
-  auto& media_packet = media_packets.front();
+  packet_generator_.NewFrame(1);
+  RtpPacketReceived media_packet =
+      packet_generator_.NextPacket<RtpPacketReceived>(0, kPayloadLength);
   // Corrupt the SSRC.
-  media_packet->data.MutableData()[8] = 0;
-  media_packet->data.MutableData()[9] = 1;
-  media_packet->data.MutableData()[10] = 2;
-  media_packet->data.MutableData()[11] = 3;
+  media_packet.SetSsrc(0x00010203);
 
-  EXPECT_FALSE(receiver_.AddReceivedPacket(ParsePacket(*media_packet)));
+  EXPECT_FALSE(receiver_.AddReceivedPacket(media_packet));
 }
 
 TEST_F(FlexfecReceiverTest, FailsOnUnknownFecSsrc) {
