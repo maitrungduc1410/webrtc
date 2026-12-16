@@ -453,6 +453,17 @@ uint16_t OpenSSLStreamAdapter::GetSslGroupId() const {
 #endif
 }
 
+bool OpenSSLStreamAdapter::UsedHelloRetryRequest() const {
+  if (state_ != SSL_CONNECTED) {
+    return false;
+  }
+#ifdef OPENSSL_IS_BORINGSSL
+  return SSL_used_hello_retry_request(ssl_);
+#else
+  return false;
+#endif
+}
+
 bool OpenSSLStreamAdapter::ExportSrtpKeyingMaterial(
     ZeroOnFreeBuffer<uint8_t>& keying_material) {
   // Arguments are:
@@ -997,6 +1008,11 @@ int OpenSSLStreamAdapter::ContinueSSL() {
       RTC_DCHECK(peer_cert_chain_ || !GetClientAuthEnabled());
 
       state_ = SSL_CONNECTED;
+      if (UsedHelloRetryRequest()) {
+        RTC_LOG(LS_WARNING) << "DTLS handshake needed a HelloRetryRequest, "
+                               "negotiated group "
+                            << GetSslGroupId();
+      }
       if (!WaitingToVerifyPeerCertificate()) {
         // We have everything we need to start the connection, so signal
         // SE_OPEN. If we need a client certificate fingerprint and don't have

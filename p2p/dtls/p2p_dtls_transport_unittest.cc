@@ -541,6 +541,9 @@ class FakeSSLStreamAdapter : public SSLStreamAdapter {
     return impl_->SetSslGroupIds(group_ids);
   }
   uint16_t GetSslGroupId() const override { return impl_->GetSslGroupId(); }
+  bool UsedHelloRetryRequest() const override {
+    return impl_->UsedHelloRetryRequest();
+  }
 
   // StreamInterface overrides.
   StreamState GetState() const override { return impl_->GetState(); }

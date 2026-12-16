@@ -312,6 +312,10 @@ class SSLStreamAdapter : public StreamInterface {
   // completed handshake, or 0 if not applicable (e.g. before the handshake).
   virtual uint16_t GetSslGroupId() const = 0;
 
+  // Whether the most recently completed DTLS 1.3 handshake needed a
+  // HelloRetryRequest.
+  virtual bool UsedHelloRetryRequest() const = 0;
+
  private:
   // If true (default), the client is required to provide a certificate during
   // handshake. If no certificate is given, handshake fails. This applies to

@@ -148,6 +148,7 @@ class OpenSSLStreamAdapter final : public SSLStreamAdapter {
   // Return the the ID of the group used by the adapters most recently
   // completed handshake, or 0 if not applicable (e.g. before the handshake).
   uint16_t GetSslGroupId() const override;
+  bool UsedHelloRetryRequest() const override;
 
  private:
   enum SSLState {

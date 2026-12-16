@@ -696,6 +696,10 @@ uint16_t DtlsTransportInternalImpl::GetSslGroupId() const {
   return dtls_->GetSslGroupId();
 }
 
+bool DtlsTransportInternalImpl::UsedHelloRetryRequest() const {
+  return dtls_ && dtls_->UsedHelloRetryRequest();
+}
+
 uint16_t DtlsTransportInternalImpl::GetSslPeerSignatureAlgorithm() const {
   if (dtls_state() != DtlsTransportState::kConnected) {
     return kSslSignatureAlgorithmUnknown;  // "not applicable"

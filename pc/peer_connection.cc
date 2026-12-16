@@ -2173,16 +2173,30 @@ void PeerConnection::ReportFirstConnectUsageMetrics() {
           DtlsTransportInformation info = dtls_transport->Information();
           int ssl_group_id = info.ssl_group_id().value_or(0);
           if (info.role() && ssl_group_id != 0) {
+            DtlsTransportInternal* internal =
+                info.tls_version() == kDtls13VersionBytes
+                    ? transport_controller_->GetDtlsTransport(mid)
+                    : nullptr;
             switch (*info.role()) {
               case DtlsTransportTlsRole::kClient:
                 RTC_HISTOGRAM_ENUMERATION_SPARSE(
                     "WebRTC.PeerConnection.DtlsKeyExchangeGroupClientRole",
                     ssl_group_id, kSslGroupIdMaxValue);
+                if (internal) {
+                  RTC_HISTOGRAM_BOOLEAN(
+                      "WebRTC.PeerConnection.DtlsHelloRetryRequestClientRole",
+                      internal->UsedHelloRetryRequest());
+                }
                 break;
               case DtlsTransportTlsRole::kServer:
                 RTC_HISTOGRAM_ENUMERATION_SPARSE(
                     "WebRTC.PeerConnection.DtlsKeyExchangeGroupServerRole",
                     ssl_group_id, kSslGroupIdMaxValue);
+                if (internal) {
+                  RTC_HISTOGRAM_BOOLEAN(
+                      "WebRTC.PeerConnection.DtlsHelloRetryRequestServerRole",
+                      internal->UsedHelloRetryRequest());
+                }
                 break;
             }
           }

@@ -1216,6 +1216,27 @@ TEST_F(SSLStreamAdapterTestDTLS, MAYBE_TestDTLSConnectTimeout) {
   EXPECT_EQ(client_buffer_.GetFlushCountForTesting(), 14u);
 }
 
+#ifdef OPENSSL_IS_BORINGSSL
+TEST_F(SSLStreamAdapterTestDTLS, UsedHelloRetryRequest) {
+  using Groups = CryptoOptions::EphemeralKeyExchangeCipherGroups;
+  SetupProtocolVersions(SSL_PROTOCOL_DTLS_13, SSL_PROTOCOL_DTLS_13);
+  ASSERT_TRUE(
+      client_ssl_->SetSslGroupIds({Groups::kX25519, Groups::kSECP384R1}));
+  ASSERT_TRUE(server_ssl_->SetSslGroupIds({Groups::kSECP384R1}));
+
+  TestHandshake();
+  EXPECT_TRUE(client_ssl_->UsedHelloRetryRequest());
+  EXPECT_TRUE(server_ssl_->UsedHelloRetryRequest());
+}
+
+TEST_F(SSLStreamAdapterTestDTLS, NoHelloRetryRequest) {
+  SetupProtocolVersions(SSL_PROTOCOL_DTLS_13, SSL_PROTOCOL_DTLS_13);
+  TestHandshake();
+  EXPECT_FALSE(client_ssl_->UsedHelloRetryRequest());
+  EXPECT_FALSE(server_ssl_->UsedHelloRetryRequest());
+}
+#endif
+
 // Test transfer -- trivial
 TEST_F(SSLStreamAdapterTestDTLS, TestDTLSTransfer) {
   TestHandshake();

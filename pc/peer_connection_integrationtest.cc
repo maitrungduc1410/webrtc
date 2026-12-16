@@ -5375,6 +5375,18 @@ TEST_P(PeerConnectionIntegrationTest, DtlsPqcFieldTrial) {
                "WebRTC.PeerConnection.DtlsKeyExchangeGroupServerRole",
                expected) == 1;
   }));
+  if (SSLStreamAdapter::IsBoringSsl()) {
+    EXPECT_METRIC_TRUE(WaitUntil([&] {
+      return metrics::NumEvents(
+                 "WebRTC.PeerConnection.DtlsHelloRetryRequestClientRole",
+                 false) == 1;
+    }));
+    EXPECT_METRIC_TRUE(WaitUntil([&] {
+      return metrics::NumEvents(
+                 "WebRTC.PeerConnection.DtlsHelloRetryRequestServerRole",
+                 false) == 1;
+    }));
+  }
 }
 
 TEST_P(PeerConnectionIntegrationTest,

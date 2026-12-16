@@ -228,6 +228,7 @@ class FakeDtlsTransport : public DtlsTransportInternal {
     return true;
   }
   uint16_t GetSslGroupId() const override { return 0; }
+  bool UsedHelloRetryRequest() const override { return false; }
   bool GetSrtpCryptoSuite(int* crypto_suite) const override {
     if (!do_dtls_) {
       return false;
