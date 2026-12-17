@@ -86,7 +86,7 @@ luci.project(
             groups = ["all"],
         ),
         acl.entry(acl.LOGDOG_WRITER, groups = ["luci-logdog-chromium-writers"]),
-        acl.entry(acl.SCHEDULER_OWNER, groups = ["project-webrtc-admins"]),
+        acl.entry(acl.SCHEDULER_OPERATOR, groups = ["project-webrtc-admins"]),
     ],
     bindings = [
         luci.binding(
@@ -321,11 +321,6 @@ luci.bucket(
 
 luci.bucket(
     name = "cron",
-    acls = [
-        acl.entry(acl.BUILDBUCKET_TRIGGERER, groups = [
-            "project-webrtc-ci-schedulers",
-        ]),
-    ],
 )
 
 # Commit queue definitions:
