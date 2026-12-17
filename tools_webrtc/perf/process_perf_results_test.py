@@ -22,49 +22,52 @@ import process_perf_results
 
 
 class ProcessPerfResultsTest(unittest.TestCase):
-  def testConfigurePythonPath(self):
-    # pylint: disable=protected-access
-    self.assertEqual(
-        0,
-        process_perf_results._ConfigurePythonPath(
-            os.path.join(_SRC_DIR, 'out/Default')))
-
-  def testUploadToDasboard(self):
-    outdir = os.path.join(_SRC_DIR, 'out/Default')
-    args = mock.Mock(
-        build_properties='{' + '"outdir":"' + outdir + '", ' +
-        '"perf_dashboard_machine_group":"mock_machine_group", ' +
-        '"bot":"mock_bot", ' + '"webrtc_git_hash":"mock_webrtc_git_hash", ' +
-        '"commit_position":"123456", ' +
-        '"build_page_url":"mock_build_page_url", ' +
-        '"dashboard_url":"mock_dashboard_url"' + '}',
-        summary_json='mock_sumary_json',
-        task_output_dir='mock_task_output_dir',
-        test_suite='mock_test_suite',
-    )
-    perftest_output = mock.Mock(
-        absolute=lambda: 'dummy_path/perftest-output.pb',
-        is_file=lambda: True,
-    )
-    with mock.patch('pathlib.Path.rglob') as mocked_rglob:
-      with mock.patch('catapult_uploader.UploadToDashboard') as mocked_upload:
-        mocked_rglob.return_value = [perftest_output]
-        mocked_upload.return_value = 0
+    def test_configure_python_path(self):
         # pylint: disable=protected-access
-        self.assertEqual(0, process_perf_results._UploadToDasboard(args))
+        self.assertEqual(
+            0,
+            process_perf_results._configure_python_path(
+                os.path.join(_SRC_DIR, 'out/Default')))
 
-        import catapult_uploader
-        mocked_upload.assert_called_once_with(
-            catapult_uploader.UploaderOptions(
-                perf_dashboard_machine_group='mock_machine_group',
-                bot='mock_bot',
-                test_suite='mock_test_suite',
-                webrtc_git_hash='mock_webrtc_git_hash',
-                commit_position='123456',
-                build_page_url='mock_build_page_url',
-                dashboard_url='mock_dashboard_url',
-                input_results_file=perftest_output.absolute()))
+    def test_upload_to_dashboard(self):
+        outdir = os.path.join(_SRC_DIR, 'out/Default')
+        args = mock.Mock(
+            build_properties='{' + '"outdir":"' + outdir + '", ' +
+            '"perf_dashboard_machine_group":"mock_machine_group", ' +
+            '"bot":"mock_bot", ' +
+            '"webrtc_git_hash":"mock_webrtc_git_hash", ' +
+            '"commit_position":"123456", ' +
+            '"build_page_url":"mock_build_page_url", ' +
+            '"dashboard_url":"mock_dashboard_url"' + '}',
+            summary_json='mock_sumary_json',
+            task_output_dir='mock_task_output_dir',
+            test_suite='mock_test_suite',
+        )
+        perftest_output = mock.Mock(
+            absolute=lambda: 'dummy_path/perftest-output.pb',
+            is_file=lambda: True,
+        )
+        with mock.patch('pathlib.Path.rglob') as mocked_rglob:
+            with mock.patch(
+                    'catapult_uploader.UploadToDashboard') as mocked_upload:
+                mocked_rglob.return_value = [perftest_output]
+                mocked_upload.return_value = 0
+                # pylint: disable=protected-access
+                self.assertEqual(
+                    0, process_perf_results._upload_to_dashboard(args))
+
+                import catapult_uploader
+                mocked_upload.assert_called_once_with(
+                    catapult_uploader.UploaderOptions(
+                        perf_dashboard_machine_group='mock_machine_group',
+                        bot='mock_bot',
+                        test_suite='mock_test_suite',
+                        webrtc_git_hash='mock_webrtc_git_hash',
+                        commit_position='123456',
+                        build_page_url='mock_build_page_url',
+                        dashboard_url='mock_dashboard_url',
+                        input_results_file=perftest_output.absolute()))
 
 
 if (__name__) == '__main__':
-  unittest.main()
+    unittest.main()
