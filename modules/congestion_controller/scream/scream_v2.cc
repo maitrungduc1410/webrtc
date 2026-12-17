@@ -45,6 +45,7 @@ void ScreamV2::SetTargetBitrateConstraints(DataRate min,
   min_target_bitrate_ = min;
   max_target_bitrate_ = max;
   if (!first_feedback_processed_) {
+    starting_rate_ = start;
     target_rate_ = start;
   }
   RTC_LOG_F(LS_VERBOSE) << "min_target_bitrate_=" << min_target_bitrate_
@@ -430,6 +431,10 @@ void ScreamV2::UpdateTargetRate(const ScreamFeedback& parsed) {
       std::clamp(target_rate, min_target_bitrate_, max_target_bitrate_);
 
   target_rate_ = target_rate;
+  if (allow_initial_ref_window_clamping_ && starting_rate_.IsFinite() &&
+      target_rate_ > 1.5 * starting_rate_) {
+    allow_initial_ref_window_clamping_ = false;
+  }
 }
 
 void ScreamV2::UpdateReceiveRate(const ScreamFeedback& feedback) {

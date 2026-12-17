@@ -198,7 +198,7 @@ struct ScreamV2Parameters {
   FieldTrialParameter<bool> use_feedback_interval_for_virtual_rtt;
 
   // If true, reference window is clamped to received rate on the first
-  // congestion event after the first RTT.
+  // congestion event before `target_rate_` exceeds 1.5x the starting rate.
   FieldTrialParameter<bool> allow_initial_ref_window_clamping;
 
   // Parameters for reducing reference window undershoot at congestion when

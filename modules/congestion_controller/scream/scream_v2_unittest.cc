@@ -1028,5 +1028,61 @@ TEST(ScreamV2Test,
   EXPECT_EQ(scream.pacing_rate(), scream.target_rate() * 1.5);
 }
 
+TEST(ScreamV2Test, DisarmsInitialRefWindowClampingAfterTargetRateGrows) {
+  SimulatedClock clock(Timestamp::Seconds(1'234));
+  Environment env = CreateTestEnvironment({.time = &clock});
+  ScreamV2 scream(env);
+  const DataRate kStartingRate = DataRate::KilobitsPerSec(300);
+  scream.SetTargetBitrateConstraints(DataRate::KilobitsPerSec(30),
+                                     DataRate::KilobitsPerSec(5000),
+                                     kStartingRate);
+  CcFeedbackGenerator feedback_generator(
+      {.network_config = {.queue_delay_ms = 100}, .send_as_ect1 = true});
+
+  // Ramp up without congestion well past 1.5x the starting rate so initial
+  // ref_window clamping is disarmed.
+  for (int i = 0;
+       i < 200 && scream.target_rate() < DataRate::KilobitsPerSec(1500); ++i) {
+    TransportPacketsFeedback feedback =
+        feedback_generator.ProcessUntilNextFeedback(
+            scream.target_rate(), clock, [&](const SentPacket& packet) {
+              scream.OnPacketSent(packet.data_in_flight);
+            });
+    scream.OnTransportPacketsFeedback(feedback);
+  }
+  ASSERT_GT(scream.target_rate(), DataRate::KilobitsPerSec(1500));
+  ASSERT_TRUE(scream.last_reaction_to_congestion_time().IsInfinite());
+
+  // Lower the send rate so `received_rate_` drops well below `target_rate_`.
+  for (int i = 0;
+       i < 30 && scream.received_rate() >= DataRate::KilobitsPerSec(300); ++i) {
+    TransportPacketsFeedback feedback =
+        feedback_generator.ProcessUntilNextFeedback(
+            DataRate::KilobitsPerSec(200), clock,
+            [&](const SentPacket& packet) {
+              scream.OnPacketSent(packet.data_in_flight);
+            });
+    scream.OnTransportPacketsFeedback(feedback);
+  }
+  ASSERT_LT(scream.received_rate(), DataRate::KilobitsPerSec(300));
+  const DataSize ref_window_before_ce = scream.ref_window();
+  ASSERT_GT(ref_window_before_ce, DataSize::Bytes(35000));
+
+  // Trigger the first congestion event. Because clamping was disarmed,
+  // `ref_window_` takes only a normal CE backoff instead of clamping down to
+  // `received_rate_ * (rtt + hold)`.
+  TransportPacketsFeedback ce_feedback =
+      feedback_generator.ProcessUntilNextFeedback(
+          DataRate::KilobitsPerSec(200), clock, [&](const SentPacket& packet) {
+            scream.OnPacketSent(packet.data_in_flight);
+          });
+  ASSERT_FALSE(ce_feedback.packet_feedbacks.empty());
+  ce_feedback.packet_feedbacks[0].ecn = EcnMarking::kCe;
+  scream.OnTransportPacketsFeedback(ce_feedback);
+
+  EXPECT_TRUE(scream.last_reaction_to_congestion_time().IsFinite());
+  EXPECT_GT(scream.ref_window(), 0.9 * ref_window_before_ce);
+}
+
 }  // namespace
 }  // namespace webrtc

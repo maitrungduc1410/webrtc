@@ -162,6 +162,7 @@ class ScreamV2 {
 
   DataRate max_target_bitrate_ = DataRate::PlusInfinity();
   DataRate min_target_bitrate_ = DataRate::Zero();
+  DataRate starting_rate_ = DataRate::Zero();
   DataRate target_rate_ = DataRate::Zero();
 
   // Upper limit on the number of bytes that should be in

@@ -252,8 +252,9 @@ yet fully implemented.
     clamps `ref_window_` down to
     `max(min_ref_window, received_rate_ * (rtt + feedback_hold_time_))` if that
     produces a larger reduction than `backoff`. This quickly corrects an overly
-    high initial starting bitrate. See
-    [scream_v2.cc:L265-L278](https://webrtc.googlesource.com/src/+/main/modules/congestion_controller/scream/scream_v2.cc#265).
+    high initial starting bitrate, and is disarmed once `target_rate_` exceeds
+    `1.5 * starting_rate_`. See
+    [scream_v2.cc:L204-L213](https://webrtc.googlesource.com/src/+/main/modules/congestion_controller/scream/scream_v2.cc#204).
 - **Inflection Point (`ref_window_i_`) Scaling Factor:**
   - The spec uses a factor of **8** in
     `scl_t = ((ref_wnd - ref_wnd_i) / ref_wnd_i) * 8`
