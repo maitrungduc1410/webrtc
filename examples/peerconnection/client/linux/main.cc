@@ -36,10 +36,6 @@ class CustomSocketServer : public webrtc::PhysicalSocketServer {
       : wnd_(wnd), conductor_(nullptr), client_(nullptr) {}
   ~CustomSocketServer() override {}
 
-  void SetMessageQueue(webrtc::Thread* queue) override {
-    message_queue_ = queue;
-  }
-
   void set_client(PeerConnectionClient* client) { client_ = client; }
   void set_conductor(Conductor* conductor) { conductor_ = conductor; }
 
@@ -56,14 +52,14 @@ class CustomSocketServer : public webrtc::PhysicalSocketServer {
 
     if (!wnd_->IsWindow() && !conductor_->connection_active() &&
         client_ != nullptr && !client_->is_connected()) {
-      message_queue_->Quit();
+      // Wait() runs on the thread that this socket server belongs to.
+      webrtc::Thread::Current()->Quit();
     }
     return webrtc::PhysicalSocketServer::Wait(webrtc::TimeDelta::Zero(),
                                               process_io);
   }
 
  protected:
-  webrtc::Thread* message_queue_;
   GtkMainWnd* wnd_;
   Conductor* conductor_;
   PeerConnectionClient* client_;
