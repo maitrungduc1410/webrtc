@@ -217,6 +217,12 @@ void RtpReceiverBase::SetObserver(RtpReceiverObserverInterface* observer) {
 
 void RtpReceiverBase::NotifyFirstPacketReceived(uint32_t ssrc) {
   RTC_DCHECK_RUN_ON(&signaling_thread_checker_);
+  // The receiver may be notified again, e.g. when a new unsignaled stream
+  // replaces the one the receiver is bound to. Only the first packet of the
+  // receiver is reported to the observer.
+  if (received_first_packet_) {
+    return;
+  }
   // Set received_first_packet_ before notifying observer so that if the
   // callback synchronously calls SetObserver(), the new observer receives the
   // notification.

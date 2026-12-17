@@ -186,7 +186,7 @@ class MockRtpReceiverObserver : public RtpReceiverObserverInterface {
 
   void OnFirstPacketReceived(webrtc::MediaType media_type) override {
     ASSERT_EQ(expected_media_type_, media_type);
-    first_packet_received_ = true;
+    ++first_packet_received_count_;
   }
   void OnFirstPacketReceivedAfterReceptiveChange(
       webrtc::MediaType media_type) override {
@@ -199,7 +199,12 @@ class MockRtpReceiverObserver : public RtpReceiverObserverInterface {
     last_csrc_changed_ = csrc_changed;
   }
 
-  bool first_packet_received() const { return first_packet_received_; }
+  bool first_packet_received() const {
+    return first_packet_received_count_ > 0;
+  }
+  int first_packet_received_count() const {
+    return first_packet_received_count_;
+  }
   bool first_packet_received_after_receptive_change() const {
     return first_packet_received_after_receptive_change_;
   }
@@ -210,7 +215,7 @@ class MockRtpReceiverObserver : public RtpReceiverObserverInterface {
   ~MockRtpReceiverObserver() override {}
 
  private:
-  bool first_packet_received_ = false;
+  int first_packet_received_count_ = 0;
   bool first_packet_received_after_receptive_change_ = false;
   bool source_changed_ = false;
   bool last_ssrc_changed_ = false;

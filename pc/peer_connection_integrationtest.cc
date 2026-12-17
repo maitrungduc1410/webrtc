@@ -1872,6 +1872,12 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
   for (const auto& receiver : receivers) {
     ASSERT_TRUE(WaitUntil([&] { return !receiver->GetSources().empty(); }));
   }
+  // GetSources() only reports frames once the receiver has been bound to the
+  // SSRC, which happens together with the first packet notification.
+  ASSERT_THAT(callee()->rtp_receiver_observers(), SizeIs(2));
+  for (const auto& rtp_observer : callee()->rtp_receiver_observers()) {
+    EXPECT_EQ(rtp_observer->first_packet_received_count(), 1);
+  }
 
   // Make the caller send with new SSRCs by applying a local offer with modified
   // SSRCs. The offer isn't signaled, so the callee doesn't renegotiate and
@@ -1921,6 +1927,10 @@ TEST_F(PeerConnectionIntegrationTestUnifiedPlan,
         report->GetStatsOfType<RTCInboundRtpStreamStats>();
     ASSERT_THAT(inbound_rtps, SizeIs(1));
     EXPECT_EQ(inbound_rtps[0]->ssrc, new_ssrc);
+  }
+  // Rebinding to the new SSRCs must not report a first packet again.
+  for (const auto& rtp_observer : callee()->rtp_receiver_observers()) {
+    EXPECT_EQ(rtp_observer->first_packet_received_count(), 1);
   }
 }
 

@@ -318,18 +318,24 @@ TEST(AudioRtpReceiver, OnChangedBeforeSetupWithChannelFromConstructor) {
 
 class FakeRtpReceiverObserver : public RtpReceiverObserverInterface {
  public:
-  void OnFirstPacketReceived(MediaType media_type) override {}
+  void OnFirstPacketReceived(MediaType media_type) override {
+    ++first_packet_received_count_;
+  }
   void OnSourceChanged(bool ssrc_changed, bool csrc_changed) override {
     source_changed_count_++;
     last_ssrc_changed_ = ssrc_changed;
     last_csrc_changed_ = csrc_changed;
   }
 
+  int first_packet_received_count() const {
+    return first_packet_received_count_;
+  }
   int source_changed_count() const { return source_changed_count_; }
   bool last_ssrc_changed() const { return last_ssrc_changed_; }
   bool last_csrc_changed() const { return last_csrc_changed_; }
 
  private:
+  int first_packet_received_count_ = 0;
   int source_changed_count_ = 0;
   bool last_ssrc_changed_ = false;
   bool last_csrc_changed_ = false;
@@ -421,6 +427,37 @@ TEST_F(AudioRtpReceiverSourceTrackerTest, ObserverTeardownStopsNotifications) {
                               Timestamp::Millis(120));
 
   EXPECT_EQ(observer.source_changed_count(), 1);
+}
+
+// A first packet notification for a new SSRC, e.g. when a new unsignaled
+// stream replaces the one the receiver is bound to, must not be reported to
+// the observer again.
+TEST_F(AudioRtpReceiverSourceTrackerTest, FirstPacketReceivedReportedOnce) {
+  FakeRtpReceiverObserver observer;
+  receiver_->SetObserver(&observer);
+
+  receiver_->NotifyFirstPacketReceived(kSsrc);
+  EXPECT_EQ(observer.first_packet_received_count(), 1);
+
+  receiver_->NotifyFirstPacketReceived(kSsrc + 1);
+  EXPECT_EQ(observer.first_packet_received_count(), 1);
+
+  receiver_->SetObserver(nullptr);
+}
+
+TEST_F(AudioRtpReceiverSourceTrackerTest,
+       FirstPacketReceivedReportedOnceToLateObserver) {
+  receiver_->NotifyFirstPacketReceived(kSsrc);
+
+  // Setting the observer reports the first packet that was already received.
+  FakeRtpReceiverObserver observer;
+  receiver_->SetObserver(&observer);
+  EXPECT_EQ(observer.first_packet_received_count(), 1);
+
+  receiver_->NotifyFirstPacketReceived(kSsrc + 1);
+  EXPECT_EQ(observer.first_packet_received_count(), 1);
+
+  receiver_->SetObserver(nullptr);
 }
 
 // Tests the SSRC state that the receiver maintains on the signaling thread.

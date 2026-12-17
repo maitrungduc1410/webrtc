@@ -104,7 +104,8 @@ class RtpReceiverInternal : public RtpReceiverInterface {
   virtual void SetUnsignaledSsrc_s(uint32_t ssrc) = 0;
 
   // Call this to notify the RtpReceiver when the first packet has been received
-  // on the corresponding channel.
+  // on the corresponding channel. The observer is only notified for the first
+  // call; subsequent calls (e.g. for a new SSRC) are ignored.
   virtual void NotifyFirstPacketReceived(uint32_t ssrc) = 0;
   // Similar to the above but done whenever the receptive flag changed.
   virtual void NotifyFirstPacketReceivedAfterReceptiveChange(uint32_t ssrc) = 0;
