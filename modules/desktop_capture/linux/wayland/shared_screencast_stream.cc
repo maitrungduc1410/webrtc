@@ -796,7 +796,10 @@ std::unique_ptr<SharedDesktopFrame>
 SharedScreenCastStreamPrivate::CaptureFrame() {
   MutexLock latest_frame_lock(&latest_frame_lock_);
 
-  if (!pw_ || !pw_->stream || !latest_available_frame_) {
+  // Do not inspect `pw_` here: StopAndCleanupStream() may reset `pw_`
+  // concurrently from the portal thread after clearing
+  // `latest_available_frame_` under `latest_frame_lock_`.
+  if (!latest_available_frame_) {
     return std::unique_ptr<SharedDesktopFrame>{};
   }
 
