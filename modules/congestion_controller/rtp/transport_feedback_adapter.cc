@@ -376,18 +376,21 @@ TransportFeedbackAdapter::ProcessCongestionControlFeedback(
     if (packet_info.arrival_time_offset.IsFinite()) {
       // Arrival time offset (ATO) is expected to be bounded by:
       // 1. The interval between this feedback and the last received feedback
-      //    (using the receiver's NTP report timestamps). Under RFC 8888,
-      //    received packets must be reported. Since previously acknowledged
-      //    packets are erased from `history_`, any packet newly acknowledged
-      //    here must have arrived after the previous received feedback was
-      //    generated.
+      //    (using the receiver's NTP report timestamps) plus a 10 ms slack.
+      //    Under RFC 8888, received packets must be reported and previously
+      //    acknowledged packets are erased from `history_`. However, a newly
+      //    acknowledged packet can still have an arrival timestamp earlier than
+      //    the previous feedback's report timestamp (e.g. up to ~10 ms when
+      //    socket RX timestamps are buffered/aligned behind the receiver's
+      //    report timestamp, or due to feedback-generation lag / reordering).
       // 2. The round-trip elapsed time between packet send and feedback
-      // receive.
-      //    A packet cannot arrive before it was sent, so the time the receiver
-      //    held the packet (ATO) cannot exceed the total round-trip duration.
+      //    receive. A packet cannot arrive before it was sent, so the time the
+      //    receiver held the packet (ATO) cannot exceed the total round-trip
+      //    duration.
+      constexpr TimeDelta kMaxFeedbackReportLag = TimeDelta::Millis(10);
       TimeDelta time_between_two_last_feedback =
           feedback_delta > TimeDelta::Zero()
-              ? feedback_delta + TimeDelta::Millis(1)
+              ? feedback_delta + kMaxFeedbackReportLag
               : TimeDelta::PlusInfinity();
       TimeDelta feedback_send_time_delta =
           std::max(feedback_receive_time - packet_feedback->sent.send_time,
