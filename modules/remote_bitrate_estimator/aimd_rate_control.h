@@ -108,6 +108,14 @@ class AimdRateControl {
   FieldTrialFlag disable_estimate_bounded_increase_{"Disabled"};
   FieldTrialParameter<bool> use_current_estimate_as_min_upper_bound_{"c_upper",
                                                                      true};
+  // WebRTC-Bwe-AimdFastRecovery: if enabled, the link capacity estimate is
+  // reset after `link_capacity_timeout_` without a decrease, which switches the
+  // increase from additive to multiplicative until the next overuse. Without
+  // this, a link capacity estimate from before the capacity went up can hold
+  // the bitrate back for minutes at high bitrates.
+  FieldTrialFlag link_capacity_timeout_enabled_{"Enabled"};
+  FieldTrialParameter<TimeDelta> link_capacity_timeout_{"timeout",
+                                                        TimeDelta::Seconds(30)};
   std::optional<DataRate> last_decrease_;
 };
 }  // namespace webrtc

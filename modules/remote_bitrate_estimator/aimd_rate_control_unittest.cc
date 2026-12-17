@@ -270,4 +270,67 @@ TEST(AimdRateControlTest, EstimateNotLimitedByNetworkEstimateIfDisabled) {
             network_estimate.link_capacity_upper);
 }
 
+// Backs off from `bitrate` after an overuse with the acknowledged rate at
+// `bitrate`, which sets the link capacity estimate, and then runs for
+// `duration` without overuse. Returns the estimate at the end.
+DataRate EstimateAfterBackOff(AimdRateControl& aimd_rate_control,
+                              DataRate bitrate,
+                              TimeDelta duration) {
+  Timestamp now = kInitialTime;
+  aimd_rate_control.SetEstimate(bitrate, now);
+  now += TimeDelta::Millis(100);
+  aimd_rate_control.Update({BandwidthUsage::kBwOverusing, bitrate}, now);
+  const Timestamp end = now + duration;
+  while (now < end) {
+    now += TimeDelta::Millis(100);
+    aimd_rate_control.Update(
+        {BandwidthUsage::kBwNormal, aimd_rate_control.LatestEstimate()}, now);
+  }
+  return aimd_rate_control.LatestEstimate();
+}
+
+TEST(AimdRateControlTest, RecoversSlowlyFromBackOffAtHighBitrate) {
+  AimdRateControl aimd_rate_control(CreateTestFieldTrials(),
+                                    /*send_side=*/true);
+  constexpr DataRate kBitrate = DataRate::KilobitsPerSec(20'000);
+  // The additive increase is about one packet per response time, which is a
+  // tiny fraction of the back off at this bitrate.
+  EXPECT_LT(
+      EstimateAfterBackOff(aimd_rate_control, kBitrate, TimeDelta::Seconds(5)),
+      kFractionAfterOveruse * kBitrate + DataRate::KilobitsPerSec(500));
+}
+
+TEST(AimdRateControlTest, AdditiveIncreaseBeforeLinkCapacityTimeout) {
+  AimdRateControl aimd_rate_control(
+      CreateTestFieldTrials("WebRTC-Bwe-AimdFastRecovery/Enabled/"),
+      /*send_side=*/true);
+  constexpr DataRate kBitrate = DataRate::KilobitsPerSec(20'000);
+  // The default timeout is 30 s.
+  EXPECT_LT(
+      EstimateAfterBackOff(aimd_rate_control, kBitrate, TimeDelta::Seconds(25)),
+      kFractionAfterOveruse * kBitrate + DataRate::KilobitsPerSec(500));
+}
+
+TEST(AimdRateControlTest, MultiplicativeIncreaseAfterLinkCapacityTimeout) {
+  AimdRateControl aimd_rate_control(
+      CreateTestFieldTrials("WebRTC-Bwe-AimdFastRecovery/Enabled/"),
+      /*send_side=*/true);
+  constexpr DataRate kBitrate = DataRate::KilobitsPerSec(20'000);
+  // Without an overuse for 30 s, the link capacity estimate is reset and the
+  // increase is multiplicative.
+  EXPECT_GT(
+      EstimateAfterBackOff(aimd_rate_control, kBitrate, TimeDelta::Seconds(40)),
+      1.2 * kBitrate);
+}
+
+TEST(AimdRateControlTest, LinkCapacityTimeoutIsConfigurable) {
+  AimdRateControl aimd_rate_control(
+      CreateTestFieldTrials("WebRTC-Bwe-AimdFastRecovery/Enabled,timeout:5s/"),
+      /*send_side=*/true);
+  constexpr DataRate kBitrate = DataRate::KilobitsPerSec(20'000);
+  EXPECT_GT(
+      EstimateAfterBackOff(aimd_rate_control, kBitrate, TimeDelta::Seconds(12)),
+      1.2 * kBitrate);
+}
+
 }  // namespace webrtc

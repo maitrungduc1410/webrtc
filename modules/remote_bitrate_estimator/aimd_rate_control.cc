@@ -85,6 +85,8 @@ AimdRateControl::AimdRateControl(const FieldTrialsView& key_value_config,
       {&disable_estimate_bounded_increase_,
        &use_current_estimate_as_min_upper_bound_},
       key_value_config.Lookup("WebRTC-Bwe-EstimateBoundedIncrease"));
+  ParseFieldTrial({&link_capacity_timeout_enabled_, &link_capacity_timeout_},
+                  key_value_config.Lookup("WebRTC-Bwe-AimdFastRecovery"));
   RTC_LOG(LS_INFO) << "Using aimd rate control with back off factor " << beta_;
 }
 
@@ -231,6 +233,21 @@ void AimdRateControl::ChangeBitrate(const RateControlInput& input,
     case RateControlState::kRcIncrease: {
       if (estimated_throughput > link_capacity_.UpperBound())
         link_capacity_.Reset();
+      if (link_capacity_timeout_enabled_ && link_capacity_.has_estimate() &&
+          at_time - time_last_bitrate_decrease_ >= link_capacity_timeout_) {
+        // No overuse for a long time. When competing flows share the link,
+        // overuses happen every 10-15 seconds at typical bitrates, so the
+        // additive increase keeps them converging to a fair share. A longer
+        // time without overuse suggests that the link capacity estimate is
+        // stale, e.g. because the capacity went up. Reset it to increase
+        // multiplicatively until the next overuse.
+        // The default timeout (30 s) is twice the typical time between
+        // overuses, so that calls at today's typical bitrates, where overuses
+        // happen at least that often, keep the current behavior. The time
+        // between overuses grows with the bitrate, so the timeout mainly
+        // takes effect at high bitrates.
+        link_capacity_.Reset();
+      }
 
       // We limit the new bitrate based on the troughput to avoid unlimited
       // bitrate increases. We allow a bit more lag at very low rates to not too
