@@ -15,7 +15,7 @@ vars = {
   # chromium waterfalls. More info at: crbug.com/570091.
   'checkout_configuration': 'default',
   'checkout_instrumented_libraries': 'checkout_linux and checkout_configuration == "default"',
-  'chromium_revision': '49d8f5e58b78cc88a965952b2f242decd4347200',
+  'chromium_revision': '343754f9dfe033e85b8024dae867f9aa88b95268',
 
   # Fetch the prebuilt binaries for llvm-cov and llvm-profdata. Needed to
   # process the raw profiles produced by instrumented targets (built with
@@ -84,13 +84,13 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/ios': {
-    'url': 'https://chromium.googlesource.com/chromium/src/ios@8bda0c61b2a93d3368de2e67d9b56353acae256b',
+    'url': 'https://chromium.googlesource.com/chromium/src/ios@91275e891a706d6329d76ecf8e5bee1df3d92536',
     'condition': 'checkout_ios',
   },
   'src/testing':
-    'https://chromium.googlesource.com/chromium/src/testing@22f326ea8176a32dd80b5b728cc2db2479c6ae5f',
+    'https://chromium.googlesource.com/chromium/src/testing@91c66a9ad33959481d3487deb897da15065f85bf',
   'src/third_party':
-    'https://chromium.googlesource.com/chromium/src/third_party@c78c37e2d5c9ed3c9ddc739e90df099e5ca8e9a6',
+    'https://chromium.googlesource.com/chromium/src/third_party@251f18a4796dc8dcd5a01af61a376d20e518a360',
 
   'src/buildtools/third_party/mold/cipd': {
       'packages': [
@@ -524,7 +524,7 @@ deps = {
       'condition': 'checkout_linux',
   },
   'src/third_party/freetype/src':
-    'https://chromium.googlesource.com/chromium/src/third_party/freetype2.git@bc3f61f410d19c9acd274f0068c292046fce0cb1',
+    'https://chromium.googlesource.com/chromium/src/third_party/freetype2.git@28c9638df3886c45ef9ff59c2d2179d627c0301d',
   'src/third_party/harfbuzz/src':
     'https://chromium.googlesource.com/external/github.com/harfbuzz/harfbuzz.git@c8f3caa93552614c7f2dac71d506671fbe07dacf',
   'src/third_party/highway/src':
@@ -533,7 +533,7 @@ deps = {
     'url': 'https://chromium.googlesource.com/external/github.com/google/benchmark.git@a6b4a9f00b36c19af9997d68a1cf6e0b5b3d032c',
   },
   'src/third_party/libpfm4/src':
-    Var('chromium_git') + '/external/git.code.sf.net/p/perfmon2/libpfm4.git' + '@' + '20eecc66c1864b39cc4f6fbe5b20a7b8cf616ddb',
+    Var('chromium_git') + '/external/git.code.sf.net/p/perfmon2/libpfm4.git' + '@' + 'd0e44b94c79a0ae1709ac7af13341e2ca6d7adc4',
   # WebRTC-only dependency (not present in Chromium).
   'src/third_party/gtest-parallel':
     'https://chromium.googlesource.com/external/github.com/google/gtest-parallel@cd488bdedc1d2cffb98201a17afc1b298b0b90f1',
@@ -688,7 +688,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/tools':
-    'https://chromium.googlesource.com/chromium/src/tools@11db65326fcfa10333592594d9164dfe5a41fbd4',
+    'https://chromium.googlesource.com/chromium/src/tools@52b473ef00ebcd06ff5b2064dc15a34c3f1e7d5d',
 
   'src/third_party/hamcrest/cipd': {
       'packages': [
@@ -868,7 +868,7 @@ deps = {
       'packages': [
           {
               'package': 'chromium/third_party/android_deps/autorolled',
-              'version': 'H8Itpf8XS4de14JCgXhC99hnEdNQmdJNQLn9yCvxYuIC',
+              'version': 'yl3brKnMglGpC2OROOPXtTVIs8xmBQ3ibDRHJPWZKFEC',
           },
       ],
       'condition': 'checkout_android and non_git_source',
