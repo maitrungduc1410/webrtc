@@ -15,7 +15,7 @@ vars = {
   # chromium waterfalls. More info at: crbug.com/570091.
   'checkout_configuration': 'default',
   'checkout_instrumented_libraries': 'checkout_linux and checkout_configuration == "default"',
-  'chromium_revision': '1772e3a62b22853c2c1bb404cf446e37f69a141c',
+  'chromium_revision': '49d8f5e58b78cc88a965952b2f242decd4347200',
 
   # Fetch the prebuilt binaries for llvm-cov and llvm-profdata. Needed to
   # process the raw profiles produced by instrumented targets (built with
@@ -75,7 +75,7 @@ vars = {
 
 deps = {
   'src/build':
-    'https://chromium.googlesource.com/chromium/src/build@faf50db53339645764b434a1dc6b4765b9ec9efd',
+    'https://chromium.googlesource.com/chromium/src/build@669452594a00f2580fbc979c8f047c5c86a386f9',
   'src/buildtools':
     'https://chromium.googlesource.com/chromium/src/buildtools@60e93db155d70aacfee288d6d32953fa721bd73f',
   # Gradle 6.6.1. Used for testing Android Studio project generation for WebRTC.
@@ -84,13 +84,13 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/ios': {
-    'url': 'https://chromium.googlesource.com/chromium/src/ios@ad4f964c21e17a56031b1ff54fb0618d484cac91',
+    'url': 'https://chromium.googlesource.com/chromium/src/ios@8bda0c61b2a93d3368de2e67d9b56353acae256b',
     'condition': 'checkout_ios',
   },
   'src/testing':
-    'https://chromium.googlesource.com/chromium/src/testing@ba68c720ccab77e744451a2575e7d0f62e60a6a8',
+    'https://chromium.googlesource.com/chromium/src/testing@22f326ea8176a32dd80b5b728cc2db2479c6ae5f',
   'src/third_party':
-    'https://chromium.googlesource.com/chromium/src/third_party@1c4b0135fcba3b925c4fb4a6a9c451affcf12ab9',
+    'https://chromium.googlesource.com/chromium/src/third_party@c78c37e2d5c9ed3c9ddc739e90df099e5ca8e9a6',
 
   'src/buildtools/third_party/mold/cipd': {
       'packages': [
@@ -513,7 +513,7 @@ deps = {
   'src/third_party/crc32c/src':
     'https://chromium.googlesource.com/external/github.com/google/crc32c.git@2bbb3be42e20a0e6c0f7b39dc07dc863d9ffbc07',
   'src/third_party/depot_tools':
-    'https://chromium.googlesource.com/chromium/tools/depot_tools.git@61e27da81a83919598ea5f6942432c5e58a05394',
+    'https://chromium.googlesource.com/chromium/tools/depot_tools.git@6c365a2e3ff5e78c24a658d46fd88f355773c0e3',
   'src/third_party/ffmpeg':
     'https://chromium.googlesource.com/chromium/third_party/ffmpeg.git@6c7ee778ffcc6c587806677d7d6b7e1c901409d9',
   'src/third_party/flatbuffers/src':
@@ -542,7 +542,7 @@ deps = {
       'condition': 'checkout_android',
   },
   'src/third_party/googletest/src':
-    'https://chromium.googlesource.com/external/github.com/google/googletest.git@fcf5529f043a9f445af921815a8013577a69ed75',
+    'https://chromium.googlesource.com/external/github.com/google/googletest.git@784e0bed096412f1ce2e623283478ad0019411a8',
 
   # Always download Linux x64 package regardless of host OS for RBE workers.
   'src/third_party/cpython3/linux-amd64': {
@@ -688,7 +688,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/tools':
-    'https://chromium.googlesource.com/chromium/src/tools@4e3a8490b7cf70f4c7463dc421fe176058988d6e',
+    'https://chromium.googlesource.com/chromium/src/tools@11db65326fcfa10333592594d9164dfe5a41fbd4',
 
   'src/third_party/hamcrest/cipd': {
       'packages': [
