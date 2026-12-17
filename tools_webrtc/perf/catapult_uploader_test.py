@@ -15,43 +15,21 @@ import unittest
 from unittest.mock import MagicMock
 
 
-# This tests requires the webrtc_dashboard_upload target to be built before
+_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+_SRC_DIR = os.path.abspath(os.path.join(_SCRIPT_DIR, os.pardir, os.pardir))
+
+
+# This test requires the webrtc_dashboard_upload target to be built before
 # running the tests.
 def _configure_python_path():
-    # We just yank the python scripts we require into the PYTHONPATH. You could
-    # also imagine a solution where we use for instance
-    # protobuf:py_proto_runtime to copy catapult and protobuf code to out/.
-    # This is the convention in Chromium and WebRTC python scripts. We do need
-    # to build histogram_pb2 however, so that's why we add out/ to sys.path
-    # below.
-    #
-    # It would be better if there was an equivalent to py_binary in GN, but
-    # there's not.
-    script_dir = os.path.dirname(os.path.realpath(__file__))
-    checkout_root = os.path.abspath(
-        os.path.join(script_dir, os.pardir, os.pardir))
-
-    sys.path.insert(
-        0, os.path.join(checkout_root, 'third_party', 'catapult', 'tracing'))
-    sys.path.insert(
-        0, os.path.join(checkout_root, 'third_party', 'protobuf', 'python'))
-
-    # The webrtc_dashboard_upload gn rule will build the protobuf stub for
-    # python, so put it in the path for this script before we attempt to import
-    # it.
-    histogram_proto_path = os.path.join(os.path.join('../../out/Default'),
-                                        'pyproto', 'tracing', 'tracing',
-                                        'proto')
-    sys.path.insert(0, histogram_proto_path)
-
-    # Fail early in case the proto hasn't been built.
-    from tracing.proto import histogram_proto
-    if not histogram_proto.HAS_PROTO:
+    if _SCRIPT_DIR not in sys.path:
+        sys.path.insert(0, _SCRIPT_DIR)
+    import process_perf_results
+    outdir = os.path.join(_SRC_DIR, 'out', 'Default')
+    # pylint: disable=protected-access
+    if process_perf_results._configure_python_path(outdir) != 0:
         raise ImportError(
-            'Could not find histogram_pb2. You need to build the '
-            'webrtc_dashboard_upload target before invoking this '
-            'script. Expected to find '
-            'histogram_pb2.py in %s.' % histogram_proto_path)
+            'Failed to configure Python path for catapult_uploader_test.')
 
 
 def _create_histogram(name='hist',

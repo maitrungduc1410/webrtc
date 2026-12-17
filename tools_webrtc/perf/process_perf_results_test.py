@@ -14,10 +14,11 @@ import sys
 import unittest
 from unittest import mock
 
-_SCRIPT_DIR = os.path.dirname(__file__)
+_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
 _SRC_DIR = os.path.normpath(os.path.join(_SCRIPT_DIR, '..', '..'))
 
-sys.path.insert(0, os.path.join(_SRC_DIR, 'third_party', 'protobuf', 'python'))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
 import process_perf_results
 
 
@@ -28,6 +29,43 @@ class ProcessPerfResultsTest(unittest.TestCase):
             0,
             process_perf_results._configure_python_path(
                 os.path.join(_SRC_DIR, 'out/Default')))
+
+        from google.protobuf.internal import api_implementation
+        expected_dir = os.path.realpath(
+            os.path.join(_SRC_DIR, 'third_party', 'protobuf', 'python'))
+        for mod_name in ('google', 'google.protobuf',
+                         'google.protobuf.runtime_version'):
+            self.assertIn(mod_name, sys.modules)
+            mod_file = getattr(sys.modules[mod_name], '__file__', None)
+            self.assertIsNotNone(mod_file)
+            self.assertTrue(
+                os.path.realpath(mod_file).startswith(expected_dir + os.sep),
+                f'Expected {mod_name} under {expected_dir}, got {mod_file}')
+        self.assertNotIn('google._upb', sys.modules)
+        self.assertEqual(api_implementation.Type(), 'python')
+        self.assertTrue(sys.dont_write_bytecode)
+
+    def test_non_in_tree_modules_raise(self):
+        cases = [
+            ('google',
+             mock.Mock(__file__=None,
+                       __path__=['/fake/site-packages/google'])),
+            ('google',
+             mock.Mock(__file__='/fake/site-packages/google/__init__.py')),
+            ('google.protobuf',
+             mock.Mock(__file__='/fake/site-packages/google/protobuf')),
+        ]
+        orig_sys_path = list(sys.path)
+        try:
+            for mod_name, fake_mod in cases:
+                with self.subTest(mod_name=mod_name):
+                    with mock.patch.dict(sys.modules, {mod_name: fake_mod}):
+                        # pylint: disable=protected-access
+                        with self.assertRaises(RuntimeError):
+                            process_perf_results._configure_python_path(
+                                os.path.join(_SRC_DIR, 'out/Default'))
+        finally:
+            sys.path[:] = orig_sys_path
 
     def test_upload_to_dashboard(self):
         outdir = os.path.join(_SRC_DIR, 'out/Default')

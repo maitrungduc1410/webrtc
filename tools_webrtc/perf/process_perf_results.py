@@ -25,40 +25,55 @@ import sys
 
 from pathlib import Path
 
-# Even if protobuf is not used directly, this allows transitive imports
-# of the protobuf library to use the vpython wheel specified in the root
-# level .vpython (see bugs.webrtc.org/12211 for context).
-import google.protobuf  # pylint: disable=unused-import
+
+def _prepend_sys_path(path):
+    if sys.path[:1] != [path]:
+        if path in sys.path:
+            sys.path.remove(path)
+        sys.path.insert(0, path)
+
+
+def _assert_in_tree_module(mod_name, expected_dir):
+    mod = sys.modules.get(mod_name)
+    if mod is None:
+        return
+    mod_file = getattr(mod, '__file__', None)
+    expected_prefix = os.path.realpath(expected_dir) + os.sep
+    if (not mod_file
+            or not os.path.realpath(mod_file).startswith(expected_prefix)):
+        raise RuntimeError('%s was imported from %s instead of in-tree %s' %
+                           (mod_name, mod_file, expected_dir))
 
 
 def _configure_python_path(outdir):
-    # We just yank the python scripts we require into the PYTHONPATH. You could
-    # also imagine a solution where we use for instance
-    # protobuf:py_proto_runtime to copy catapult and protobuf code to out/.
-    # This is the convention in Chromium and WebRTC python scripts. We do need
-    # to build histogram_pb2 however, so that's why we add out/ to sys.path
-    # below.
-    #
-    # It would be better if there was an equivalent to py_binary in GN, but
-    # there's not.
+    # Avoid writing __pycache__/*.pyc into //third_party/protobuf/python/.
+    sys.dont_write_bytecode = True
+    os.environ['PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION'] = 'python'
+
     script_dir = os.path.dirname(os.path.realpath(__file__))
     checkout_root = os.path.abspath(
         os.path.join(script_dir, os.pardir, os.pardir))
 
-    sys.path.insert(
-        0, os.path.join(checkout_root, 'third_party', 'catapult', 'tracing'))
-    sys.path.insert(
-        0, os.path.join(checkout_root, 'third_party', 'protobuf', 'python'))
+    _prepend_sys_path(
+        os.path.join(checkout_root, 'third_party', 'catapult', 'tracing'))
+    protobuf_python_dir = os.path.join(checkout_root, 'third_party',
+                                       'protobuf', 'python')
+    _prepend_sys_path(protobuf_python_dir)
+
+    for mod_name in ('google', 'google.protobuf'):
+        _assert_in_tree_module(mod_name, protobuf_python_dir)
 
     # The webrtc_dashboard_upload gn rule will build the protobuf stub for
     # python, so put it in the path for this script before we attempt to import
     # it.
     histogram_proto_path = os.path.join(outdir, 'pyproto', 'tracing',
                                         'tracing', 'proto')
-    sys.path.insert(0, histogram_proto_path)
+    _prepend_sys_path(histogram_proto_path)
 
     # Fail early in case the proto hasn't been built.
     from tracing.proto import histogram_proto
+    for mod_name in ('google', 'google.protobuf'):
+        _assert_in_tree_module(mod_name, protobuf_python_dir)
     if not histogram_proto.HAS_PROTO:
         print('Could not find histogram_pb2. You need to build the '
               'webrtc_dashboard_upload target before invoking this '
