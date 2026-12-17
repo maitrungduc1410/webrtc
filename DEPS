@@ -15,7 +15,7 @@ vars = {
   # chromium waterfalls. More info at: crbug.com/570091.
   'checkout_configuration': 'default',
   'checkout_instrumented_libraries': 'checkout_linux and checkout_configuration == "default"',
-  'chromium_revision': '0943fa1e5dc987a45369c862215cf423fb26948f',
+  'chromium_revision': '1772e3a62b22853c2c1bb404cf446e37f69a141c',
 
   # Fetch the prebuilt binaries for llvm-cov and llvm-profdata. Needed to
   # process the raw profiles produced by instrumented targets (built with
@@ -50,7 +50,7 @@ vars = {
   # RBE instance to use for running remote builds
   'rbe_instance': 'projects/rbe-webrtc-developer/instances/default_instance',
   # siso CIPD package version.
-  'siso_version': 'git_revision:782973d21f2f503d7ba827fd5dfab40a726122d2',
+  'siso_version': 'git_revision:6d0fd8fbce946f044965a12fee63060cc927afe7',
 
   # CPython 3 CIPD package version for Siso hermetic toolchain.
   'cpython3_version': 'version:3@3.11.9.chromium.39',
@@ -84,13 +84,13 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/ios': {
-    'url': 'https://chromium.googlesource.com/chromium/src/ios@903f28eec2cac95c3d8d71ec697c9ad30b5b6d2a',
+    'url': 'https://chromium.googlesource.com/chromium/src/ios@ad4f964c21e17a56031b1ff54fb0618d484cac91',
     'condition': 'checkout_ios',
   },
   'src/testing':
-    'https://chromium.googlesource.com/chromium/src/testing@bd852e5a2b34d7c48e9b0d89a5ce5191e3dc2748',
+    'https://chromium.googlesource.com/chromium/src/testing@ba68c720ccab77e744451a2575e7d0f62e60a6a8',
   'src/third_party':
-    'https://chromium.googlesource.com/chromium/src/third_party@53f4d5093bbee3f4fff650e8745ff27b93cf8096',
+    'https://chromium.googlesource.com/chromium/src/third_party@1c4b0135fcba3b925c4fb4a6a9c451affcf12ab9',
 
   'src/buildtools/third_party/mold/cipd': {
       'packages': [
@@ -503,7 +503,7 @@ deps = {
   'src/third_party/breakpad/breakpad':
     'https://chromium.googlesource.com/breakpad/breakpad.git@676e50e8a63a224e94df938c5c6823798ff41a49',
   'src/third_party/catapult':
-    'https://chromium.googlesource.com/catapult.git@98ffd31c85eaeea4876298f4c9a882e81e6f50e2',
+    'https://chromium.googlesource.com/catapult.git@fd53639e09fdbdc8e7e1ca64a52b303a9eb73862',
   'src/third_party/colorama/src':
     'https://chromium.googlesource.com/external/colorama.git@3de9f013df4b470069d03d250224062e8cf15c49',
   'src/third_party/cpu_features/src': {
@@ -513,7 +513,7 @@ deps = {
   'src/third_party/crc32c/src':
     'https://chromium.googlesource.com/external/github.com/google/crc32c.git@2bbb3be42e20a0e6c0f7b39dc07dc863d9ffbc07',
   'src/third_party/depot_tools':
-    'https://chromium.googlesource.com/chromium/tools/depot_tools.git@4f03b64de807e57fa0c1168cb3e272237bc21511',
+    'https://chromium.googlesource.com/chromium/tools/depot_tools.git@61e27da81a83919598ea5f6942432c5e58a05394',
   'src/third_party/ffmpeg':
     'https://chromium.googlesource.com/chromium/third_party/ffmpeg.git@6c7ee778ffcc6c587806677d7d6b7e1c901409d9',
   'src/third_party/flatbuffers/src':
@@ -688,7 +688,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/tools':
-    'https://chromium.googlesource.com/chromium/src/tools@59a826f8fe358cc41015f052ac0434fe554c315c',
+    'https://chromium.googlesource.com/chromium/src/tools@4e3a8490b7cf70f4c7463dc421fe176058988d6e',
 
   'src/third_party/hamcrest/cipd': {
       'packages': [
