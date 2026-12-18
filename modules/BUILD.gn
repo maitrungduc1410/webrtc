@@ -116,6 +116,7 @@ if (rtc_include_tests && !build_with_chromium) {
     if ((is_linux || is_chromeos) && rtc_use_pipewire) {
       tests += [
         "portal:pipewire_buffer_checks_unittest",
+        "video_capture:pipewire_session_unittest",
         "video_capture:pipewire_video_sizes_unittest",
       ]
     }

@@ -42,8 +42,10 @@
 #include "modules/portal/portal_request_response.h"
 #include "modules/video_capture/linux/camera_portal.h"
 #include "modules/video_capture/linux/pipewire_video_sizes.h"
+#include "modules/video_capture/video_capture.h"
 #include "modules/video_capture/video_capture_defines.h"
 #include "modules/video_capture/video_capture_options.h"
+#include "rtc_base/checks.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/sanitizer.h"
 #include "rtc_base/string_to_number.h"
@@ -104,9 +106,11 @@ VideoType PipeWireRawFormatToVideoType(uint32_t id) {
 
 void PipeWireNode::PipeWireNodeDeleter::operator()(
     PipeWireNode* node) const noexcept {
-  spa_hook_remove(&node->node_listener_);
-  spa_hook_remove(&node->proxy_listener_);
-  pw_proxy_destroy(node->proxy_);
+  if (node->proxy_) {
+    spa_hook_remove(&node->node_listener_);
+    spa_hook_remove(&node->proxy_listener_);
+    pw_proxy_destroy(node->proxy_);
+  }
   // The info comes after the node is bound, so a node can go without it.
   if (node->info_)
     pw_node_info_free(node->info_);
@@ -153,6 +157,20 @@ PipeWireNode::PipeWireNode(PipeWireSession* session,
 
   pw_proxy_add_listener(proxy_, &proxy_listener_, &proxy_events, this);
 }
+
+PipeWireNode::PipeWireNode(uint32_t id,
+                           std::string display_name,
+                           std::string unique_id,
+                           std::vector<VideoCaptureCapability> capabilities)
+    : proxy_(nullptr),
+      node_listener_{},
+      proxy_listener_{},
+      session_(nullptr),
+      id_(id),
+      object_serial_(std::to_string(id)),
+      display_name_(std::move(display_name)),
+      unique_id_(std::move(unique_id)),
+      capabilities_(std::move(capabilities)) {}
 
 // static
 RTC_NO_SANITIZE("cfi-icall")
@@ -365,6 +383,10 @@ PipeWireSession::~PipeWireSession() {
   Cleanup();
   if (portal_context_)
     g_main_context_unref(portal_context_);
+  {
+    webrtc::MutexLock lock(&device_info_lock_);
+    RTC_DCHECK(device_info_list_.empty());
+  }
 }
 
 void PipeWireSession::Init(VideoCaptureOptions::Callback* callback, int fd) {
@@ -393,6 +415,32 @@ void PipeWireSession::InitPipeWire(int fd) {
 
   if (!StartPipeWire(fd))
     Finish(VideoCaptureOptions::Status::ERROR);
+}
+
+bool PipeWireSession::RegisterDeviceInfo(
+    VideoCaptureModule::DeviceInfo* device_info) {
+  RTC_CHECK(device_info);
+  webrtc::MutexLock lock(&device_info_lock_);
+  auto it = std::find(device_info_list_.begin(), device_info_list_.end(),
+                      device_info);
+  if (it == device_info_list_.end()) {
+    device_info_list_.push_back(device_info);
+    return true;
+  }
+  return false;
+}
+
+bool PipeWireSession::DeRegisterDeviceInfo(
+    VideoCaptureModule::DeviceInfo* device_info) {
+  RTC_CHECK(device_info);
+  webrtc::MutexLock lock(&device_info_lock_);
+  auto it = std::find(device_info_list_.begin(), device_info_list_.end(),
+                      device_info);
+  if (it != device_info_list_.end()) {
+    device_info_list_.erase(it);
+    return true;
+  }
+  return false;
 }
 
 RTC_NO_SANITIZE("cfi-icall")
@@ -478,6 +526,19 @@ void PipeWireSession::PipeWireSync() {
   sync_seq_ = pw_core_sync(pw_core_, PW_ID_CORE, sync_seq_);
 }
 
+void PipeWireSession::NotifyDeviceChange() {
+  webrtc::MutexLock lock(&device_info_lock_);
+  // Notify about device changes only after initialization has succeeded.
+  if (status_ != VideoCaptureOptions::Status::SUCCESS) {
+    return;
+  }
+
+  RTC_LOG(LS_INFO) << "Notify about PipeWire camera device list changes";
+  for (VideoCaptureModule::DeviceInfo* device_info : device_info_list_) {
+    device_info->DeviceChange();
+  }
+}
+
 // static
 void PipeWireSession::OnCoreError(void* data,
                                   uint32_t id,
@@ -493,26 +554,39 @@ void PipeWireSession::OnCoreError(void* data,
 }
 
 void PipeWireSession::OnConnectionLost() {
+  bool had_nodes = false;
   {
     // When PipeWire comes back, its cameras are new nodes, numbered anew.
     webrtc::MutexLock lock(&nodes_lock_);
+    had_nodes = !nodes_.empty();
     nodes_.clear();
     pending_nodes_.clear();
     ++lost_connections_;
   }
 
-  spa_hook_remove(&registry_listener_);
-  pw_proxy_destroy(reinterpret_cast<pw_proxy*>(pw_registry_));
-  pw_registry_ = nullptr;
-  spa_hook_remove(&core_listener_);
+  if (pw_registry_) {
+    spa_hook_remove(&registry_listener_);
+    pw_proxy_destroy(reinterpret_cast<pw_proxy*>(pw_registry_));
+    pw_registry_ = nullptr;
+  }
+  if (pw_core_) {
+    spa_hook_remove(&core_listener_);
+  }
 
   if (!portal_context_) {
     RTC_LOG(LS_ERROR) << "Lost the connection to PipeWire, cannot reconnect "
                          "without the camera portal.";
     connection_lost_ = true;
+    if (had_nodes) {
+      NotifyDeviceChange();
+    }
     // If PipeWire had not answered yet, Init() still waits for its result.
     Finish(VideoCaptureOptions::Status::ERROR);
     return;
+  }
+
+  if (had_nodes) {
+    NotifyDeviceChange();
   }
 
   // The delay is 0 if the lost connection had worked: then try again at once.
@@ -586,21 +660,31 @@ void PipeWireSession::OnCoreDone(void* data, uint32_t id, int seq) {
       // delays from the beginning.
       that->reconnect_delay_ms_ = 0;
 
+      bool devices_changed = false;
       {
         webrtc::MutexLock lock(&that->nodes_lock_);
+        // Remove camera devices with no capabilities.
+        if (std::erase_if(that->nodes_,
+                          [](const PipeWireNode::PipeWireNodePtr& node) {
+                            return node->capabilities().empty();
+                          }) > 0) {
+          devices_changed = true;
+        }
+
         // PipeWireNode syncs after it asks for the capabilities, so the
         // pending cameras have them by now, if they have any. List them.
-        for (PipeWireNode::PipeWireNodePtr& node : that->pending_nodes_)
-          that->nodes_.push_back(std::move(node));
+        for (PipeWireNode::PipeWireNodePtr& node : that->pending_nodes_) {
+          if (!node->capabilities().empty()) {
+            that->nodes_.push_back(std::move(node));
+            devices_changed = true;
+          }
+        }
         that->pending_nodes_.clear();
-
-        // Remove camera devices with no capabilities
-        std::erase_if(that->nodes_,
-                      [](const PipeWireNode::PipeWireNodePtr& node) {
-                        return node->capabilities().empty();
-                      });
       }
 
+      if (devices_changed) {
+        that->NotifyDeviceChange();
+      }
       that->Finish(VideoCaptureOptions::Status::SUCCESS);
     }
   }
@@ -650,17 +734,27 @@ void PipeWireSession::OnRegistryGlobal(void* data,
 // static
 void PipeWireSession::OnRegistryGlobalRemove(void* data, uint32_t id) {
   PipeWireSession* that = static_cast<PipeWireSession*>(data);
-  webrtc::MutexLock lock(&that->nodes_lock_);
+  bool removed_node = false;
+  {
+    webrtc::MutexLock lock(&that->nodes_lock_);
 
-  auto has_id = [id](const PipeWireNode::PipeWireNodePtr& node) {
-    return node->id() == id;
-  };
-  std::erase_if(that->nodes_, has_id);
-  std::erase_if(that->pending_nodes_, has_id);
+    auto has_id = [id](const PipeWireNode::PipeWireNodePtr& node) {
+      return node->id() == id;
+    };
+    removed_node = std::erase_if(that->nodes_, has_id) > 0;
+    std::erase_if(that->pending_nodes_, has_id);
+  }
+
+  if (removed_node) {
+    that->NotifyDeviceChange();
+  }
 }
 
 void PipeWireSession::Finish(VideoCaptureOptions::Status status) {
-  status_ = status;
+  {
+    webrtc::MutexLock lock(&device_info_lock_);
+    status_ = status;
+  }
 
   webrtc::MutexLock lock(&callback_lock_);
 

@@ -29,6 +29,7 @@
 #include "modules/portal/portal_guard.h"
 #include "modules/portal/portal_request_response.h"
 #include "modules/video_capture/linux/camera_portal.h"
+#include "modules/video_capture/video_capture.h"
 #include "modules/video_capture/video_capture_defines.h"
 #include "modules/video_capture/video_capture_options.h"
 #include "rtc_base/synchronization/mutex.h"
@@ -76,6 +77,12 @@ class PipeWireNode {
                const spa_dict* props);
 
  private:
+  friend class PipeWireSessionTest;
+  PipeWireNode(uint32_t id,
+               std::string display_name,
+               std::string unique_id,
+               std::vector<VideoCaptureCapability> capabilities);
+
   static void OnNodeInfo(void* data, const pw_node_info* info);
   static void OnNodeParam(void* data,
                           int seq,
@@ -122,6 +129,15 @@ class PipeWireSession : public webrtc::RefCountedNonVirtual<PipeWireSession> {
 
   void Init(VideoCaptureOptions::Callback* callback,
             int fd = kInvalidPipeWireFd);
+
+  // Registers or unregisters a DeviceInfo to notify when the camera list
+  // changes. Ownership is not transferred; each registered DeviceInfo must
+  // outlive its registration.
+  // Returns true when `device_info` was added, or false if already registered.
+  bool RegisterDeviceInfo(VideoCaptureModule::DeviceInfo* device_info);
+  // Returns true when `device_info` was removed, or false if not registered.
+  bool DeRegisterDeviceInfo(VideoCaptureModule::DeviceInfo* device_info);
+
   webrtc::Mutex& nodes_lock() RTC_LOCK_RETURNED(&nodes_lock_) {
     return nodes_lock_;
   }
@@ -136,6 +152,7 @@ class PipeWireSession : public webrtc::RefCountedNonVirtual<PipeWireSession> {
 
   friend class CameraPortalNotifier;
   friend class PipeWireNode;
+  friend class PipeWireSessionTest;
   friend class VideoCaptureModulePipeWire;
 
  private:
@@ -144,6 +161,7 @@ class PipeWireSession : public webrtc::RefCountedNonVirtual<PipeWireSession> {
   bool ConnectPipeWire(int fd);
   void StopPipeWire();
   void PipeWireSync();
+  void NotifyDeviceChange();
 
   static void OnCoreError(void* data,
                           uint32_t id,
@@ -177,7 +195,10 @@ class PipeWireSession : public webrtc::RefCountedNonVirtual<PipeWireSession> {
   VideoCaptureOptions::Callback* callback_ RTC_GUARDED_BY(&callback_lock_) =
       nullptr;
 
-  VideoCaptureOptions::Status status_;
+  webrtc::Mutex device_info_lock_;
+  std::vector<VideoCaptureModule::DeviceInfo*> device_info_list_
+      RTC_GUARDED_BY(device_info_lock_);
+  VideoCaptureOptions::Status status_ RTC_GUARDED_BY(device_info_lock_);
 
   std::unique_ptr<PipeWireInitializer> pw_initializer_;
   struct pw_thread_loop* pw_main_loop_ = nullptr;

@@ -23,6 +23,8 @@ namespace videocapturemodule {
 class DeviceInfoPipeWire : public DeviceInfoImpl {
  public:
   explicit DeviceInfoPipeWire(VideoCaptureOptions* options);
+  explicit DeviceInfoPipeWire(
+      webrtc::scoped_refptr<PipeWireSession> pipewire_session);
   ~DeviceInfoPipeWire() override;
   uint32_t NumberOfDevices() override;
   int32_t GetDeviceName(uint32_t deviceNumber,

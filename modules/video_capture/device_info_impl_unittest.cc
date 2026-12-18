@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "common_video/libyuv/include/webrtc_libyuv.h"
+#include "modules/video_capture/video_capture.h"
 #include "modules/video_capture/video_capture_defines.h"
 #include "rtc_base/thread_annotations.h"
 #include "test/gtest.h"
@@ -122,6 +123,29 @@ TEST(DeviceInfoImplTest, PrefersRequestedFormatOverSameFpsExactMatch) {
   EXPECT_EQ(resulting.height, requested.height);
   EXPECT_EQ(resulting.maxFPS, requested.maxFPS);
   EXPECT_EQ(resulting.videoType, VideoType::kI420);
+}
+
+class RecordingVideoInputFeedBack final : public VideoInputFeedBack {
+ public:
+  void OnDeviceChange() override { ++count_; }
+  int count() const { return count_; }
+
+ private:
+  int count_ = 0;
+};
+
+TEST(DeviceInfoImplTest, NotifiesRegisteredVideoInputFeedBack) {
+  DeviceInfoImplForTest device_info({});
+  RecordingVideoInputFeedBack feedback;
+
+  device_info.RegisterVideoInputFeedBack(nullptr);
+  device_info.RegisterVideoInputFeedBack(&feedback);
+  device_info.DeviceChange();
+  EXPECT_EQ(feedback.count(), 1);
+
+  device_info.DeRegisterVideoInputFeedBack(&feedback);
+  device_info.DeviceChange();
+  EXPECT_EQ(feedback.count(), 1);
 }
 
 }  // namespace
