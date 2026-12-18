@@ -250,7 +250,7 @@ ACTIVE_FIELD_TRIALS: FrozenSet[FieldTrial] = frozenset([
                date(2026, 6, 30)),
     FieldTrial('WebRTC-UpdateNetworkRouteOnSrtpActivation',
                461532446,
-               date(2026, 12, 30)),
+               date(2027, 6, 30)),
     FieldTrial('WebRTC-UseAbsCapTimeForG2gMetric',
                401512883,
                date(2025, 9, 10)),

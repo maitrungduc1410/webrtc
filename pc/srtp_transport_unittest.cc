@@ -450,10 +450,8 @@ TEST_F(SrtpTransportTest, RemoveSrtpReceiveStream) {
   srtp_transport->UnregisterRtpDemuxerSink(&rtp_sink);
 }
 
-TEST(SrtpTransportTestWithFieldTrialEnabled,
-     NetworkRouteOverheadUpdatedWhenSrtpActivated) {
-  const Environment env = CreateTestEnvironment(
-      {.field_trials = "WebRTC-UpdateNetworkRouteOnSrtpActivation/Enabled/"});
+TEST(SrtpTransportTestDefault, NetworkRouteOverheadUpdatedWhenSrtpActivated) {
+  const Environment env = CreateTestEnvironment();
   auto rtp_transport = std::make_unique<FakePacketTransport>(env, "fake");
   auto srtp_transport =
       std::make_unique<SrtpTransport>(true, env.field_trials());
@@ -482,8 +480,10 @@ TEST(SrtpTransportTestWithFieldTrialEnabled,
   EXPECT_EQ(current_route->packet_overhead, 28 + 16);
 }
 
-TEST(SrtpTransportTestDefault, NetworkRouteOverheadUnchangedWhenSrtpActivated) {
-  const Environment env = CreateTestEnvironment();
+TEST(SrtpTransportTestWithFieldTrialDisabled,
+     NetworkRouteOverheadUnchangedWhenSrtpActivated) {
+  const Environment env = CreateTestEnvironment(
+      {.field_trials = "WebRTC-UpdateNetworkRouteOnSrtpActivation/Disabled/"});
   auto rtp_transport = std::make_unique<FakePacketTransport>(env, "fake");
   auto srtp_transport =
       std::make_unique<SrtpTransport>(true, env.field_trials());
