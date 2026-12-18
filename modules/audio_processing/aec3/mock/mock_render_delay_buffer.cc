@@ -13,6 +13,7 @@
 #include <cstddef>
 
 #include "modules/audio_processing/aec3/aec3_common.h"
+#include "modules/audio_processing/aec3/downsampled_render_buffer.h"
 #include "test/gmock.h"
 
 namespace webrtc {
@@ -30,9 +31,10 @@ MockRenderDelayBuffer::MockRenderDelayBuffer(int sample_rate_hz,
   ON_CALL(*this, GetRenderBuffer()).WillByDefault([this] {
     return FakeGetRenderBuffer();
   });
-  ON_CALL(*this, GetDownsampledRenderBuffer()).WillByDefault([this] {
-    return FakeGetDownsampledRenderBuffer();
-  });
+  ON_CALL(*this, GetDownsampledRenderBuffer())
+      .WillByDefault([this]() -> const DownsampledRenderBuffer& {
+        return FakeGetDownsampledRenderBuffer();
+      });
 }
 
 MockRenderDelayBuffer::~MockRenderDelayBuffer() = default;

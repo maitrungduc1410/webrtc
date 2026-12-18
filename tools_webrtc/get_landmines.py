@@ -36,6 +36,7 @@ def print_landmines():  # pylint: disable=invalid-name
     # See the Chromium version in src/build/get_landmines.py for usage examples.
     print('Clobber to remove out/{Debug,Release}/args.gn (webrtc:5070)')
     print('Clobber due to the rtc_test_suite migration (crbug.com/498394143)')
+    print('Clobber due to moving third_party/libsrtp (webrtc:42222036)')
     if host_os() == 'win':
         print(
             'Clobber to resolve some issues with corrupt .pdb files on bots.')

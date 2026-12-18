@@ -58,7 +58,7 @@ LIB_TO_LICENSES_DICT = {
     'libc++': ['third_party/libc++/src/LICENSE.TXT'],
     'libc++abi': ['third_party/libc++abi/src/LICENSE.TXT'],
     'libjpeg_turbo': ['third_party/libjpeg_turbo/LICENSE.md'],
-    'libsrtp': ['third_party/libsrtp/LICENSE'],
+    'libsrtp': ['third_party/libsrtp/src/LICENSE'],
     'libunwind': ['third_party/libunwind/src/LICENSE.TXT'],
     'libvpx': ['third_party/libvpx/source/libvpx/LICENSE'],
     'libyuv': ['third_party/libyuv/LICENSE'],

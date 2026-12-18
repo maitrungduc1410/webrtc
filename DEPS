@@ -15,7 +15,7 @@ vars = {
   # chromium waterfalls. More info at: crbug.com/570091.
   'checkout_configuration': 'default',
   'checkout_instrumented_libraries': 'checkout_linux and checkout_configuration == "default"',
-  'chromium_revision': 'ef0568c1829830b2652c3b704591bffee6cef24c',
+  'chromium_revision': '270979e86660167f28a09d60908e568d8f5728c5',
 
   # Fetch the prebuilt binaries for llvm-cov and llvm-profdata. Needed to
   # process the raw profiles produced by instrumented targets (built with
@@ -56,7 +56,7 @@ vars = {
   'cpython3_version': 'version:3@3.11.9.chromium.39',
 
   # Android aapt2 CIPD package version.
-  'aapt2_version': 'version:2@9.6.0-alpha05-16953823',
+  'aapt2_version': 'version:2@9.7.0-alpha01-17249039',
 
   # ninja CIPD package.
   'ninja_package': 'infra/3pp/tools/ninja/',
@@ -75,22 +75,22 @@ vars = {
 
 deps = {
   'src/build':
-    'https://chromium.googlesource.com/chromium/src/build@1dfea56795dcd1a155b4d92a80d81a65a8f13044',
+    'https://chromium.googlesource.com/chromium/src/build@b217c07d16e42d57ff1a78b3ad7f4d4ca7fb6c3c',
   'src/buildtools':
-    'https://chromium.googlesource.com/chromium/src/buildtools@60e93db155d70aacfee288d6d32953fa721bd73f',
+    'https://chromium.googlesource.com/chromium/src/buildtools@efc0f3fe3fd0435490ab5415034c6ad2c1d9473a',
   # Gradle 6.6.1. Used for testing Android Studio project generation for WebRTC.
   'src/examples/androidtests/third_party/gradle': {
     'url': 'https://chromium.googlesource.com/external/github.com/gradle/gradle.git@f2d1fb54a951d8b11d25748e4711bec8d128d7e3',
     'condition': 'checkout_android',
   },
   'src/ios': {
-    'url': 'https://chromium.googlesource.com/chromium/src/ios@647c5b67734dd0b785f80b78dc4361e3bb935017',
+    'url': 'https://chromium.googlesource.com/chromium/src/ios@6f2f23442c17054b79b464fa19477bac46e89a08',
     'condition': 'checkout_ios',
   },
   'src/testing':
-    'https://chromium.googlesource.com/chromium/src/testing@c4c6c999603ccd51d6cd74807086c54b5138985a',
+    'https://chromium.googlesource.com/chromium/src/testing@44ddfc6a86d7d7d995f21f8161363fcf1315883c',
   'src/third_party':
-    'https://chromium.googlesource.com/chromium/src/third_party@f035a3e131fcc85a0023f2b9b2f8476144c880ae',
+    'https://chromium.googlesource.com/chromium/src/third_party@d8c529d77033a54a13cb1c9f0266eb758fde0ee3',
 
   'src/buildtools/third_party/mold/cipd': {
       'packages': [
@@ -350,7 +350,7 @@ deps = {
   'src/third_party/compiler-rt/src':
     'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt.git@f2f1f518ee7a60317d0c94cda8c6f404419854e9',
   'src/third_party/libc++/src':
-    'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git@b6522ccd5442c63ddc0c1567bb064613a69cfaf2',
+    'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git@96ad55c7c7b51eba932416c8cd286771a9c33a3e',
   'src/third_party/libc++abi/src':
     'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxxabi.git@2c724179b05bf30cbde94b8220485d0b0912f977',
   'src/third_party/llvm-libc/src':
@@ -499,11 +499,11 @@ deps = {
   },
 
   'src/third_party/boringssl/src':
-    'https://boringssl.googlesource.com/boringssl.git@7ed38a89a1a489d77f5d1de84c68b0e14d427f4b',
+    'https://boringssl.googlesource.com/boringssl.git@206085077de9c59ee63cfa957e20ccd5d630299c',
   'src/third_party/breakpad/breakpad':
     'https://chromium.googlesource.com/breakpad/breakpad.git@676e50e8a63a224e94df938c5c6823798ff41a49',
   'src/third_party/catapult':
-    'https://chromium.googlesource.com/catapult.git@fd53639e09fdbdc8e7e1ca64a52b303a9eb73862',
+    'https://chromium.googlesource.com/catapult.git@3f3353a828d3c511489f4491368024302125ac05',
   'src/third_party/colorama/src':
     'https://chromium.googlesource.com/external/colorama.git@3de9f013df4b470069d03d250224062e8cf15c49',
   'src/third_party/cpu_features/src': {
@@ -513,7 +513,7 @@ deps = {
   'src/third_party/crc32c/src':
     'https://chromium.googlesource.com/external/github.com/google/crc32c.git@2bbb3be42e20a0e6c0f7b39dc07dc863d9ffbc07',
   'src/third_party/depot_tools':
-    'https://chromium.googlesource.com/chromium/tools/depot_tools.git@6c365a2e3ff5e78c24a658d46fd88f355773c0e3',
+    'https://chromium.googlesource.com/chromium/tools/depot_tools.git@b821a287cabf238f306f303b49c976f553202a0d',
   'src/third_party/ffmpeg':
     'https://chromium.googlesource.com/chromium/third_party/ffmpeg.git@6c7ee778ffcc6c587806677d7d6b7e1c901409d9',
   'src/third_party/flatbuffers/src':
@@ -533,7 +533,7 @@ deps = {
     'url': 'https://chromium.googlesource.com/external/github.com/google/benchmark.git@a6b4a9f00b36c19af9997d68a1cf6e0b5b3d032c',
   },
   'src/third_party/libpfm4/src':
-    Var('chromium_git') + '/external/git.code.sf.net/p/perfmon2/libpfm4.git' + '@' + 'd0e44b94c79a0ae1709ac7af13341e2ca6d7adc4',
+    Var('chromium_git') + '/external/git.code.sf.net/p/perfmon2/libpfm4.git' + '@' + '2a5a6be68348e1eab741d260be6c9d3201772d36',
   # WebRTC-only dependency (not present in Chromium).
   'src/third_party/gtest-parallel':
     'https://chromium.googlesource.com/external/github.com/google/gtest-parallel@cd488bdedc1d2cffb98201a17afc1b298b0b90f1',
@@ -615,13 +615,13 @@ deps = {
   'src/third_party/libFuzzer/src':
     'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt/lib/fuzzer.git@a0f9b3342ad2ff2b106b12ed388772a903d7c3b4',
   'src/third_party/fuzztest/src':
-    'https://chromium.googlesource.com/external/github.com/google/fuzztest.git@021facadab85bfcb714f09ca2213a7cd46462c4f',
+    'https://chromium.googlesource.com/external/github.com/google/fuzztest.git@84fd8ec951db143664414fd1ef777db84cc74b0c',
   'src/third_party/libprotobuf-mutator/src':
     Var('chromium_git') + '/external/github.com/google/libprotobuf-mutator.git@30d66e2b1fdbc41878e658daeff3d8f4da016ace',
   'src/third_party/libjpeg_turbo':
     'https://chromium.googlesource.com/chromium/deps/libjpeg_turbo.git@640f254ad0fa03f6b1f29f89b7dd9366f2f6e533',
-  'src/third_party/libsrtp':
-    'https://chromium.googlesource.com/chromium/deps/libsrtp.git@cd5d177bf1fde755ddb4c7f0d9ff7693f8b49e5e',
+  'src/third_party/libsrtp/src':
+    'https://chromium.googlesource.com/chromium/deps/libsrtp.git@c038e709bfa17458fe7df6d3e1363720217c5dbd',
   'src/third_party/dav1d/libdav1d':
     'https://chromium.googlesource.com/external/github.com/videolan/dav1d.git@e33171a6c37ff5b4a3c1441634e433bf6064afc4',
   'src/third_party/libaom/source/libaom':
@@ -629,7 +629,7 @@ deps = {
   'src/third_party/libgav1/src':
     Var('chromium_git') + '/codecs/libgav1.git' + '@' + 'a0774c7f2b727de2bf028f61e9e9318ea7b9212c',
   'src/third_party/perfetto':
-    Var('chromium_git') + '/external/github.com/google/perfetto.git' + '@' + '2958b870fd87b61c46ea50025cfdf5a5cecd8f64',
+    Var('chromium_git') + '/external/github.com/google/perfetto.git' + '@' + '471fda1b2d195c8577a04de7cb68c93e0a960b56',
   'src/third_party/protobuf-javascript/src':
     Var('chromium_git') + '/external/github.com/protocolbuffers/protobuf-javascript' + '@' + 'eb59fef711c3d090d54b988b99b7c067d6b7e3a8',
   'src/third_party/libvpx/source/libvpx':
@@ -688,7 +688,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/tools':
-    'https://chromium.googlesource.com/chromium/src/tools@ce54881b49e9bcd2f0029981bdd5d626ace40502',
+    'https://chromium.googlesource.com/chromium/src/tools@cf41fabc11f8f9ad0643db73ead76306696f7a62',
 
   'src/third_party/hamcrest/cipd': {
       'packages': [
@@ -716,7 +716,7 @@ deps = {
     'packages': [
       {
           'package': 'chromium/third_party/androidx',
-          'version': 'zuaJBnZm_U6fNrtLlz2JCkIt403TtbtWV1y-GudOFh4C',
+          'version': '6kTT8uf9r_xXmYccpJV4w6zCS7njTN4gYqyi-2KK-_UC',
       },
     ],
     'condition': 'checkout_android and non_git_source',
@@ -740,7 +740,7 @@ deps = {
       'packages': [
           {
                'package': 'chromium/third_party/android_build_tools/manifest_merger',
-               'version': 'mhbnlUXn5vt6v_J_BGfARExmDif_lPj6BW7-C5rpdXsC',
+               'version': 'mjsbGakGs6yyKHM4GhIwhyf2iTJkeaK6FNN4YqvMwHMC',
           },
       ],
       'condition': 'checkout_android',
@@ -848,7 +848,7 @@ deps = {
 
   'src/third_party/pipewire/src': {
     'url': Var('chromium_git') + '/external/gitlab.freedesktop.org/pipewire/pipewire.git'
-           + '@' + 'b741e0c74f5436f0c925f7741140db0efd32cf4e',
+           + '@' + 'd3069f761fe7d6e54980d55d59de22ce8cdf6bb4',
     'condition': 'checkout_linux',
   },
 
@@ -868,7 +868,7 @@ deps = {
       'packages': [
           {
               'package': 'chromium/third_party/android_deps/autorolled',
-              'version': 'yl3brKnMglGpC2OROOPXtTVIs8xmBQ3ibDRHJPWZKFEC',
+              'version': 'dJLGOwlDxmiDLdTJaNWHMSZQa5dMPtV2Ant8zREQvTAC',
           },
       ],
       'condition': 'checkout_android and non_git_source',
@@ -894,7 +894,7 @@ deps = {
     Var('chromium_git') + '/external/github.com/pytorch/cpuinfo.git' + '@' + '0d9e8c783663a96e299a6d9ee5ae5bb5ed96e07a',
 
   'src/third_party/eigen3/src':
-    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + 'e3f94bc44c3d01279a109ea9d7c28e677a3fc208',
+    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + 'ac7b60a9172c66aa802a6f65f424c01c1a3183c9',
 
   'src/third_party/fp16/src':
     Var('chromium_git') + '/external/github.com/Maratyszcza/FP16.git' + '@' + '782eea126dc5c755827be751a099eb01826175cf',
