@@ -88,6 +88,7 @@
 #include "rtc_base/event.h"
 #include "rtc_base/logging.h"
 #include "rtc_base/network/sent_packet.h"
+#include "rtc_base/numerics/safe_conversions.h"
 #include "rtc_base/strings/string_builder.h"
 #include "rtc_base/system/no_unique_address.h"
 #include "rtc_base/task_utils/repeating_task.h"
@@ -556,6 +557,7 @@ void RetiredEncoderQueues::Flush() {
   if (queues_.empty()) {
     return;
   }
+  const Timestamp start = call_.env_.clock().CurrentTime();
   safety_.reset(PendingTaskSafetyFlag::CreateAttachedToTaskQueue(/*alive=*/true,
                                                                  &owner_));
   std::vector<Event> flush_events(queues_.size());
@@ -575,6 +577,9 @@ void RetiredEncoderQueues::Flush() {
     tracker_.EndDraining(node.key());
   }
   pending_factory_keep_alives_.clear();
+  RTC_HISTOGRAM_COUNTS_10000(
+      "WebRTC.Call.RetiredEncoderQueueFlushTimeMs",
+      saturated_cast<int>((call_.env_.clock().CurrentTime() - start).ms()));
 }
 
 void RetiredEncoderQueues::OnDrained(RetiredQueueTracker::QueueId id) {
@@ -1058,6 +1063,7 @@ void Call::DestroyVideoSendStreamWithKeepAlive(
   TRACE_EVENT0("webrtc", "Call::DestroyVideoSendStream");
   RTC_DCHECK(send_stream != nullptr);
   RTC_DCHECK_RUN_ON(network_thread_);
+  const Timestamp start = env_.clock().CurrentTime();
 
   VideoSendStreamImpl* send_stream_impl =
       static_cast<VideoSendStreamImpl*>(send_stream);
@@ -1097,6 +1103,12 @@ void Call::DestroyVideoSendStreamWithKeepAlive(
 
   retired_encoder_queues_.Retire(std::move(retired_encoder_queue),
                                  std::move(encoder_factory_keep_alive));
+  // Time the calling thread was blocked, including the VideoStreamEncoder
+  // stop, to measure the effect of the WebRTC-VideoStreamEncoderAsyncStop
+  // field trial.
+  RTC_HISTOGRAM_COUNTS_10000(
+      "WebRTC.Call.VideoSendStreamDestroyTimeMs",
+      saturated_cast<int>((env_.clock().CurrentTime() - start).ms()));
 }
 
 void Call::OnEncoderQueuesDrained(RetiredQueueTracker::Drained drained_so_far) {
