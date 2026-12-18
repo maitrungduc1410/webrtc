@@ -34,3 +34,5 @@ bceec84aeedcb9f5992d30dae0b477fb5e227fee
 7220ee97aafaa33a914f578e0f04184a94d17974
 # Run clang-tidy on the repo
 97b46e12582606a238d4f0c8524365cf5bdcb411
+# Format tools_webrtc/perf/*.py and migrate to pylintrc
+db3837c0615782a350ef657bcfc449f10b867c7f
