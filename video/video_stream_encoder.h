@@ -252,9 +252,6 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
     void OnEncodedFrameTimeMeasured(int encode_duration_ms,
                                     int encode_usage_percent) override;
     void OnIncomingFrame(int width, int height, Timestamp post_time) override;
-    void OnSendEncodedImage(const EncodedImage& encoded_image,
-                            const CodecSpecificInfo* codec_info,
-                            Timestamp post_time) override;
     void OnEncoderImplementationChanged(
         EncoderImplementation implementation) override;
     void OnFrameDropped(DropReason reason, Timestamp time) override;
@@ -353,9 +350,7 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
   void AsyncInvokeOnEncodedImage(
       EncodedImage encoded_image,
       std::optional<CodecSpecificInfo> codec_specific_info);
-  void AsyncInvokeSinkOnFrameDropped(uint32_t rtp_timestamp,
-                                     int spatial_id,
-                                     bool is_end_of_temporal_unit);
+  void AsyncInvokeSinkOnFrameDropped();
 
   // Augments an EncodedImage received from an encoder with parsable
   // information.
@@ -402,10 +397,9 @@ class VideoStreamEncoderImpl : public VideoStreamEncoderInterface,
   VideoStreamEncoderObserver* encoder_stats_observer_
       RTC_GUARDED_BY(worker_queue_);
   AsyncStatsObserver async_stats_observer_{this};
-  // Serializes sampling `env_.clock().CurrentTime()` with posting
-  // `OnSendEncodedImage()` to `worker_queue_` across concurrent hardware
-  // encoder callback threads so `SendStatisticsProxy` receives monotonic
-  // `post_time` values in FIFO order.
+  // Serializes sampling `env_.clock().CurrentTime()` with posting encoded
+  // images to `worker_queue_` across concurrent hardware encoder callback
+  // threads so `sink_` receives monotonic `post_time` values in FIFO order.
   Mutex encoded_image_stats_mutex_;
   // Adapter that avoids public inheritance of the cadence adapter's callback
   // interface.

@@ -18,7 +18,6 @@
 #include "api/video/video_adaptation_reason.h"
 #include "api/video/video_bitrate_allocation.h"
 #include "api/video_codecs/video_codec.h"
-#include "api/video_codecs/video_encoder.h"
 #include "test/gmock.h"
 #include "video/config/video_encoder_config.h"
 #include "video/video_stream_encoder_observer.h"
@@ -29,10 +28,6 @@ class MockVideoStreamEncoderObserver : public VideoStreamEncoderObserver {
  public:
   MOCK_METHOD(void, OnEncodedFrameTimeMeasured, (int, int), (override));
   MOCK_METHOD(void, OnIncomingFrame, (int, int, Timestamp), (override));
-  MOCK_METHOD(void,
-              OnSendEncodedImage,
-              (const EncodedImage&, const CodecSpecificInfo*, Timestamp),
-              (override));
   MOCK_METHOD(void,
               OnEncoderImplementationChanged,
               (EncoderImplementation),

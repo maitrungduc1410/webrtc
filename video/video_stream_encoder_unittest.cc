@@ -695,14 +695,6 @@ class MockableSendStatisticsProxy : public SendStatisticsProxy {
     SendStatisticsProxy::OnIncomingFrame(width, height, post_time);
   }
 
-  void OnSendEncodedImage(const EncodedImage& encoded_image,
-                          const CodecSpecificInfo* codec_info,
-                          Timestamp post_time) override {
-    EXPECT_TRUE(worker_queue_->IsCurrent());
-    SendStatisticsProxy::OnSendEncodedImage(encoded_image, codec_info,
-                                            post_time);
-  }
-
   void OnEncoderImplementationChanged(
       EncoderImplementation implementation) override {
     EXPECT_TRUE(worker_queue_->IsCurrent());
@@ -802,14 +794,10 @@ class SimpleVideoStreamEncoderFactory {
         int min_transmit_bitrate_bps) override {}
     void OnVideoLayersAllocationUpdated(
         VideoLayersAllocation allocation) override {}
-    Result OnEncodedImage(
-        const EncodedImage& encoded_image,
-        const CodecSpecificInfo* codec_specific_info) override {
-      return Result(EncodedImageCallback::Result::OK);
-    }
-    void OnFrameDropped(uint32_t rtp_timestamp,
-                        int spatial_id,
-                        bool is_end_of_temporal_unit) override {}
+    void ProcessEncodedImage(const EncodedImage& encoded_image,
+                             const CodecSpecificInfo* codec_specific_info,
+                             Timestamp post_time) override {}
+    void ProcessFrameDropped() override {}
   };
 
   FieldTrials field_trials_ = CreateTestFieldTrials();
@@ -1689,17 +1677,15 @@ class VideoStreamEncoderTest : public ::testing::Test {
       return rtp_timestamp_offsets_;
     }
 
-    void OnFrameDropped(uint32_t /*rtp_timestamp*/,
-                        int /*spatial_id*/,
-                        bool /*is_end_of_temporal_unit*/) override {
+    void ProcessFrameDropped() override {
       EXPECT_TRUE(time_controller_->GetMainThread()->IsCurrent());
       MutexLock lock(&mutex_);
       ++number_of_dropped_frames_;
     }
 
-    Result OnEncodedImage(
-        const EncodedImage& encoded_image,
-        const CodecSpecificInfo* codec_specific_info) override {
+    void ProcessEncodedImage(const EncodedImage& encoded_image,
+                             const CodecSpecificInfo* codec_specific_info,
+                             Timestamp post_time) override {
       EXPECT_TRUE(time_controller_->GetMainThread()->IsCurrent());
       MutexLock lock(&mutex_);
       EXPECT_TRUE(expect_frames_);
@@ -1727,8 +1713,6 @@ class VideoStreamEncoderTest : public ::testing::Test {
         last_frame_instrumentation_data_ =
             codec_specific_info->frame_instrumentation_data;
       }
-
-      return Result(Result::OK, last_timestamp_);
     }
 
     void OnEncoderConfigurationChanged(

@@ -25,6 +25,7 @@
 #include "api/sequence_checker.h"
 #include "api/units/time_delta.h"
 #include "api/units/timestamp.h"
+#include "api/video/encoded_image.h"
 #include "api/video/video_adaptation_counters.h"
 #include "api/video/video_adaptation_reason.h"
 #include "api/video/video_bitrate_allocation.h"
@@ -74,7 +75,7 @@ class SendStatisticsProxy : public VideoStreamEncoderObserver,
 
   void OnSendEncodedImage(const EncodedImage& encoded_image,
                           const CodecSpecificInfo* codec_info,
-                          Timestamp post_time) override;
+                          Timestamp post_time);
 
   void OnEncoderImplementationChanged(
       EncoderImplementation implementation) override;

@@ -39,7 +39,6 @@
 #include "api/video/video_layers_allocation.h"
 #include "api/video/video_source_interface.h"
 #include "api/video/video_stream_encoder_settings.h"
-#include "api/video_codecs/video_encoder.h"
 #include "call/bitrate_allocator.h"
 #include "call/retired_queue_tracker.h"
 #include "call/rtp_config.h"
@@ -191,15 +190,12 @@ class VideoSendStreamImpl : public webrtc::VideoSendStream,
 
   std::vector<uint32_t> GetRtpTimestampOffsets() const override;
 
-  // Implements EncodedImageCallback. Called on the network thread.
-  EncodedImageCallback::Result OnEncodedImage(
-      const EncodedImage& encoded_image,
-      const CodecSpecificInfo* codec_specific_info) override;
+  // Called on the network thread.
+  void ProcessEncodedImage(const EncodedImage& encoded_image,
+                           const CodecSpecificInfo* codec_specific_info,
+                           Timestamp post_time) override;
 
-  // Implements EncodedImageCallback.
-  void OnFrameDropped(uint32_t rtp_timestamp,
-                      int spatial_id,
-                      bool is_end_of_temporal_unit) override;
+  void ProcessFrameDropped() override;
 
   // Starts monitoring and sends a keyframe.
   void StartupVideoSendStream();

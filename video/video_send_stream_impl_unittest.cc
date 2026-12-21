@@ -98,6 +98,8 @@ using ::testing::Sequence;
 using ::testing::SizeIs;
 using ::testing::WithArg;
 
+constexpr Timestamp kPostTime = Timestamp::Seconds(1000);
+
 constexpr int64_t kDefaultInitialBitrateBps = 333000;
 constexpr double kDefaultBitratePriority = 0.5;
 
@@ -555,8 +557,8 @@ TEST_F(VideoSendStreamImplTest,
   static_cast<BitrateAllocatorObserver*>(vss_impl.get())
       ->OnBitrateUpdated(CreateAllocation(kBitrateBps));
   // A frame is encoded.
-  static_cast<EncodedImageCallback*>(vss_impl.get())
-      ->OnEncodedImage(encoded_image, &codec_specific);
+  static_cast<VideoStreamEncoderInterface::EncoderSink*>(vss_impl.get())
+      ->ProcessEncodedImage(encoded_image, &codec_specific, kPostTime);
 
   // Expect allocation to be removed if encoder stop producing frames.
   EXPECT_CALL(bitrate_allocator_, RemoveObserver(vss_impl.get())).Times(1);
@@ -570,8 +572,8 @@ TEST_F(VideoSendStreamImplTest,
   vss_impl->ReconfigureVideoEncoder(std::move(no_active_encodings));
 
   // Expect that allocation in not resumed if a stray encoded image is received.
-  static_cast<EncodedImageCallback*>(vss_impl.get())
-      ->OnEncodedImage(encoded_image, &codec_specific);
+  static_cast<VideoStreamEncoderInterface::EncoderSink*>(vss_impl.get())
+      ->ProcessEncodedImage(encoded_image, &codec_specific, kPostTime);
 
   time_controller_.AdvanceTime(TimeDelta::Zero());
 
@@ -608,9 +610,8 @@ TEST_F(VideoSendStreamImplTest, SendsEncodedImageOnNetworkThread) {
   encoded_image.SetSimulcastIndex(0);
   CodecSpecificInfo codec_specific;
   codec_specific.codecType = VideoCodecType::kVideoCodecVP8;
-  auto result = static_cast<EncodedImageCallback*>(vss_impl.get())
-                    ->OnEncodedImage(encoded_image, &codec_specific);
-  EXPECT_EQ(result.error, EncodedImageCallback::Result::ERROR_SEND_FAILED);
+  static_cast<VideoStreamEncoderInterface::EncoderSink*>(vss_impl.get())
+      ->ProcessEncodedImage(encoded_image, &codec_specific, kPostTime);
   EXPECT_TRUE(sent);
 }
 
@@ -619,8 +620,23 @@ TEST_F(VideoSendStreamImplTest, SendsEncodedImageWithoutCodecSpecificInfo) {
   EXPECT_CALL(rtp_video_sender_, OnEncodedImage(_, IsNull()))
       .WillOnce(Return(
           EncodedImageCallback::Result(EncodedImageCallback::Result::OK)));
-  static_cast<EncodedImageCallback*>(vss_impl.get())
-      ->OnEncodedImage(EncodedImage(), /*codec_specific_info=*/nullptr);
+  static_cast<VideoStreamEncoderInterface::EncoderSink*>(vss_impl.get())
+      ->ProcessEncodedImage(EncodedImage(), /*codec_specific_info=*/nullptr,
+                            kPostTime);
+}
+
+TEST_F(VideoSendStreamImplTest, ReportsEncodedImageToStats) {
+  auto vss_impl = CreateVideoSendStreamImpl(TestVideoEncoderConfig());
+  EXPECT_CALL(rtp_video_sender_, OnEncodedImage)
+      .WillOnce(Return(
+          EncodedImageCallback::Result(EncodedImageCallback::Result::OK)));
+  EncodedImage encoded_image;
+  encoded_image.qp_ = 17;
+  static_cast<VideoStreamEncoderInterface::EncoderSink*>(vss_impl.get())
+      ->ProcessEncodedImage(encoded_image, nullptr, kPostTime);
+  VideoSendStream::Stats stats = vss_impl->GetStats();
+  EXPECT_EQ(stats.frames_encoded, 1u);
+  EXPECT_EQ(stats.substreams[config_.rtp.ssrcs[0]].qp_sum, 17u);
 }
 
 TEST_F(VideoSendStreamImplTest,
@@ -643,8 +659,9 @@ TEST_F(VideoSendStreamImplTest,
   allocation.active_spatial_layers.push_back({.rtp_stream_index = 0});
   static_cast<VideoStreamEncoderInterface::EncoderSink*>(vss_impl.get())
       ->OnVideoLayersAllocationUpdated(allocation);
-  static_cast<EncodedImageCallback*>(vss_impl.get())
-      ->OnEncodedImage(EncodedImage(), /*codec_specific_info=*/nullptr);
+  static_cast<VideoStreamEncoderInterface::EncoderSink*>(vss_impl.get())
+      ->ProcessEncodedImage(EncodedImage(), /*codec_specific_info=*/nullptr,
+                            kPostTime);
 }
 
 TEST_F(VideoSendStreamImplTest, UpdatesObserverOnConfigurationChange) {
@@ -1048,8 +1065,8 @@ TEST_F(VideoSendStreamImplTest, DisablesPaddingOnPausedEncoder) {
   // A frame is encoded.
   EncodedImage encoded_image;
   CodecSpecificInfo codec_specific;
-  static_cast<EncodedImageCallback*>(vss_impl.get())
-      ->OnEncodedImage(encoded_image, &codec_specific);
+  static_cast<VideoStreamEncoderInterface::EncoderSink*>(vss_impl.get())
+      ->ProcessEncodedImage(encoded_image, &codec_specific, kPostTime);
   time_controller_.AdvanceTime(TimeDelta::Zero());
   // Only after actual frame is encoded are we enabling the padding.
   EXPECT_GT(padding_bitrate, 0);
@@ -1072,9 +1089,8 @@ TEST_F(VideoSendStreamImplTest, KeepAliveOnFrameDropped) {
   static_cast<BitrateAllocatorObserver*>(vss_impl.get())
       ->OnBitrateUpdated(CreateAllocation(kBitrateBps));
   // Keep the stream from deallocating by dropping a frame.
-  static_cast<EncodedImageCallback*>(vss_impl.get())
-      ->OnFrameDropped(/*rtp_timestamp=*/0, /*spatial_id=*/0,
-                       /*is_end_of_temporal_unit=*/true);
+  static_cast<VideoStreamEncoderInterface::EncoderSink*>(vss_impl.get())
+      ->ProcessFrameDropped();
   time_controller_.AdvanceTime(TimeDelta::Seconds(2));
   testing::Mock::VerifyAndClearExpectations(&bitrate_allocator_);
   vss_impl->Stop();
@@ -1181,8 +1197,8 @@ TEST_F(VideoSendStreamImplTest, ConfiguresBitratesForSvc) {
     EncodedImage encoded_image;
     CodecSpecificInfo codec_specific;
 
-    static_cast<EncodedImageCallback*>(vss_impl.get())
-        ->OnEncodedImage(encoded_image, &codec_specific);
+    static_cast<VideoStreamEncoderInterface::EncoderSink*>(vss_impl.get())
+        ->ProcessEncodedImage(encoded_image, &codec_specific, kPostTime);
     time_controller_.AdvanceTime(TimeDelta::Zero());
     Mock::VerifyAndClearExpectations(&bitrate_allocator_);
 

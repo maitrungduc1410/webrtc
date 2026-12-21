@@ -19,15 +19,9 @@
 #include "api/video/video_adaptation_reason.h"
 #include "api/video/video_bitrate_allocation.h"
 #include "api/video_codecs/video_codec.h"
-#include "api/video_codecs/video_encoder.h"
 #include "video/config/video_encoder_config.h"
 
 namespace webrtc {
-
-// TODO(nisse): Used for the OnSendEncodedImage callback below. The callback
-// wants metadata such as size, encode timing, qp, but doesn't need actual
-// encoded data. So use some other type to represent that.
-class EncodedImage;
 
 struct EncoderImplementation {
   const std::string& name;
@@ -73,14 +67,10 @@ class VideoStreamEncoderObserver : public CpuOveruseMetricsObserver {
   // VideoStreamEncoder (in the same Clock domain used for stats rate tracking).
   virtual void OnIncomingFrame(int width, int height, Timestamp post_time) = 0;
 
-  // TODO(bugs.webrtc.org/8504): Merge into one callback per encoded frame.
+  // TODO(bugs.webrtc.org/8504): Merge with
+  // SendStatisticsProxy::OnSendEncodedImage into one callback per encoded
+  // frame.
   using CpuOveruseMetricsObserver::OnEncodedFrameTimeMeasured;
-  // `post_time` is the local Clock time sampled when OnSendEncodedImage is
-  // reported (unlike EncodedImage's capture/timing fields, which may be unset
-  // or in a different clock domain).
-  virtual void OnSendEncodedImage(const EncodedImage& encoded_image,
-                                  const CodecSpecificInfo* codec_info,
-                                  Timestamp post_time) = 0;
 
   virtual void OnEncoderImplementationChanged(
       EncoderImplementation implementation) = 0;

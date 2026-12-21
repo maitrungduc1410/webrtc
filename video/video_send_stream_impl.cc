@@ -36,6 +36,7 @@
 #include "api/task_queue/task_queue_factory.h"
 #include "api/units/data_rate.h"
 #include "api/units/time_delta.h"
+#include "api/units/timestamp.h"
 #include "api/video/encoded_image.h"
 #include "api/video/video_codec_type.h"
 #include "api/video/video_frame.h"
@@ -45,7 +46,6 @@
 #include "api/video/video_stream_encoder_settings.h"
 #include "api/video_codecs/spatial_layer.h"
 #include "api/video_codecs/video_codec.h"
-#include "api/video_codecs/video_encoder.h"
 #include "api/video_codecs/video_encoder_factory.h"
 #include "call/bitrate_allocator.h"
 #include "call/retired_queue_tracker.h"
@@ -855,10 +855,13 @@ void VideoSendStreamImpl::OnEncoderConfigurationChanged(
   }
 }
 
-EncodedImageCallback::Result VideoSendStreamImpl::OnEncodedImage(
+void VideoSendStreamImpl::ProcessEncodedImage(
     const EncodedImage& encoded_image,
-    const CodecSpecificInfo* codec_specific_info) {
+    const CodecSpecificInfo* codec_specific_info,
+    Timestamp post_time) {
   RTC_DCHECK_RUN_ON(&thread_checker_);
+  stats_proxy_.OnSendEncodedImage(encoded_image, codec_specific_info,
+                                  post_time);
   // Indicate that there still is activity going on.
   activity_ = true;
 
@@ -867,12 +870,10 @@ EncodedImageCallback::Result VideoSendStreamImpl::OnEncodedImage(
     // To ensure that padding bitrate is propagated to the bitrate allocator.
     SignalEncoderActive();
   }
-  return rtp_video_sender_->OnEncodedImage(encoded_image, codec_specific_info);
+  rtp_video_sender_->OnEncodedImage(encoded_image, codec_specific_info);
 }
 
-void VideoSendStreamImpl::OnFrameDropped(uint32_t rtp_timestamp,
-                                         int spatial_id,
-                                         bool is_end_of_temporal_unit) {
+void VideoSendStreamImpl::ProcessFrameDropped() {
   RTC_DCHECK_RUN_ON(&thread_checker_);
   activity_ = true;
 }

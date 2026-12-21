@@ -23,11 +23,13 @@
 #include "api/scoped_refptr.h"
 #include "api/task_queue/task_queue_base.h"
 #include "api/units/data_rate.h"
+#include "api/units/timestamp.h"
+#include "api/video/encoded_image.h"
 #include "api/video/video_frame.h"
 #include "api/video/video_frame_type.h"
 #include "api/video/video_layers_allocation.h"
 #include "api/video/video_source_interface.h"
-#include "api/video_codecs/video_encoder.h"
+#include "modules/video_coding/include/video_codec_interface.h"
 #include "video/config/video_encoder_config.h"
 
 namespace webrtc {
@@ -49,8 +51,17 @@ class VideoStreamEncoderInterface {
   // Interface for receiving encoded video frames and notifications about
   // configuration changes. All callback methods are invoked on the
   // VideoStreamEncoder's worker queue (the queue on which it was constructed).
-  class EncoderSink : public EncodedImageCallback {
+  class EncoderSink {
    public:
+    virtual ~EncoderSink() = default;
+    // `post_time` is the local Clock time sampled when the encoder delivered
+    // the image, in the Clock domain used for stats rate tracking. Values are
+    // monotonic in call order.
+    virtual void ProcessEncodedImage(
+        const EncodedImage& encoded_image,
+        const CodecSpecificInfo* codec_specific_info,
+        Timestamp post_time) = 0;
+    virtual void ProcessFrameDropped() = 0;
     virtual void OnEncoderConfigurationChanged(
         std::vector<VideoStream> streams,
         bool is_svc,

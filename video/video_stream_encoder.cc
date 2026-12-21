@@ -695,17 +695,6 @@ void VideoStreamEncoderImpl::AsyncStatsObserver::OnIncomingFrame(
   });
 }
 
-void VideoStreamEncoderImpl::AsyncStatsObserver::OnSendEncodedImage(
-    const EncodedImage& /*encoded_image*/,
-    const CodecSpecificInfo* /*codec_info*/,
-    Timestamp /*post_time*/) {
-  // Handled directly by AsyncInvokeOnEncodedImage() in a single worker task.
-  // TODO(bugs.webrtc.org/587243728): Remove OnSendEncodedImage() from
-  // VideoStreamEncoderObserver and report encoded images to the stats proxy
-  // without going through that interface, so this override can be deleted.
-  RTC_DCHECK_NOTREACHED();
-}
-
 void VideoStreamEncoderImpl::AsyncStatsObserver::OnEncoderImplementationChanged(
     EncoderImplementation implementation) {
   Post([name = std::string(implementation.name),
@@ -1863,8 +1852,8 @@ void VideoStreamEncoderImpl::AsyncInvokeOnEncodedImage(
   // Encoded is called on whatever thread the real encoder implementation runs
   // on. In the case of hardware encoders, there might be several encoders
   // running in parallel on different threads. Serialize sampling the clock with
-  // posting to worker_queue_ so the observer receives monotonic `post_time`
-  // values in FIFO order (required by RateTracker and fallback stats timers).
+  // posting to worker_queue_ so the sink receives monotonic `post_time` values
+  // in FIFO order (required by RateTracker and fallback stats timers).
   MutexLock lock(&encoded_image_stats_mutex_);
   Timestamp post_time = env_.clock().CurrentTime();
   worker_queue_->PostTask(
@@ -1874,29 +1863,20 @@ void VideoStreamEncoderImpl::AsyncInvokeOnEncodedImage(
                  RTC_DCHECK_RUN_ON(worker_queue_);
                  const CodecSpecificInfo* codec_info_ptr =
                      codec_specific ? &*codec_specific : nullptr;
-                 if (encoder_stats_observer_) {
-                   encoder_stats_observer_->OnSendEncodedImage(
-                       encoded_image, codec_info_ptr, post_time);
-                 }
                  if (sink_) {
-                   sink_->OnEncodedImage(encoded_image, codec_info_ptr);
+                   sink_->ProcessEncodedImage(encoded_image, codec_info_ptr,
+                                              post_time);
                  }
                }));
 }
 
-void VideoStreamEncoderImpl::AsyncInvokeSinkOnFrameDropped(
-    uint32_t rtp_timestamp,
-    int spatial_id,
-    bool is_end_of_temporal_unit) {
-  worker_queue_->PostTask(
-      SafeTask(worker_task_safety_,
-               [this, rtp_timestamp, spatial_id, is_end_of_temporal_unit] {
-                 RTC_DCHECK_RUN_ON(worker_queue_);
-                 if (sink_) {
-                   sink_->OnFrameDropped(rtp_timestamp, spatial_id,
-                                         is_end_of_temporal_unit);
-                 }
-               }));
+void VideoStreamEncoderImpl::AsyncInvokeSinkOnFrameDropped() {
+  worker_queue_->PostTask(SafeTask(worker_task_safety_, [this] {
+    RTC_DCHECK_RUN_ON(worker_queue_);
+    if (sink_) {
+      sink_->ProcessFrameDropped();
+    }
+  }));
 }
 
 void VideoStreamEncoderImpl::OnEncoderSettingsChanged() {
@@ -2771,8 +2751,7 @@ EncodedImageCallback::Result VideoStreamEncoderImpl::OnEncodedImage(
 void VideoStreamEncoderImpl::OnFrameDropped(uint32_t rtp_timestamp,
                                             int spatial_id,
                                             bool is_end_of_temporal_unit) {
-  AsyncInvokeSinkOnFrameDropped(rtp_timestamp, spatial_id,
-                                is_end_of_temporal_unit);
+  AsyncInvokeSinkOnFrameDropped();
   encoder_queue_.PostTask(SafeTask(
       encoder_task_safety_, [this, rtp_timestamp, is_end_of_temporal_unit] {
         RTC_DCHECK_RUN_ON(&encoder_queue_);
