@@ -12,7 +12,6 @@
 #define MODULES_VIDEO_CAPTURE_VIDEO_CAPTURE_H_
 
 #include <cstdint>
-#include <set>
 
 #include "api/ref_count.h"
 #include "api/video/video_frame.h"
@@ -20,21 +19,8 @@
 #include "api/video/video_sink_interface.h"
 #include "modules/video_capture/raw_video_sink_interface.h"
 #include "modules/video_capture/video_capture_defines.h"
-#include "rtc_base/synchronization/mutex.h"
-#include "rtc_base/thread_annotations.h"
 
 namespace webrtc {
-
-// Observer interface for notifications when the set of available video capture
-// devices changes (for example, on hotplug or backend reconnection).
-// OnDeviceChange() may be invoked on an internal backend thread.
-class VideoInputFeedBack {
- public:
-  virtual void OnDeviceChange() = 0;
-
- protected:
-  virtual ~VideoInputFeedBack() = default;
-};
 
 class VideoCaptureModule : public RefCountInterface {
  public:
@@ -42,39 +28,6 @@ class VideoCaptureModule : public RefCountInterface {
   class DeviceInfo {
    public:
     virtual uint32_t NumberOfDevices() = 0;
-
-    // Notifies registered VideoInputFeedBack callbacks that the available
-    // devices changed. Only the PipeWire backend invokes this so far.
-    virtual void DeviceChange() {
-      MutexLock lock(&input_callbacks_mutex_);
-      for (VideoInputFeedBack* callback : input_callbacks_) {
-        callback->OnDeviceChange();
-      }
-    }
-
-    // Registers a callback for device change notifications. The caller must
-    // keep `callback` alive until DeRegisterVideoInputFeedBack() returns.
-    //
-    // OnDeviceChange() may run synchronously on an internal backend thread
-    // while backend and session locks are held, so implementations should post
-    // work asynchronously and return without blocking. In particular, it must
-    // not synchronously call DeviceChange(), RegisterVideoInputFeedBack(), or
-    // DeRegisterVideoInputFeedBack(), create or destroy any DeviceInfo sharing
-    // the same VideoCaptureOptions/session, acquire locks held across those
-    // calls or VideoCaptureModule start/stop/destruction, or block on a thread
-    // running those calls or the backend event loop.
-    virtual void RegisterVideoInputFeedBack(VideoInputFeedBack* callback) {
-      if (!callback) {
-        return;
-      }
-      MutexLock lock(&input_callbacks_mutex_);
-      input_callbacks_.insert(callback);
-    }
-
-    virtual void DeRegisterVideoInputFeedBack(VideoInputFeedBack* callback) {
-      MutexLock lock(&input_callbacks_mutex_);
-      input_callbacks_.erase(callback);
-    }
 
     // Returns the available capture devices.
     // deviceNumber   - Index of capture device.
@@ -121,11 +74,6 @@ class VideoCaptureModule : public RefCountInterface {
         uint32_t positionY) = 0;
 
     virtual ~DeviceInfo() {}
-
-   private:
-    Mutex input_callbacks_mutex_;
-    std::set<VideoInputFeedBack*> input_callbacks_
-        RTC_GUARDED_BY(input_callbacks_mutex_);
   };
 
   //   Register capture data callback

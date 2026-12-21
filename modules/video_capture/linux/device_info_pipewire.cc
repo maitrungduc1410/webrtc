@@ -14,9 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
-#include <utility>
 
-#include "api/scoped_refptr.h"
 #include "modules/video_capture/device_info_impl.h"
 #include "modules/video_capture/linux/pipewire_session.h"
 #include "modules/video_capture/video_capture_impl.h"
@@ -27,27 +25,13 @@
 namespace webrtc {
 namespace videocapturemodule {
 DeviceInfoPipeWire::DeviceInfoPipeWire(VideoCaptureOptions* options)
-    : DeviceInfoPipeWire(options->pipewire_session()) {}
-
-DeviceInfoPipeWire::DeviceInfoPipeWire(
-    webrtc::scoped_refptr<PipeWireSession> pipewire_session)
-    : DeviceInfoImpl(), pipewire_session_(std::move(pipewire_session)) {
-  if (pipewire_session_) {
-    const bool registered = pipewire_session_->RegisterDeviceInfo(this);
-    RTC_CHECK(registered);
-  }
-}
+    : DeviceInfoImpl(), pipewire_session_(options->pipewire_session()) {}
 
 int32_t DeviceInfoPipeWire::Init() {
   return 0;
 }
 
-DeviceInfoPipeWire::~DeviceInfoPipeWire() {
-  if (pipewire_session_) {
-    const bool deregistered = pipewire_session_->DeRegisterDeviceInfo(this);
-    RTC_CHECK(deregistered);
-  }
-}
+DeviceInfoPipeWire::~DeviceInfoPipeWire() = default;
 
 uint32_t DeviceInfoPipeWire::NumberOfDevices() {
   RTC_CHECK(pipewire_session_);
