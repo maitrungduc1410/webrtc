@@ -131,7 +131,10 @@ class TimestampExtrapolator {
     bool reset_full_cov_on_alarm = false;
 
     // Initial prior variance for the RTP clock rate w0 in (ticks/ms)^2.
-    double p00 = 1.0;
+    // 0.0001 corresponds to a standard deviation of 0.01 ticks/ms (~111 ppm),
+    // making the initial slope estimate robust to early jitter/bursts (~100 ms
+    // crossover time) while still adapting to true crystal clock drift.
+    double p00 = 0.0001;
   };
 
   TimestampExtrapolator(Timestamp start, const FieldTrialsView& field_trials);

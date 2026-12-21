@@ -165,8 +165,8 @@ TEST(TimestampExtrapolatorTest, Slow90KHzClock) {
   uint32_t rtp = 90000;
 
   // Slow camera will increment RTP at 25 FPS rate even though its producing at
-  // 24 FPS. After 25 frames the extrapolator should settle at this rate.
-  for (int i = 0; i < 25; ++i) {
+  // 24 FPS. After 100 frames the extrapolator should settle at this rate.
+  for (int i = 0; i < 100; ++i) {
     ts_extrapolator.Update(clock.CurrentTime(), rtp);
     rtp += kRtpHz / k25Fps;
     clock.AdvanceTime(k24FpsDelay);
@@ -192,8 +192,8 @@ TEST(TimestampExtrapolatorTest, Fast90KHzClock) {
   uint32_t rtp = 90000;
 
   // Fast camera will increment RTP at 25 FPS rate even though its producing at
-  // 26 FPS. After 25 frames the extrapolator should settle at this rate.
-  for (int i = 0; i < 25; ++i) {
+  // 26 FPS. After 100 frames the extrapolator should settle at this rate.
+  for (int i = 0; i < 100; ++i) {
     ts_extrapolator.Update(clock.CurrentTime(), rtp);
     rtp += kRtpHz / k25Fps;
     clock.AdvanceTime(k26FpsDelay);
@@ -348,7 +348,7 @@ TEST(TimestampExtrapolatorTest, SetsValidConfig) {
             "acc_drift:456,"
             "acc_max_error:789,"
             "reset_full_cov_on_alarm:true,"
-            "p00:0.0001/"));
+            "p00:0.001/"));
   // clang-format on
 
   TimestampExtrapolator::Config config = ts_extrapolator.GetConfigForTest();
@@ -363,7 +363,7 @@ TEST(TimestampExtrapolatorTest, SetsValidConfig) {
   EXPECT_EQ(config.acc_drift, 456);
   EXPECT_EQ(config.acc_max_error, 789);
   EXPECT_TRUE(config.reset_full_cov_on_alarm);
-  EXPECT_DOUBLE_EQ(config.p00, 0.0001);
+  EXPECT_DOUBLE_EQ(config.p00, 0.001);
 }
 
 TEST(TimestampExtrapolatorTest, DoesNotSetInvalidConfig) {
@@ -395,7 +395,7 @@ TEST(TimestampExtrapolatorTest, DoesNotSetInvalidConfig) {
   EXPECT_EQ(config.alarm_threshold, 60000);
   EXPECT_EQ(config.acc_drift, 6600);
   EXPECT_EQ(config.acc_max_error, 7000);
-  EXPECT_DOUBLE_EQ(config.p00, 1.0);
+  EXPECT_DOUBLE_EQ(config.p00, 0.0001);
 }
 
 TEST(TimestampExtrapolatorTest, ExtrapolationNotAffectedByRtpTimestampJump) {
