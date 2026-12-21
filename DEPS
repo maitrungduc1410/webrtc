@@ -15,7 +15,7 @@ vars = {
   # chromium waterfalls. More info at: crbug.com/570091.
   'checkout_configuration': 'default',
   'checkout_instrumented_libraries': 'checkout_linux and checkout_configuration == "default"',
-  'chromium_revision': '9866efcb47e9a9fca49f3ce40a7239a695ad78ed',
+  'chromium_revision': 'dcc8017866df7e88b2bc55b395d211fb6cb36e92',
 
   # Fetch the prebuilt binaries for llvm-cov and llvm-profdata. Needed to
   # process the raw profiles produced by instrumented targets (built with
@@ -84,13 +84,13 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/ios': {
-    'url': 'https://chromium.googlesource.com/chromium/src/ios@66d2acfdea8f2187d2c275b7b69db7b0ba639eca',
+    'url': 'https://chromium.googlesource.com/chromium/src/ios@ddd355819226c1eb66db63a9df6e2170ed02c210',
     'condition': 'checkout_ios',
   },
   'src/testing':
-    'https://chromium.googlesource.com/chromium/src/testing@3ccff078b653f13e63cfe8d58b879352ede0e9c5',
+    'https://chromium.googlesource.com/chromium/src/testing@6f5c520d3d404cbe0190fe1a8a51848b4ae4a114',
   'src/third_party':
-    'https://chromium.googlesource.com/chromium/src/third_party@6b86c5c279468681438df868d2b7fcdeceed2163',
+    'https://chromium.googlesource.com/chromium/src/third_party@5a63a8310c8f50c6638cecda508ad03dad01ec2a',
 
   'src/buildtools/third_party/mold/cipd': {
       'packages': [
@@ -629,7 +629,7 @@ deps = {
   'src/third_party/libgav1/src':
     Var('chromium_git') + '/codecs/libgav1.git' + '@' + 'a0774c7f2b727de2bf028f61e9e9318ea7b9212c',
   'src/third_party/perfetto':
-    Var('chromium_git') + '/external/github.com/google/perfetto.git' + '@' + '0bce4defaa90ae591916d80a5dd937ee83e8a17d',
+    Var('chromium_git') + '/external/github.com/google/perfetto.git' + '@' + 'd76b7a007cdd137526c44884a1aa6e29691d6022',
   'src/third_party/protobuf-javascript/src':
     Var('chromium_git') + '/external/github.com/protocolbuffers/protobuf-javascript' + '@' + 'eb59fef711c3d090d54b988b99b7c067d6b7e3a8',
   'src/third_party/libvpx/source/libvpx':
@@ -688,7 +688,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/tools':
-    'https://chromium.googlesource.com/chromium/src/tools@cb0fd68442ff60abd91ae81fd924ca29793b4765',
+    'https://chromium.googlesource.com/chromium/src/tools@161857ed5127df8080a9707c624ef8074aad463c',
 
   'src/third_party/hamcrest/cipd': {
       'packages': [
@@ -817,7 +817,7 @@ deps = {
       'packages': [
           {
               'package': 'chromium/third_party/turbine',
-              'version': '8yoxuuRxH40RcjGnLjhVecDZhSXtprlmVjocj8KBuKgC',
+              'version': 'Fe5cxOU9hOB9EKjjKGDRi-LtIR-cMRr6SaAoiJRr4G0C',
           },
       ],
       'condition': 'checkout_android',
