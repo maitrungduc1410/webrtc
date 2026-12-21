@@ -2427,6 +2427,22 @@ TEST(Vp9ImplTest, DecodeReturnsNoOutputForUnsupportedBitDepth) {
             WEBRTC_VIDEO_CODEC_NO_OUTPUT);
 }
 
+TEST(Vp9ImplTest, ConfigureOversizedMaxRenderResolutionAvoidsSignedOverflow) {
+  // Regression test: 16-bit RTP resolutions (up to 65535x65535) previously
+  // overflowed the signed 32-bit `2 * Width * Height` computation in
+  // LibvpxVp9Decoder::Configure on non-fuzzing builds.
+  std::unique_ptr<VideoDecoder> decoder = VP9Decoder::Create();
+  NiceMock<MockDecodedImageCallback> callback;
+  decoder->RegisterDecodeCompleteCallback(&callback);
+
+  VideoDecoder::Settings settings;
+  settings.set_codec_type(kVideoCodecVP9);
+  settings.set_number_of_cores(8);
+  settings.set_max_render_resolution({65535, 65535});
+  EXPECT_TRUE(decoder->Configure(settings));
+  EXPECT_EQ(decoder->Release(), WEBRTC_VIDEO_CODEC_OK);
+}
+
 TEST_F(TestVp9Impl, EncodeWithDynamicRate) {
   // Configured dynamic rate field trial and re-create the encoder.
   field_trials_.Set("WebRTC-VideoRateControl", "vp9_dynamic_rate:true");

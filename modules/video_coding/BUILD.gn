@@ -721,6 +721,7 @@ rtc_library("webrtc_vp9") {
     "../../rtc_base:logging",
     "../../rtc_base:macromagic",
     "../../rtc_base:safe_conversions",
+    "../../rtc_base:safe_minmax",
     "../../rtc_base:stringutils",
     "../../rtc_base/containers:flat_map",
     "../../rtc_base/experiments:encoder_info_settings",

@@ -13,7 +13,6 @@
 
 #include "modules/video_coding/codecs/vp9/libvpx_vp9_decoder.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -33,6 +32,7 @@
 #include "modules/video_coding/utility/vp9_uncompressed_header_parser.h"
 #include "rtc_base/checks.h"
 #include "rtc_base/logging.h"
+#include "rtc_base/numerics/safe_minmax.h"
 #include "third_party/libvpx/source/libvpx/vpx/vp8dx.h"
 #include "third_party/libvpx/source/libvpx/vpx/vpx_decoder.h"
 #include "third_party/libvpx/source/libvpx/vpx/vpx_encoder.h"
@@ -161,9 +161,11 @@ bool LibvpxVp9Decoder::Configure(const Settings& settings) {
     // 4 for 1080p
     // 8 for 1440p
     // 18 for 4K
-    int num_threads = std::max(
-        1, 2 * resolution.Width() * resolution.Height() / (1280 * 720));
-    cfg.threads = std::min(settings.number_of_cores(), num_threads);
+    cfg.threads =
+        SafeClamp(2 * int64_t{resolution.Width()} *
+                      int64_t{resolution.Height()} / int64_t{1280 * 720},
+                  /*min=*/1,
+                  /*max=*/settings.number_of_cores());
   }
 #endif
 
