@@ -2725,6 +2725,10 @@ TEST(AudioProcessing, GainController2ConfigEqual) {
   b_adaptive.max_output_noise_level_dbfs =
       a_adaptive.max_output_noise_level_dbfs;
   EXPECT_EQ(a, b);
+
+  Toggle(a_adaptive.ignore_background_speech);
+  b_adaptive.ignore_background_speech = a_adaptive.ignore_background_speech;
+  EXPECT_EQ(a, b);
 }
 
 // Checks that one differing parameter is sufficient to make two configs
@@ -2765,6 +2769,10 @@ TEST(AudioProcessing, GainController2ConfigNotEqual) {
   a_adaptive = b_adaptive;
 
   a_adaptive.max_output_noise_level_dbfs += 1.0f;
+  EXPECT_NE(a, b);
+  a_adaptive = b_adaptive;
+
+  Toggle(a_adaptive.ignore_background_speech);
   EXPECT_NE(a, b);
   a_adaptive = b_adaptive;
 }

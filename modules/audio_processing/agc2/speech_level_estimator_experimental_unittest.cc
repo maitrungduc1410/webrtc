@@ -36,10 +36,28 @@ constexpr int kFramesPerUpdate = 100;
 void RunOnConstantLevel(int num_iterations,
                         float rms_dbfs,
                         float speech_probability,
-                        SpeechLevelEstimatorExperimentalImpl& level_estimator) {
+                        SpeechLevelEstimator& level_estimator) {
   for (int i = 0; i < num_iterations; ++i) {
     level_estimator.Update(rms_dbfs, speech_probability);
   }
+}
+
+// Feeds a primary speaker level followed by a quieter background speaker level
+// and returns whether `estimator` reports the target speaker as active.
+bool IsTargetSpeakerActiveForBackgroundSpeaker(
+    SpeechLevelEstimator& estimator) {
+  constexpr float kPrimaryLevelDbfs = -5.0f;
+  RunOnConstantLevel(kFramesPerUpdate, kPrimaryLevelDbfs, kMaxSpeechProbability,
+                     estimator);
+  EXPECT_TRUE(estimator.IsConfident());
+  const float confident_level_dbfs = estimator.GetLevelDbfs();
+  const float background_speaker_level_dbfs =
+      confident_level_dbfs - (SpeechLevelEstimatorExperimentalImpl::
+                                  kDefaultBackgroundSpeakerOffsetDbfs +
+                              5.0f);
+  RunOnConstantLevel(kFramesPerUpdate, background_speaker_level_dbfs,
+                     kMaxSpeechProbability, estimator);
+  return estimator.IsTargetSpeakerActive();
 }
 
 // Level estimator with data dumper.
@@ -286,6 +304,47 @@ TEST(GainController2SpeechLevelEstimatorExperimental,
   EXPECT_FALSE(level_estimator.estimator->IsTargetSpeakerActive());
   EXPECT_NEAR(level_estimator.estimator->GetLevelDbfs(), confident_level_dbfs,
               kLevelToleranceDbfs);
+}
+
+TEST(GainController2SpeechLevelEstimatorExperimental,
+     FactoryUsesLegacyByDefaultWithEmptyFieldTrials) {
+  FieldTrials field_trials = CreateTestFieldTrials("");
+  ApmDataDumper data_dumper(/*instance_index=*/0);
+  std::unique_ptr<SpeechLevelEstimator> estimator =
+      SpeechLevelEstimator::Create(field_trials, &data_dumper,
+                                   AdaptiveDigitalConfig{},
+                                   /*adjacent_speech_frames_threshold=*/1);
+  ASSERT_TRUE(estimator);
+  // SpeechLevelEstimatorImpl does not flag background speakers and always
+  // reports the target speaker as active.
+  EXPECT_TRUE(IsTargetSpeakerActiveForBackgroundSpeaker(*estimator));
+}
+
+TEST(GainController2SpeechLevelEstimatorExperimental,
+     FactoryEnabledViaConfigWithEmptyFieldTrials) {
+  FieldTrials field_trials = CreateTestFieldTrials("");
+  ApmDataDumper data_dumper(/*instance_index=*/0);
+  AdaptiveDigitalConfig config;
+  config.ignore_background_speech = true;
+  std::unique_ptr<SpeechLevelEstimator> estimator =
+      SpeechLevelEstimator::Create(field_trials, &data_dumper, config,
+                                   /*adjacent_speech_frames_threshold=*/1);
+  ASSERT_TRUE(estimator);
+  EXPECT_FALSE(IsTargetSpeakerActiveForBackgroundSpeaker(*estimator));
+}
+
+TEST(GainController2SpeechLevelEstimatorExperimental,
+     FactoryFallsBackToLegacyWhenDisabledViaFieldTrial) {
+  FieldTrials field_trials = CreateTestFieldTrials(
+      "WebRTC-Agc2SpeechLevelEstimatorExperimental/Disabled/");
+  ApmDataDumper data_dumper(/*instance_index=*/0);
+  AdaptiveDigitalConfig config;
+  config.ignore_background_speech = true;
+  std::unique_ptr<SpeechLevelEstimator> estimator =
+      SpeechLevelEstimator::Create(field_trials, &data_dumper, config,
+                                   /*adjacent_speech_frames_threshold=*/1);
+  ASSERT_TRUE(estimator);
+  EXPECT_TRUE(IsTargetSpeakerActiveForBackgroundSpeaker(*estimator));
 }
 
 TEST(GainController2SpeechLevelEstimatorExperimental,

@@ -96,7 +96,8 @@ bool Agc2Config::AdaptiveDigital::operator==(
          max_gain_db == rhs.max_gain_db &&
          initial_gain_db == rhs.initial_gain_db &&
          max_gain_change_db_per_second == rhs.max_gain_change_db_per_second &&
-         max_output_noise_level_dbfs == rhs.max_output_noise_level_dbfs;
+         max_output_noise_level_dbfs == rhs.max_output_noise_level_dbfs &&
+         ignore_background_speech == rhs.ignore_background_speech;
 }
 
 bool Agc2Config::InputVolumeController::operator==(
@@ -205,6 +206,8 @@ std::string AudioProcessing::Config::ToString() const {
           << gain_controller2.adaptive_digital.max_gain_change_db_per_second
           << ", max_output_noise_level_dbfs: "
           << gain_controller2.adaptive_digital.max_output_noise_level_dbfs
+          << ", ignore_background_speech: "
+          << gain_controller2.adaptive_digital.ignore_background_speech
           << " }, input_volume_control : { enabled "
           << gain_controller2.input_volume_controller.enabled << "}}";
   return builder.Release();

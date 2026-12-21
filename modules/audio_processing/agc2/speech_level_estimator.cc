@@ -85,7 +85,11 @@ std::unique_ptr<SpeechLevelEstimator> SpeechLevelEstimator::Create(
     ApmDataDumper* apm_data_dumper,
     const AudioProcessing::Config::GainController2::AdaptiveDigital& config,
     int adjacent_speech_frames_threshold) {
-  if (field_trials.IsEnabled("WebRTC-Agc2SpeechLevelEstimatorExperimental")) {
+  const bool use_experimental =
+      !field_trials.IsDisabled("WebRTC-Agc2SpeechLevelEstimatorExperimental") &&
+      (config.ignore_background_speech ||
+       field_trials.IsEnabled("WebRTC-Agc2SpeechLevelEstimatorExperimental"));
+  if (use_experimental) {
     RTC_LOG(LS_INFO) << "AGC2 using SpeechLevelEstimatorExperimental";
     const auto experimental_config =
         FetchSpeechLevelEstimatorExperimentalConfig(field_trials);
