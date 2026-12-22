@@ -857,8 +857,6 @@ rtc_library("desktop_capture") {
       "win/screen_capturer_win_directx.h",
       "win/screen_capturer_win_gdi.cc",
       "win/screen_capturer_win_gdi.h",
-      "win/screen_capturer_win_magnifier.cc",
-      "win/screen_capturer_win_magnifier.h",
       "win/selected_window_context.cc",
       "win/selected_window_context.h",
       "win/window_capture_utils.cc",

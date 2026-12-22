@@ -222,9 +222,9 @@ class RTC_EXPORT DesktopCaptureOptions {
   // This capturer should offer similar or better performance than the cropping
   // capturer without the disadvantages listed above. However, the WGC capturer
   // is only available on Windows 10 version 1809 (Redstone 5) and up. This flag
-  // will have no affect on older versions.
+  // will have no effect on older versions.
   // If set, and running a supported version of Win10, this flag will take
-  // precedence over the cropping, directx, and magnification flags.
+  // precedence over the directx flag.
   bool allow_wgc_screen_capturer() const { return allow_wgc_screen_capturer_; }
   void set_allow_wgc_screen_capturer(bool allow) {
     allow_wgc_screen_capturer_ = allow;
@@ -232,6 +232,8 @@ class RTC_EXPORT DesktopCaptureOptions {
 
   // This flag has the same effect as allow_wgc_screen_capturer but it only
   // enables or disables WGC for window capturing (not screen).
+  // If set, and running a supported version of Win10, this flag will take
+  // precedence over the cropping flag.
   bool allow_wgc_window_capturer() const { return allow_wgc_window_capturer_; }
   void set_allow_wgc_window_capturer(bool allow) {
     allow_wgc_window_capturer_ = allow;

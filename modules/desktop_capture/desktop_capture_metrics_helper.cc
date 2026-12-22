@@ -23,7 +23,7 @@ namespace {
 enum class SequentialDesktopCapturerId {
   kUnknown = 0,
   kWgcCapturerWin = 1,
-  // kScreenCapturerWinMagnifier = 2,
+  // kScreenCapturerWinMagnifier = 2 (removed; do not reuse value).
   kWindowCapturerWinGdi = 3,
   kScreenCapturerWinGdi = 4,
   kScreenCapturerWinDirectx = 5,

@@ -58,7 +58,7 @@ constexpr uint32_t CreateFourCC(char a, char b, char c, char d) {
 
 constexpr uint32_t kUnknown = 0;
 constexpr uint32_t kWgcCapturerWin = 1;
-constexpr uint32_t kScreenCapturerWinMagnifier = 2;
+// kScreenCapturerWinMagnifier = 2 (removed; do not reuse value).
 constexpr uint32_t kWindowCapturerWinGdi = 3;
 constexpr uint32_t kScreenCapturerWinGdi = CreateFourCC('G', 'D', 'I', ' ');
 constexpr uint32_t kScreenCapturerWinDirectx = CreateFourCC('D', 'X', 'G', 'I');
