@@ -1058,8 +1058,12 @@ class CcFbSendRateAdaptation : public TestWithParam<TestVariant> {
     s.ProcessMessages(TimeDelta::Seconds(10));
 
     if (caller_sends_audio) {
+      // Allow headroom above the 50 kbps link capacity for ScreamV2's
+      // oscillation after queue drain when SRTP overhead is accounted for,
+      // while still verifying BWE has converged well below the 300 kbps start
+      // rate.
       EXPECT_THAT(GetAvailableSendBitrate(GetStatsAndProcess(s, caller)).kbps(),
-                  AllOf(Ge(20), Lt(80)));
+                  AllOf(Ge(20), Lt(100)));
     }
 
     // Callee has unlimited capacity (100 Mbps). BWE should be high, but due to
