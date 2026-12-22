@@ -141,12 +141,19 @@ public class FileVideoCapturer implements VideoCapturer {
   private final VideoReader videoReader;
   private CapturerObserver capturerObserver;
   private final Timer timer = new Timer();
-  private boolean isCapturing;
+  private final Object stateLock = new Object();
+  private volatile boolean isCapturing;
 
   private final TimerTask tickTask = new TimerTask() {
     @Override
     public void run() {
-      tick();
+      // Hold stateLock across tick() so stopCapture()/dispose() wait for any in-flight tick.
+      synchronized (stateLock) {
+        if (!isCapturing) {
+          return;
+        }
+        tick();
+      }
     }
   };
 
@@ -173,14 +180,18 @@ public class FileVideoCapturer implements VideoCapturer {
 
   @Override
   public void startCapture(int width, int height, int framerate) {
-    timer.schedule(tickTask, 0, 1000 / framerate);
-    isCapturing = true;
+    synchronized (stateLock) {
+      timer.schedule(tickTask, 0, 1000 / framerate);
+      isCapturing = true;
+    }
   }
 
   @Override
   public void stopCapture() throws InterruptedException {
     timer.cancel();
-    isCapturing = false;
+    synchronized (stateLock) {
+      isCapturing = false;
+    }
   }
 
   @Override
@@ -195,7 +206,11 @@ public class FileVideoCapturer implements VideoCapturer {
 
   @Override
   public void dispose() {
-    videoReader.close();
+    timer.cancel();
+    synchronized (stateLock) {
+      isCapturing = false;
+      videoReader.close();
+    }
   }
 
   @Override

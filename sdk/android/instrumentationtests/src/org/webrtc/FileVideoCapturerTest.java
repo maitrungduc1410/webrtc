@@ -20,6 +20,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -146,6 +148,53 @@ public class FileVideoCapturerTest {
         "Should not be capturing after stopCapture()", fileVideoCapturer.isCapturing());
 
     fileVideoCapturer.dispose();
+  }
+
+  // Tests that stopCapture() blocks until an in-flight tick() has returned, so that a subsequent
+  // dispose() cannot close the file while a frame is being read.
+  @Test
+  @SmallTest
+  public void testStopCaptureWaitsForInFlightTick() throws InterruptedException, IOException {
+    final CountDownLatch tickStarted = new CountDownLatch(1);
+    final CountDownLatch allowTickToFinish = new CountDownLatch(1);
+    final CountDownLatch stopCaptureReturned = new CountDownLatch(1);
+    final FileVideoCapturer fileVideoCapturer =
+        new FileVideoCapturer(Environment.getExternalStorageDirectory().getPath()
+            + "/chromium_tests_root/sdk/android/instrumentationtests/src/org/webrtc/"
+            + "capturetestvideo.y4m");
+    fileVideoCapturer.initialize(
+        null /* surfaceTextureHelper */, null /* applicationContext */, new CapturerObserver() {
+          @Override
+          public void onCapturerStarted(boolean success) {}
+
+          @Override
+          public void onCapturerStopped() {}
+
+          @Override
+          public void onFrameCaptured(VideoFrame frame) {
+            tickStarted.countDown();
+            ThreadUtils.awaitUninterruptibly(allowTickToFinish, 5000 /* timeoutMs */);
+          }
+        });
+    fileVideoCapturer.startCapture(4 /* width */, 4 /* height */, 30 /* fps */);
+    try {
+      assertTrue(tickStarted.await(5, TimeUnit.SECONDS));
+
+      Thread stopThread = new Thread(() -> {
+        ThreadUtils.executeUninterruptibly(fileVideoCapturer::stopCapture);
+        stopCaptureReturned.countDown();
+      });
+      stopThread.start();
+
+      assertFalse("stopCapture() returned while tick() was still running",
+          stopCaptureReturned.await(50, TimeUnit.MILLISECONDS));
+      allowTickToFinish.countDown();
+      assertTrue(stopCaptureReturned.await(5, TimeUnit.SECONDS));
+      stopThread.join(5000 /* millis */);
+    } finally {
+      allowTickToFinish.countDown();
+      fileVideoCapturer.dispose();
+    }
   }
 
   private static void assertByteBufferContents(byte[] expected, ByteBuffer actual) {
