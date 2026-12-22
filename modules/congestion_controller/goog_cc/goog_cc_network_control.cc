@@ -57,6 +57,11 @@ constexpr float kDefaultPaceMultiplier = 2.5f;
 // If send side bandwidth estimation is used, this pacing multiplier is used per
 // default.
 constexpr float kDefaultPaceMultiplierWithSendSideBwe = 1.1f;
+// Overhead allowance added on top of `min_total_allocated_bitrate_` when
+// computing the minimum pacing rate. `min_total_allocated_bitrate_` reflects
+// minimum encoder bitrates (which for video exclude RTP/SRTP/UDP/IP headers),
+// whereas the pacer accounts for packet overhead.
+constexpr DataRate kMinAllocatedBitrateOverhead = DataRate::KilobitsPerSec(25);
 
 // If the probe result is far below the current throughput estimate
 // it's unlikely that the probe is accurate, so we don't want to drop too far.
@@ -669,17 +674,26 @@ void GoogCcNetworkController::MaybeTriggerOnNetworkChanged(
 PacerConfig GoogCcNetworkController::GetPacingRates(Timestamp at_time) const {
   // Pacing rate is based on target rate before congestion window pushback,
   // because we don't want to build queues in the pacer when pushback occurs.
+  const double pacing_factor = pacing_factor_.value_or(
+      (has_packet_feedback_ || first_transport_feedback_received_)
+          ? kDefaultPaceMultiplierWithSendSideBwe
+          : kDefaultPaceMultiplier);
+  const DataRate min_pacing_rate =
+      min_total_allocated_bitrate_.IsZero()
+          ? DataRate::Zero()
+          : min_total_allocated_bitrate_ * pacing_factor +
+                kMinAllocatedBitrateOverhead;
   DataRate pacing_rate =
-      std::max(min_total_allocated_bitrate_, last_loss_based_target_rate_) *
-      pacing_factor_.value_or(
-          (has_packet_feedback_ || first_transport_feedback_received_)
-              ? kDefaultPaceMultiplierWithSendSideBwe
-              : kDefaultPaceMultiplier);
+      std::max(min_pacing_rate, last_loss_based_target_rate_ * pacing_factor);
   if (limit_pacingfactor_by_upper_link_capacity_estimate_ && estimate_ &&
       estimate_->link_capacity_upper.IsFinite() &&
       pacing_rate > estimate_->link_capacity_upper) {
+    const DataRate min_rate_with_overhead =
+        min_total_allocated_bitrate_.IsZero()
+            ? DataRate::Zero()
+            : min_total_allocated_bitrate_ + kMinAllocatedBitrateOverhead;
     pacing_rate =
-        std::max({estimate_->link_capacity_upper, min_total_allocated_bitrate_,
+        std::max({estimate_->link_capacity_upper, min_rate_with_overhead,
                   last_loss_based_target_rate_});
   }
 

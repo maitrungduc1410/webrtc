@@ -1187,9 +1187,10 @@ TEST(ScreamControllerTest, PacingRateClampedToMinTotalAllocatedBitrate) {
       {.at_time = clock.CurrentTime(), .network_available = true});
   ASSERT_TRUE(update.pacer_config.has_value());
   // Pacing rate should be at least min_total_allocated_bitrate *
-  // kMinPacingFactor = 200 * 1.1 = 220 kbps.
+  // kMinPacingFactor + 25 kbps overhead allowance = 200 * 1.1 + 25 = 245 kbps.
   EXPECT_EQ(update.pacer_config->data_window,
-            DataRate::KilobitsPerSec(200) * kMinPacingFactor *
+            (DataRate::KilobitsPerSec(200) * kMinPacingFactor +
+             DataRate::KilobitsPerSec(25)) *
                 PacerConfig::kDefaultTimeInterval);
 }
 
@@ -1218,7 +1219,8 @@ TEST(ScreamControllerTest, PacingRateUpdatesOnStreamsConfigChange) {
       scream_controller.OnStreamsConfig(streams_config);
   ASSERT_TRUE(stream_update.pacer_config.has_value());
   EXPECT_EQ(stream_update.pacer_config->data_window,
-            DataRate::KilobitsPerSec(300) * kMinPacingFactor *
+            (DataRate::KilobitsPerSec(300) * kMinPacingFactor +
+             DataRate::KilobitsPerSec(25)) *
                 PacerConfig::kDefaultTimeInterval);
 }
 

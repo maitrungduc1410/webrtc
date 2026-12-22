@@ -29,6 +29,12 @@
 namespace webrtc {
 
 static constexpr DataRate kDefaultStartRate = DataRate::KilobitsPerSec(300);
+// Overhead allowance added on top of `min_total_allocated_bitrate` when
+// computing the minimum pacing rate. `min_total_allocated_bitrate` reflects
+// minimum encoder bitrates (which for video exclude RTP/SRTP/UDP/IP headers),
+// whereas the pacer accounts for packet overhead.
+static constexpr DataRate kMinAllocatedBitrateOverhead =
+    DataRate::KilobitsPerSec(25);
 
 ScreamNetworkController::ScreamNetworkController(NetworkControllerConfig config)
     : env_(config.env),
@@ -223,9 +229,12 @@ NetworkControlUpdate ScreamNetworkController::OnTransportPacketsFeedback(
 }
 
 DataRate ScreamNetworkController::GetPacingRate() const {
+  DataRate min_allocated =
+      streams_config_.min_total_allocated_bitrate.value_or(DataRate::Zero());
   DataRate min_pacing_rate =
-      streams_config_.min_total_allocated_bitrate.value_or(DataRate::Zero()) *
-      params_.min_pacing_factor.Get();
+      min_allocated.IsZero() ? DataRate::Zero()
+                             : min_allocated * params_.min_pacing_factor.Get() +
+                                   kMinAllocatedBitrateOverhead;
   return std::max(scream_->pacing_rate(), min_pacing_rate);
 }
 

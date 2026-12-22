@@ -1271,5 +1271,50 @@ TEST(GoogCcNetworkControllerTest,
   EXPECT_LT(current_rate, rate_after_normal);
 }
 
+TEST(GoogCcNetworkControllerTest,
+     PacingRateIncludesOverheadAllowanceOnMinAllocatedBitrate) {
+  NetworkControllerTestFixture fixture(
+      GoogCcFactoryConfig{.feedback_type = RtcpFeedbackType::TRANSPORT_CC});
+  std::unique_ptr<NetworkControllerInterface> controller =
+      fixture.CreateController();
+
+  Timestamp now = Timestamp::Millis(123456);
+  NetworkControlUpdate update = controller->OnNetworkAvailability(
+      {.at_time = now, .network_available = true});
+  update = controller->OnProcessInterval({.at_time = now});
+
+  TargetRateConstraints constraints;
+  constraints.at_time = now;
+  constraints.min_data_rate = DataRate::KilobitsPerSec(30);
+  constraints.starting_rate = DataRate::KilobitsPerSec(30);
+  constraints.max_data_rate = DataRate::KilobitsPerSec(30);
+  update = controller->OnTargetRateConstraints(constraints);
+  ASSERT_TRUE(update.target_rate.has_value());
+  EXPECT_EQ(update.target_rate->target_rate, DataRate::KilobitsPerSec(30));
+  ASSERT_TRUE(update.pacer_config.has_value());
+  // Without min_total_allocated_bitrate, no overhead allowance is added.
+  EXPECT_EQ(update.pacer_config->data_window,
+            DataRate::KilobitsPerSec(30) * kDefaultPacingRateSendSideBwe *
+                update.pacer_config->time_window);
+
+  StreamsConfig streams_config;
+  streams_config.at_time = now;
+  streams_config.min_total_allocated_bitrate = DataRate::KilobitsPerSec(30);
+  update = controller->OnStreamsConfig(streams_config);
+
+  ASSERT_TRUE(update.pacer_config.has_value());
+  EXPECT_EQ(update.pacer_config->data_window,
+            (DataRate::KilobitsPerSec(30) * kDefaultPacingRateSendSideBwe +
+             DataRate::KilobitsPerSec(25)) *
+                update.pacer_config->time_window);
+
+  // Target rate itself remains constrained to 30 kbps.
+  update =
+      controller->OnProcessInterval({.at_time = now + TimeDelta::Millis(100)});
+  if (update.target_rate.has_value()) {
+    EXPECT_EQ(update.target_rate->target_rate, DataRate::KilobitsPerSec(30));
+  }
+}
+
 }  // namespace test
 }  // namespace webrtc
