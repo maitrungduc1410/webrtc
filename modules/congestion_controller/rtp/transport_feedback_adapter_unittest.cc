@@ -1154,6 +1154,224 @@ TEST(TransportFeedbackAdapterCongestionFeedbackTest,
   EXPECT_EQ(packet_feedback->arrival_time_offset, TimeDelta::Millis(35));
 }
 
+TEST(TransportFeedbackAdapterCongestionFeedbackTest,
+     RtpSeqWraparoundWithinHistoryWindowDoesNotCauseSpuriousLoss) {
+  TransportFeedbackAdapter adapter;
+  constexpr uint32_t kSsrc = 1234;
+
+  // Send 3 packets; packet 2 (rtp_seq=100) is permanently lost and therefore
+  // retained in `history_` and `rtp_to_transport_sequence_number_` for 60s.
+  std::vector<PacketTemplate> initial_packets = {
+      {.ssrc = kSsrc,
+       .transport_sequence_number = 1,
+       .rtp_sequence_number = 99,
+       .send_timestamp = Timestamp::Millis(1000),
+       .receive_timestamp = Timestamp::Millis(1020)},
+      {.ssrc = kSsrc,
+       .transport_sequence_number = 2,
+       .rtp_sequence_number = 100,
+       .send_timestamp = Timestamp::Millis(1010),
+       .receive_timestamp = Timestamp::MinusInfinity()},
+      {.ssrc = kSsrc,
+       .transport_sequence_number = 3,
+       .rtp_sequence_number = 101,
+       .send_timestamp = Timestamp::Millis(1020),
+       .receive_timestamp = Timestamp::Millis(1040)},
+  };
+  for (const PacketTemplate& packet : initial_packets) {
+    adapter.AddPacket(CreatePacketToSend(packet), packet.pacing_info,
+                      /*overhead_bytes=*/0u, packet.send_timestamp);
+    ASSERT_TRUE(
+        adapter
+            .ProcessSentPacket(SentPacketInfo(packet.transport_sequence_number,
+                                              packet.send_timestamp.ms()))
+            .has_value());
+  }
+  std::optional<TransportPacketsFeedback> initial_fb =
+      adapter.ProcessCongestionControlFeedback(
+          BuildRtcpCongestionControlFeedbackPacket(initial_packets),
+          Timestamp::Millis(1060));
+  ASSERT_TRUE(initial_fb.has_value());
+  ASSERT_THAT(initial_fb->packet_feedbacks, SizeIs(3));
+  EXPECT_TRUE(initial_fb->packet_feedbacks[1].reported_lost_for_the_first_time);
+
+  // Advance transport sequence numbers past 65,536 in steps < 32,768 (within
+  // the 60s history window) to simulate 16-bit RTP sequence number wraparound.
+  constexpr int64_t kStepSeqs[] = {20000, 40000, 60000};
+  for (int64_t step_seq : kStepSeqs) {
+    PacketTemplate step_pkt = {
+        .ssrc = kSsrc,
+        .transport_sequence_number = step_seq,
+        .rtp_sequence_number = static_cast<uint16_t>(step_seq + 100),
+        .send_timestamp = Timestamp::Millis(1000 + step_seq / 2),
+        .receive_timestamp = Timestamp::Millis(1020 + step_seq / 2)};
+    adapter.AddPacket(CreatePacketToSend(step_pkt), step_pkt.pacing_info,
+                      /*overhead_bytes=*/0u, step_pkt.send_timestamp);
+    ASSERT_TRUE(adapter
+                    .ProcessSentPacket(
+                        SentPacketInfo(step_pkt.transport_sequence_number,
+                                       step_pkt.send_timestamp.ms()))
+                    .has_value());
+    ASSERT_TRUE(adapter
+                    .ProcessCongestionControlFeedback(
+                        BuildRtcpCongestionControlFeedbackPacket({{step_pkt}}),
+                        Timestamp::Millis(1060 + step_seq / 2))
+                    .has_value());
+  }
+
+  // 55s later (< 60s kSendTimeHistoryWindow), 16-bit RTP sequence numbers have
+  // wrapped around (>= 65,536 transport packets later) and a fresh
+  // non-retransmission packet reuses rtp_seq=100.
+  std::vector<PacketTemplate> wrapped_packets = {
+      {.ssrc = kSsrc,
+       .transport_sequence_number = 65537,
+       .rtp_sequence_number = 99,
+       .send_timestamp = Timestamp::Millis(56000),
+       .receive_timestamp = Timestamp::Millis(56020)},
+      {.ssrc = kSsrc,
+       .transport_sequence_number = 65538,
+       .rtp_sequence_number = 100,
+       .send_timestamp = Timestamp::Millis(56010),
+       .receive_timestamp = Timestamp::Millis(56030)},
+      {.ssrc = kSsrc,
+       .transport_sequence_number = 65539,
+       .rtp_sequence_number = 101,
+       .send_timestamp = Timestamp::Millis(56020),
+       .receive_timestamp = Timestamp::Millis(56040)},
+  };
+  for (const PacketTemplate& packet : wrapped_packets) {
+    adapter.AddPacket(CreatePacketToSend(packet), packet.pacing_info,
+                      /*overhead_bytes=*/0u, packet.send_timestamp);
+    ASSERT_TRUE(
+        adapter
+            .ProcessSentPacket(SentPacketInfo(packet.transport_sequence_number,
+                                              packet.send_timestamp.ms()))
+            .has_value());
+  }
+
+  std::optional<TransportPacketsFeedback> wrapped_fb =
+      adapter.ProcessCongestionControlFeedback(
+          BuildRtcpCongestionControlFeedbackPacket(wrapped_packets),
+          Timestamp::Millis(56060));
+  ASSERT_TRUE(wrapped_fb.has_value());
+  ASSERT_THAT(wrapped_fb->packet_feedbacks, SizeIs(3));
+  for (size_t i = 0; i < wrapped_packets.size(); ++i) {
+    const PacketResult& fb = wrapped_fb->packet_feedbacks[i];
+    EXPECT_EQ(fb.sent_packet.sequence_number,
+              wrapped_packets[i].transport_sequence_number);
+    EXPECT_EQ(fb.sent_packet.send_time, wrapped_packets[i].send_timestamp);
+    EXPECT_TRUE(fb.IsReceived());
+    EXPECT_FALSE(fb.reported_lost_for_the_first_time);
+    EXPECT_FALSE(fb.reported_recovered_for_the_first_time);
+    EXPECT_FALSE(fb.ambiguous_receive_time);
+  }
+  EXPECT_EQ(wrapped_fb->data_in_flight, DataSize::Zero());
+}
+
+TEST(TransportFeedbackAdapterCongestionFeedbackTest,
+     HistoryWindowEvictionDoesNotEraseNewerRtpMapping) {
+  TransportFeedbackAdapter adapter;
+  constexpr uint32_t kSsrc = 1234;
+
+  // Original lost packet (rtp_seq=101) at t=1000ms followed by a received
+  // packet (rtp_seq=102) so the CCFB report has a valid report timestamp.
+  std::vector<PacketTemplate> initial_packets = {
+      {.ssrc = kSsrc,
+       .transport_sequence_number = 1,
+       .rtp_sequence_number = 101,
+       .send_timestamp = Timestamp::Millis(1000),
+       .receive_timestamp = Timestamp::MinusInfinity()},
+      {.ssrc = kSsrc,
+       .transport_sequence_number = 2,
+       .rtp_sequence_number = 102,
+       .send_timestamp = Timestamp::Millis(1010),
+       .receive_timestamp = Timestamp::Millis(1030)},
+  };
+  for (const PacketTemplate& packet : initial_packets) {
+    adapter.AddPacket(CreatePacketToSend(packet), packet.pacing_info,
+                      /*overhead_bytes=*/0u, packet.send_timestamp);
+    ASSERT_TRUE(
+        adapter
+            .ProcessSentPacket(SentPacketInfo(packet.transport_sequence_number,
+                                              packet.send_timestamp.ms()))
+            .has_value());
+  }
+  std::optional<TransportPacketsFeedback> initial_fb =
+      adapter.ProcessCongestionControlFeedback(
+          BuildRtcpCongestionControlFeedbackPacket(initial_packets),
+          Timestamp::Millis(1050));
+  ASSERT_TRUE(initial_fb.has_value());
+  ASSERT_THAT(initial_fb->packet_feedbacks, SizeIs(2));
+  EXPECT_TRUE(initial_fb->packet_feedbacks[0].reported_lost_for_the_first_time);
+
+  // Advance transport sequence numbers past 65,536 in steps < 32,768 (still
+  // within the 60s window) so 16-bit RTP sequence numbers wrap around.
+  constexpr int64_t kStepSeqs[] = {20000, 40000, 60000};
+  for (int64_t step_seq : kStepSeqs) {
+    PacketTemplate step_pkt = {
+        .ssrc = kSsrc,
+        .transport_sequence_number = step_seq,
+        .rtp_sequence_number = static_cast<uint16_t>(step_seq + 101),
+        .send_timestamp = Timestamp::Millis(1000 + step_seq / 2),
+        .receive_timestamp = Timestamp::Millis(1020 + step_seq / 2)};
+    adapter.AddPacket(CreatePacketToSend(step_pkt), step_pkt.pacing_info,
+                      /*overhead_bytes=*/0u, step_pkt.send_timestamp);
+    ASSERT_TRUE(adapter
+                    .ProcessSentPacket(
+                        SentPacketInfo(step_pkt.transport_sequence_number,
+                                       step_pkt.send_timestamp.ms()))
+                    .has_value());
+    ASSERT_TRUE(adapter
+                    .ProcessCongestionControlFeedback(
+                        BuildRtcpCongestionControlFeedbackPacket({{step_pkt}}),
+                        Timestamp::Millis(1060 + step_seq / 2))
+                    .has_value());
+  }
+
+  // Wrapped packet at t=60500ms updates mapping to transport_seq=65537 while
+  // transport_seq=1 is still in `history_` (age 59.5s <= 60s).
+  PacketTemplate wrapped = {.ssrc = kSsrc,
+                            .transport_sequence_number = 65537,
+                            .rtp_sequence_number = 101,
+                            .send_timestamp = Timestamp::Millis(60500),
+                            .receive_timestamp = Timestamp::Millis(60520)};
+  adapter.AddPacket(CreatePacketToSend(wrapped), wrapped.pacing_info,
+                    /*overhead_bytes=*/0u, wrapped.send_timestamp);
+  ASSERT_TRUE(
+      adapter
+          .ProcessSentPacket(SentPacketInfo(wrapped.transport_sequence_number,
+                                            wrapped.send_timestamp.ms()))
+          .has_value());
+
+  // Adding packet 65538 at t=61500ms evicts transport_seq=1 (> 60s old) from
+  // `history_`. This must not erase transport_seq=65537's mapping for
+  // rtp_seq=101.
+  PacketTemplate next = {.ssrc = kSsrc,
+                         .transport_sequence_number = 65538,
+                         .rtp_sequence_number = 102,
+                         .send_timestamp = Timestamp::Millis(61500),
+                         .receive_timestamp = Timestamp::Millis(61520)};
+  adapter.AddPacket(CreatePacketToSend(next), next.pacing_info,
+                    /*overhead_bytes=*/0u, next.send_timestamp);
+  ASSERT_TRUE(adapter
+                  .ProcessSentPacket(SentPacketInfo(
+                      next.transport_sequence_number, next.send_timestamp.ms()))
+                  .has_value());
+
+  std::optional<TransportPacketsFeedback> fb =
+      adapter.ProcessCongestionControlFeedback(
+          BuildRtcpCongestionControlFeedbackPacket({{wrapped, next}}),
+          Timestamp::Millis(61560));
+  ASSERT_TRUE(fb.has_value());
+  ASSERT_THAT(fb->packet_feedbacks, SizeIs(2));
+  EXPECT_EQ(fb->packet_feedbacks[0].sent_packet.sequence_number, 65537);
+  EXPECT_TRUE(fb->packet_feedbacks[0].IsReceived());
+  EXPECT_FALSE(fb->packet_feedbacks[0].reported_lost_for_the_first_time);
+  EXPECT_FALSE(fb->packet_feedbacks[0].ambiguous_receive_time);
+  EXPECT_EQ(fb->packet_feedbacks[1].sent_packet.sequence_number, 65538);
+  EXPECT_TRUE(fb->packet_feedbacks[1].IsReceived());
+}
+
 TEST(TransportFeedbackAdapterTest,
      AmbiguousReceiveTimeForRetransmissionWithoutRtx) {
   SimulatedClock clock(Timestamp::Millis(100));
@@ -1200,6 +1418,8 @@ TEST(TransportFeedbackAdapterTest,
                                                Timestamp::Millis(200));
   ASSERT_TRUE(result.has_value());
   ASSERT_EQ(result->packet_feedbacks.size(), 1u);
+  EXPECT_EQ(result->packet_feedbacks[0].sent_packet.sequence_number,
+            packet_2.transport_sequence_number);
   EXPECT_TRUE(result->packet_feedbacks[0].ambiguous_receive_time);
 }
 

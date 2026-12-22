@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -127,14 +128,7 @@ void TransportFeedbackAdapter::AddPacket(const RtpPacketToSend& packet_to_send,
          creation_time - history_.begin()->second.creation_time >
              kSendTimeHistoryWindow) {
     // TODO(sprang): Warn if erasing (too many) old items?
-    if (history_.begin()->second.sent.sequence_number > last_ack_seq_num_)
-      in_flight_.RemoveInFlightPacketBytes(history_.begin()->second);
-
-    const PacketFeedback& packet = history_.begin()->second;
-    rtp_to_transport_sequence_number_.erase(
-        {.ssrc = packet.ssrc,
-         .rtp_sequence_number = packet.rtp_sequence_number});
-    history_.erase(history_.begin());
+    EraseFromHistory(history_.begin());
   }
 
   if (highest_added_seq_num_.has_value() &&
@@ -172,30 +166,24 @@ void TransportFeedbackAdapter::AddPacket(const RtpPacketToSend& packet_to_send,
       packet_to_send.packet_type() == RtpPacketMediaType::kRetransmission;
   feedback.sent_with_ect1 = packet_to_send.send_as_ect1();
 
-  // Note that it can happen that the same SSRC and sequence number is sent
-  // again, e.g., audio retransmission. Delay metrics from such packets are
-  // ambiguous, since it is not specified which of the two packets was
-  // received.
-  auto [it, inserted] = rtp_to_transport_sequence_number_.emplace(
+  if (feedback.is_retransmission &&
+      (!packet_to_send.original_ssrc().has_value() ||
+       packet_to_send.original_ssrc() == packet_to_send.Ssrc())) {
+    // A retransmission without RTX (same SSRC and sequence number) has an
+    // ambiguous receive time because an acknowledgement cannot distinguish
+    // between the original transmission and the retransmission.
+    feedback.ambiguous_receive_time = true;
+  }
+
+  // Always point `{ssrc, rtp_sequence_number}` to the newest transmission,
+  // e.g. after 16-bit RTP sequence number wraparound within
+  // `kSendTimeHistoryWindow` or an unsealed non-RTX retransmission with a new
+  // `transport_sequence_number`.
+  rtp_to_transport_sequence_number_.insert_or_assign(
       SsrcAndRtpSequencenumber(
           {.ssrc = feedback.ssrc,
            .rtp_sequence_number = feedback.rtp_sequence_number}),
       feedback.sent.sequence_number);
-  if (!inserted) {
-    feedback.ambiguous_receive_time = true;
-    auto prev_it = history_.find(it->second);
-    if (prev_it != history_.end()) {
-      prev_it->second.ambiguous_receive_time = true;
-    }
-  } else if (feedback.is_retransmission &&
-             (!packet_to_send.original_ssrc().has_value() ||
-              packet_to_send.original_ssrc() == packet_to_send.Ssrc())) {
-    // A retransmission without RTX (same SSRC and sequence number) whose
-    // original packet is no longer in `rtp_to_transport_sequence_number_`
-    // (e.g., the original packet was already acknowledged and removed from
-    // history).
-    feedback.ambiguous_receive_time = true;
-  }
   history_.emplace(feedback.sent.sequence_number, feedback);
 }
 
@@ -556,10 +544,7 @@ std::optional<PacketFeedback> TransportFeedbackAdapter::RetrievePacketFeedback(
   if (received) {
     // Note: Lost packets are not removed from history because they might
     // be reported as received by a later feedback.
-    rtp_to_transport_sequence_number_.erase(
-        {.ssrc = packet_feedback.ssrc,
-         .rtp_sequence_number = packet_feedback.rtp_sequence_number});
-    history_.erase(it);
+    EraseFromHistory(it);
   } else {
     // Update `previously_reported_lost` after taking copy of the
     // `packet_feedback'. Thus the new value would be returned next time caller
@@ -568,6 +553,24 @@ std::optional<PacketFeedback> TransportFeedbackAdapter::RetrievePacketFeedback(
     it->second.previously_reported_lost = true;
   }
   return packet_feedback;
+}
+
+void TransportFeedbackAdapter::EraseFromHistory(
+    std::map<int64_t, PacketFeedback>::iterator it) {
+  const PacketFeedback& packet = it->second;
+  if (packet.sent.sequence_number > last_ack_seq_num_) {
+    in_flight_.RemoveInFlightPacketBytes(packet);
+  }
+  auto rtp_it = rtp_to_transport_sequence_number_.find(
+      {.ssrc = packet.ssrc, .rtp_sequence_number = packet.rtp_sequence_number});
+  // Only erase the RTP lookup entry if it still points to this packet; a newer
+  // transmission (e.g. after 16-bit RTP sequence number wraparound) may have
+  // overwritten the mapping while this older entry was still in `history_`.
+  if (rtp_it != rtp_to_transport_sequence_number_.end() &&
+      rtp_it->second == packet.sent.sequence_number) {
+    rtp_to_transport_sequence_number_.erase(rtp_it);
+  }
+  history_.erase(it);
 }
 
 }  // namespace webrtc
