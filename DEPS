@@ -15,7 +15,7 @@ vars = {
   # chromium waterfalls. More info at: crbug.com/570091.
   'checkout_configuration': 'default',
   'checkout_instrumented_libraries': 'checkout_linux and checkout_configuration == "default"',
-  'chromium_revision': '21a914d7e7c0e87568f5f96e7da5862d147ec59a',
+  'chromium_revision': 'd8a4354a6c4c034b8f165679be796fd5949606c2',
 
   # Fetch the prebuilt binaries for llvm-cov and llvm-profdata. Needed to
   # process the raw profiles produced by instrumented targets (built with
@@ -35,7 +35,7 @@ vars = {
 
   # By default, download the fuchsia sdk from the public sdk directory.
   'fuchsia_sdk_cipd_prefix': 'fuchsia/sdk/core/',
-  'fuchsia_version': 'version:34.20261218.4.1',
+  'fuchsia_version': 'version:34.20261215.1.1',
   # By default, download the fuchsia images from the fuchsia GCS bucket.
   'fuchsia_images_bucket': 'fuchsia',
   'checkout_fuchsia': False,
@@ -84,13 +84,13 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/ios': {
-    'url': 'https://chromium.googlesource.com/chromium/src/ios@6e6fd7763536023ef09b4193eeb19249135ab1fa',
+    'url': 'https://chromium.googlesource.com/chromium/src/ios@f1e0285199425448b29fc4a720bffbec090befc7',
     'condition': 'checkout_ios',
   },
   'src/testing':
     'https://chromium.googlesource.com/chromium/src/testing@53aadfef983c0afeca15aa2501864efb1eac4857',
   'src/third_party':
-    'https://chromium.googlesource.com/chromium/src/third_party@2a7db18261dae4eb455e859b826413ab1eb26c11',
+    'https://chromium.googlesource.com/chromium/src/third_party@e7103adae4ee702ab677df9db1089e4545d254d1',
 
   'src/buildtools/third_party/mold/cipd': {
       'packages': [
@@ -503,7 +503,7 @@ deps = {
   'src/third_party/breakpad/breakpad':
     'https://chromium.googlesource.com/breakpad/breakpad.git@676e50e8a63a224e94df938c5c6823798ff41a49',
   'src/third_party/catapult':
-    'https://chromium.googlesource.com/catapult.git@16e8fecd06ee3484203956319796b18f101f6dbb',
+    'https://chromium.googlesource.com/catapult.git@b27c34dc4714ef620e3f5022937d8b7a9f33775c',
   'src/third_party/colorama/src':
     'https://chromium.googlesource.com/external/colorama.git@3de9f013df4b470069d03d250224062e8cf15c49',
   'src/third_party/cpu_features/src': {
@@ -513,7 +513,7 @@ deps = {
   'src/third_party/crc32c/src':
     'https://chromium.googlesource.com/external/github.com/google/crc32c.git@2bbb3be42e20a0e6c0f7b39dc07dc863d9ffbc07',
   'src/third_party/depot_tools':
-    'https://chromium.googlesource.com/chromium/tools/depot_tools.git@e8effbec784ba7c0159692d2dec508a0b92df103',
+    'https://chromium.googlesource.com/chromium/tools/depot_tools.git@5aa429223a9311d10460e5e96947e68abb591119',
   'src/third_party/ffmpeg':
     'https://chromium.googlesource.com/chromium/third_party/ffmpeg.git@45cfe65a63524837b2b1ce27cf108fb6f2e8ad25',
   'src/third_party/flatbuffers/src':
@@ -688,7 +688,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/tools':
-    'https://chromium.googlesource.com/chromium/src/tools@216f5f978e7083ca1e44dd6fbc0386e6788f6c07',
+    'https://chromium.googlesource.com/chromium/src/tools@35b01775f3e621fbbbdb6aa22bd1e42dfc032dc2',
 
   'src/third_party/hamcrest/cipd': {
       'packages': [
@@ -716,7 +716,7 @@ deps = {
     'packages': [
       {
           'package': 'chromium/third_party/androidx',
-          'version': 'DJpfH978LKXJQQ5E1y0Ef_H3bezfybGAMldimsdun-EC',
+          'version': 'vmcvnY34B0czMAEjMh0NoZ921Pf1e2xCSq6GBIv11GAC',
       },
     ],
     'condition': 'checkout_android and non_git_source',
@@ -894,7 +894,7 @@ deps = {
     Var('chromium_git') + '/external/github.com/pytorch/cpuinfo.git' + '@' + '0d9e8c783663a96e299a6d9ee5ae5bb5ed96e07a',
 
   'src/third_party/eigen3/src':
-    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + 'f1137e5b0fb9282cba2920fd1788490f9b8e02f4',
+    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + 'd5bc29dbb2f67ed4d55223a69729e7f15604ecb9',
 
   'src/third_party/fp16/src':
     Var('chromium_git') + '/external/github.com/Maratyszcza/FP16.git' + '@' + '782eea126dc5c755827be751a099eb01826175cf',
