@@ -438,7 +438,7 @@ TEST(GainController2, CheckFinalGainWithAdaptiveDigitalController) {
   // Simulate.
   constexpr float kGainDb = -6.0f;
   const float gain = std::pow(10.0f, kGainDb / 20.0f);
-  constexpr int kDurationMs = 10000;
+  constexpr int kDurationMs = 20000;
   constexpr int kNumFramesToProcess = kDurationMs / kFrameDurationMs;
   for (int i = 0; i < kNumFramesToProcess; ++i) {
     ReadFloatSamplesFromStereoFile(stream_config.num_frames(),

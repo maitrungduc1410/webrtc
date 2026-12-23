@@ -307,12 +307,13 @@ TEST(GainController2SpeechLevelEstimatorExperimental,
 }
 
 TEST(GainController2SpeechLevelEstimatorExperimental,
-     FactoryUsesLegacyByDefaultWithEmptyFieldTrials) {
+     FactoryUsesSpeechLevelEstimatorImplWhenDisabledViaConfig) {
   FieldTrials field_trials = CreateTestFieldTrials("");
   ApmDataDumper data_dumper(/*instance_index=*/0);
+  AdaptiveDigitalConfig config;
+  config.ignore_background_speech = false;
   std::unique_ptr<SpeechLevelEstimator> estimator =
-      SpeechLevelEstimator::Create(field_trials, &data_dumper,
-                                   AdaptiveDigitalConfig{},
+      SpeechLevelEstimator::Create(field_trials, &data_dumper, config,
                                    /*adjacent_speech_frames_threshold=*/1);
   ASSERT_TRUE(estimator);
   // SpeechLevelEstimatorImpl does not flag background speakers and always
@@ -321,13 +322,12 @@ TEST(GainController2SpeechLevelEstimatorExperimental,
 }
 
 TEST(GainController2SpeechLevelEstimatorExperimental,
-     FactoryEnabledViaConfigWithEmptyFieldTrials) {
+     FactoryUsesExperimentalByDefaultWithEmptyFieldTrials) {
   FieldTrials field_trials = CreateTestFieldTrials("");
   ApmDataDumper data_dumper(/*instance_index=*/0);
-  AdaptiveDigitalConfig config;
-  config.ignore_background_speech = true;
   std::unique_ptr<SpeechLevelEstimator> estimator =
-      SpeechLevelEstimator::Create(field_trials, &data_dumper, config,
+      SpeechLevelEstimator::Create(field_trials, &data_dumper,
+                                   AdaptiveDigitalConfig{},
                                    /*adjacent_speech_frames_threshold=*/1);
   ASSERT_TRUE(estimator);
   EXPECT_FALSE(IsTargetSpeakerActiveForBackgroundSpeaker(*estimator));

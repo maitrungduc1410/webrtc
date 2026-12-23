@@ -360,7 +360,7 @@ class RTC_EXPORT AudioProcessing : public RefCountInterface {
         float initial_gain_db = 15.0f;
         float max_gain_change_db_per_second = 6.0f;
         float max_output_noise_level_dbfs = -50.0f;
-        bool ignore_background_speech = false;
+        bool ignore_background_speech = true;
       } adaptive_digital;
 
       // Parameters for the fixed digital controller, which applies a fixed
