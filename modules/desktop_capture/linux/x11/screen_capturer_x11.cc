@@ -45,6 +45,18 @@
 
 namespace webrtc {
 
+namespace {
+
+// Latch zero-copy XShm off if the caller repeatedly keeps a prior wrapped
+// frame alive across CaptureFrame() calls (for example, a 1-frame-in-flight
+// pipeline), which would otherwise alternate between zero-copy and full-screen
+// fallback captures. Reset the fallback counter after enough clean zero-copy
+// frames so isolated transient stalls do not permanently disable zero-copy.
+constexpr int kMaxHeldFrameFallbacks = 3;
+constexpr int kZeroCopyFramesToResetFallbackCount = 30;
+
+}  // namespace
+
 ScreenCapturerX11::ScreenCapturerX11(const DesktopCaptureOptions& options)
     : options_(options), clock_(options.clock()) {
   helper_.SetLogGridSize(4);
@@ -197,6 +209,7 @@ void ScreenCapturerX11::UpdateMonitors() {
   // The queue should be reset whenever |selected_monitor_rect_| changes, so
   // that the DCHECKs in CaptureScreen() are satisfied.
   queue_.Reset();
+  shm_frame_initialized_ = false;
 
   if (monitors_) {
     free_monitors_(monitors_);
@@ -258,11 +271,6 @@ void ScreenCapturerX11::CaptureFrame() {
   TRACE_EVENT0("webrtc", "ScreenCapturerX11::CaptureFrame");
   Timestamp capture_start_time = clock_.CurrentTime();
 
-  queue_.MoveToNextFrame();
-  if (queue_.current_frame() && queue_.current_frame()->IsShared()) {
-    RTC_DLOG(LS_WARNING) << "Overwriting frame that is still shared.";
-  }
-
   // Process XEvents for XDamage and cursor shape tracking.
   options_.x_display()->ProcessPendingXEvents();
 
@@ -276,32 +284,61 @@ void ScreenCapturerX11::CaptureFrame() {
     return;
   }
 
-  // Allocate the current frame buffer only if it is not already allocated.
-  // Note that we can't reallocate other buffers at this point, since the caller
-  // may still be reading from them.
-  if (!queue_.current_frame()) {
-    std::unique_ptr<DesktopFrame> frame;
-    if (shared_memory_factory_) {
-      frame = SharedMemoryDesktopFrame::Create(selected_monitor_rect_.size(),
-                                               FOURCC_ARGB,
-                                               shared_memory_factory_.get());
-      if (!frame) {
-        RTC_LOG(LS_WARNING) << "Failed to create shared memory frame.";
-        callback_->OnCaptureResult(Result::ERROR_TEMPORARY, nullptr);
-        return;
+  // Evaluate once per capture so CaptureFrame() and CaptureScreen() agree even
+  // if another thread releases a prior wrapped SHM frame mid-capture.
+  const bool use_zero_copy_shm = ShouldUseZeroCopyShm();
+  if (use_zero_copy_shm) {
+    if (consecutive_zero_copy_frames_ < kZeroCopyFramesToResetFallbackCount &&
+        ++consecutive_zero_copy_frames_ ==
+            kZeroCopyFramesToResetFallbackCount) {
+      held_frame_fallbacks_ = 0;
+    }
+    // Clear queued fallback frames so a later fallback capture sees no stale
+    // previous_frame() and performs a full-screen refresh. Safe even if callers
+    // still hold SharedDesktopFrame references from earlier fallback captures.
+    queue_.Reset();
+  } else {
+    if (!zero_copy_shm_disabled_ && !shared_memory_factory_ &&
+        x_server_pixel_buffer_.HasExternalShmFrameRef()) {
+      consecutive_zero_copy_frames_ = 0;
+      if (++held_frame_fallbacks_ >= kMaxHeldFrameFallbacks) {
+        RTC_LOG(LS_INFO) << "Disabling zero-copy XShm capture after repeated "
+                            "held-frame fallbacks.";
+        zero_copy_shm_disabled_ = true;
       }
-    } else {
-      frame = std::make_unique<BasicDesktopFrame>(selected_monitor_rect_.size(),
-                                                  FOURCC_ARGB);
+    }
+    queue_.MoveToNextFrame();
+    if (queue_.current_frame() && queue_.current_frame()->IsShared()) {
+      RTC_DLOG(LS_WARNING) << "Overwriting frame that is still shared.";
     }
 
-    // We set the top-left of the frame so the mouse cursor will be composited
-    // properly, and our frame buffer will not be overrun while blitting.
-    frame->set_top_left(selected_monitor_rect_.top_left());
-    queue_.ReplaceCurrentFrame(SharedDesktopFrame::Wrap(std::move(frame)));
+    // Allocate the current frame buffer only if it is not already allocated.
+    // Note that we can't reallocate other buffers at this point, since the
+    // caller may still be reading from them.
+    if (!queue_.current_frame()) {
+      std::unique_ptr<DesktopFrame> frame;
+      if (shared_memory_factory_) {
+        frame = SharedMemoryDesktopFrame::Create(selected_monitor_rect_.size(),
+                                                 FOURCC_ARGB,
+                                                 shared_memory_factory_.get());
+        if (!frame) {
+          RTC_LOG(LS_WARNING) << "Failed to create shared memory frame.";
+          callback_->OnCaptureResult(Result::ERROR_TEMPORARY, nullptr);
+          return;
+        }
+      } else {
+        frame = std::make_unique<BasicDesktopFrame>(
+            selected_monitor_rect_.size(), FOURCC_ARGB);
+      }
+
+      // We set the top-left of the frame so the mouse cursor will be composited
+      // properly, and our frame buffer will not be overrun while blitting.
+      frame->set_top_left(selected_monitor_rect_.top_left());
+      queue_.ReplaceCurrentFrame(SharedDesktopFrame::Wrap(std::move(frame)));
+    }
   }
 
-  std::unique_ptr<DesktopFrame> result = CaptureScreen();
+  std::unique_ptr<DesktopFrame> result = CaptureScreen(use_zero_copy_shm);
   if (!result) {
     // Discard the partially updated frame so the next capture performs a
     // full-screen refresh rather than synchronizing from stale pixels.
@@ -347,6 +384,7 @@ bool ScreenCapturerX11::SelectSource(SourceId id) {
   // a captured frame, when the new source is sized differently then the source
   // that was selected at the time a reused frame buffer was created.
   queue_.Reset();
+  shm_frame_initialized_ = false;
 
   if (!use_randr_ || id == kFullDesktopScreenId) {
     selected_monitor_name_ = kFullDesktopScreenId;
@@ -395,6 +433,12 @@ bool ScreenCapturerX11::HandleXEvent(const XEvent& event) {
   return false;
 }
 
+bool ScreenCapturerX11::ShouldUseZeroCopyShm() const {
+  return options_.x11_zero_copy_shm() && !options_.detect_updated_region() &&
+         !shared_memory_factory_ && !zero_copy_shm_disabled_ &&
+         x_server_pixel_buffer_.HasExclusiveRgbShm();
+}
+
 DesktopRegion ScreenCapturerX11::TakeDamageRegion(const DesktopVector& origin) {
   // Atomically fetch and clear the damage region.
   XDamageSubtract(display(), damage_handle_, None, damage_region_);
@@ -421,7 +465,53 @@ DesktopRegion ScreenCapturerX11::TakeDamageRegion(const DesktopVector& origin) {
   return invalid_region;
 }
 
-std::unique_ptr<DesktopFrame> ScreenCapturerX11::CaptureScreen() {
+bool ScreenCapturerX11::SyncShmRegion(const DesktopRegion& region) {
+  if (x_server_pixel_buffer_.uses_shm_pixmap()) {
+    for (DesktopRegion::Iterator it(region); !it.IsAtEnd(); it.Advance()) {
+      auto rect = it.rect();
+      rect.Translate(selected_monitor_rect_.top_left());
+      x_server_pixel_buffer_.QueueShmPixmapCopy(rect);
+    }
+    x_server_pixel_buffer_.FlushShmPixmapCopies();
+  } else {
+    x_server_pixel_buffer_.Synchronize();
+  }
+  return x_server_pixel_buffer_.CanWrapShmFrame();
+}
+
+std::unique_ptr<DesktopFrame> ScreenCapturerX11::CaptureScreenZeroCopyShm() {
+  helper_.set_size_most_recent(selected_monitor_rect_.size());
+  DesktopRegion updated_region;
+  if (use_damage_ && shm_frame_initialized_) {
+    updated_region = TakeDamageRegion(selected_monitor_rect_.top_left());
+    if (!updated_region.is_empty() && !SyncShmRegion(updated_region)) {
+      shm_frame_initialized_ = false;
+      return nullptr;
+    }
+  } else {
+    if (use_damage_) {
+      XDamageSubtract(display(), damage_handle_, None, None);
+    }
+    updated_region.SetRect(
+        DesktopRect::MakeSize(selected_monitor_rect_.size()));
+    if (!SyncShmRegion(updated_region)) {
+      shm_frame_initialized_ = false;
+      return nullptr;
+    }
+    shm_frame_initialized_ = true;
+  }
+
+  if (!x_server_pixel_buffer_.CanWrapShmFrame()) {
+    shm_frame_initialized_ = false;
+    return nullptr;
+  }
+  std::unique_ptr<DesktopFrame> frame =
+      x_server_pixel_buffer_.WrapShmFrame(selected_monitor_rect_);
+  *frame->mutable_updated_region() = updated_region;
+  return frame;
+}
+
+std::unique_ptr<DesktopFrame> ScreenCapturerX11::CaptureScreenToFrame() {
   std::unique_ptr<SharedDesktopFrame> frame = queue_.current_frame()->Share();
   RTC_DCHECK(selected_monitor_rect_.size().equals(frame->size()));
   RTC_DCHECK(selected_monitor_rect_.top_left().equals(frame->top_left()));
@@ -474,10 +564,23 @@ std::unique_ptr<DesktopFrame> ScreenCapturerX11::CaptureScreen() {
   return frame;
 }
 
+std::unique_ptr<DesktopFrame> ScreenCapturerX11::CaptureScreen(
+    bool use_zero_copy_shm) {
+  if (use_zero_copy_shm) {
+    return CaptureScreenZeroCopyShm();
+  }
+
+  // Falling back to the frame queue means the SHM buffer is no longer kept in
+  // sync with XDamage updates, so force a full refresh when zero-copy resumes.
+  shm_frame_initialized_ = false;
+  return CaptureScreenToFrame();
+}
+
 void ScreenCapturerX11::ScreenConfigurationChanged() {
   TRACE_EVENT0("webrtc", "ScreenCapturerX11::ScreenConfigurationChanged");
   // Make sure the frame buffers will be reallocated.
   queue_.Reset();
+  shm_frame_initialized_ = false;
 
   helper_.ClearInvalidRegion();
   if (!x_server_pixel_buffer_.Init(atom_cache_.get(),

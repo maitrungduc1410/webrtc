@@ -65,6 +65,14 @@ class RTC_EXPORT DesktopCaptureOptions {
   void set_x_display(scoped_refptr<SharedXDisplay> x_display) {
     x_display_ = x_display;
   }
+
+  // When enabled, ScreenCapturerX11 wraps its XShm pixel buffer directly in
+  // the returned DesktopFrame instead of copying into a separate frame buffer,
+  // and batches XCopyArea calls behind a single XSync. If the caller keeps the
+  // previous frame alive across CaptureFrame() calls, ScreenCapturerX11 falls
+  // back to copying into a separate frame buffer to avoid data races.
+  bool x11_zero_copy_shm() const { return x11_zero_copy_shm_; }
+  void set_x11_zero_copy_shm(bool enable) { x11_zero_copy_shm_ = enable; }
 #endif
 
 #if defined(WEBRTC_MAC) && !defined(WEBRTC_IOS)
@@ -332,6 +340,7 @@ class RTC_EXPORT DesktopCaptureOptions {
  private:
 #if defined(WEBRTC_USE_X11)
   scoped_refptr<SharedXDisplay> x_display_;
+  bool x11_zero_copy_shm_ = false;
 #endif
 #if defined(WEBRTC_USE_PIPEWIRE)
   // An instance of shared PipeWire ScreenCast stream we share between

@@ -18,8 +18,13 @@
 #include <sys/shm.h>
 
 #include <cstdint>
+#include <memory>
+#include <utility>
 #include <vector>
 
+#include "api/make_ref_counted.h"
+#include "api/ref_counted_base.h"
+#include "api/scoped_refptr.h"
 #include "modules/desktop_capture/desktop_frame.h"
 #include "modules/desktop_capture/desktop_geometry.h"
 #include "modules/desktop_capture/linux/x11/window_list_utils.h"
@@ -137,6 +142,43 @@ void SlowBlit(XImage* x_image,
 
 }  // namespace
 
+// Ref-counted owner for a SysV shared memory mapping (shmat/shmdt). Keeps the
+// mapping valid as long as either XServerPixelBuffer or any wrapped
+// DesktopFrame still references it, even after XShmDetach().
+class XShmMapping : public RefCountedNonVirtual<XShmMapping> {
+ public:
+  explicit XShmMapping(char* addr) : addr_(addr) { RTC_DCHECK(addr_); }
+  ~XShmMapping() { shmdt(addr_); }
+
+  XShmMapping(const XShmMapping&) = delete;
+  XShmMapping& operator=(const XShmMapping&) = delete;
+
+  char* addr() const { return addr_; }
+  bool IsExclusivelyOwned() const { return HasOneRef(); }
+
+ private:
+  char* const addr_;
+};
+
+namespace {
+
+class ShmWrappedDesktopFrame : public DesktopFrame {
+ public:
+  ShmWrappedDesktopFrame(DesktopSize size,
+                         int stride,
+                         uint8_t* data,
+                         FourCC pixel_format,
+                         scoped_refptr<XShmMapping> mapping)
+      : DesktopFrame(size, stride, pixel_format, data, nullptr),
+        mapping_(std::move(mapping)) {}
+  ~ShmWrappedDesktopFrame() override = default;
+
+ private:
+  scoped_refptr<XShmMapping> mapping_;
+};
+
+}  // namespace
+
 XServerPixelBuffer::XServerPixelBuffer() {}
 
 XServerPixelBuffer::~XServerPixelBuffer() {
@@ -149,6 +191,7 @@ void XServerPixelBuffer::Release() {
     x_image_ = nullptr;
   }
   if (x_shm_image_) {
+    x_shm_image_->data = nullptr;
     XDestroyImage(x_shm_image_);
     x_shm_image_ = nullptr;
   }
@@ -173,8 +216,7 @@ void XServerPixelBuffer::ReleaseSharedMemorySegment() {
     XShmDetach(display_, shm_segment_info_);
     xshm_attached_ = false;
   }
-  if (shm_segment_info_->shmaddr != nullptr)
-    shmdt(shm_segment_info_->shmaddr);
+  shm_mapping_ = nullptr;
   if (shm_segment_info_->shmid != -1)
     shmctl(shm_segment_info_->shmid, IPC_RMID, nullptr);
   delete shm_segment_info_;
@@ -234,7 +276,9 @@ void XServerPixelBuffer::InitShm(const XWindowAttributes& attributes) {
     if (shm_segment_info_->shmid != -1) {
       void* shmat_result = shmat(shm_segment_info_->shmid, nullptr, 0);
       if (shmat_result != reinterpret_cast<void*>(-1)) {
-        shm_segment_info_->shmaddr = reinterpret_cast<char*>(shmat_result);
+        shm_mapping_ = make_ref_counted<XShmMapping>(
+            reinterpret_cast<char*>(shmat_result));
+        shm_segment_info_->shmaddr = shm_mapping_->addr();
         x_shm_image_->data = shm_segment_info_->shmaddr;
 
         XErrorTrap error_trap(display_);
@@ -322,6 +366,10 @@ bool XServerPixelBuffer::IsWindowValid() const {
 
 void XServerPixelBuffer::Synchronize() {
   if (shm_segment_info_ && !shm_pixmap_) {
+    if (!HasExclusiveShmMapping()) {
+      xshm_get_image_succeeded_ = false;
+      return;
+    }
     // XShmGetImage can fail if the display is being reconfigured.
     XErrorTrap error_trap(display_);
     // XShmGetImage fails if the window is partially out of screen.
@@ -339,7 +387,8 @@ bool XServerPixelBuffer::CaptureRect(const DesktopRect& rect,
   XImage* image;
   uint8_t* data;
 
-  if (shm_segment_info_ && (shm_pixmap_ || xshm_get_image_succeeded_)) {
+  if (shm_segment_info_ && HasExclusiveShmMapping() &&
+      (shm_pixmap_ || xshm_get_image_succeeded_)) {
     if (shm_pixmap_) {
       XCopyArea(display_, window_, shm_pixmap_, shm_gc_, rect.left(),
                 rect.top(), rect.width(), rect.height(), rect.left(),
@@ -374,6 +423,58 @@ bool XServerPixelBuffer::CaptureRect(const DesktopRect& rect,
     frame->set_icc_profile(icc_profile_);
 
   return true;
+}
+
+bool XServerPixelBuffer::HasExclusiveShmMapping() const {
+  return shm_mapping_ && shm_mapping_->IsExclusivelyOwned();
+}
+
+bool XServerPixelBuffer::HasExclusiveRgbShm() const {
+  return shm_segment_info_ && x_shm_image_ && HasExclusiveShmMapping() &&
+         IsXImageRGBFormat(x_shm_image_);
+}
+
+bool XServerPixelBuffer::HasExternalShmFrameRef() const {
+  return shm_mapping_ && !shm_mapping_->IsExclusivelyOwned();
+}
+
+bool XServerPixelBuffer::CanWrapShmFrame() const {
+  return HasExclusiveRgbShm() &&
+         (shm_pixmap_ != 0 || xshm_get_image_succeeded_);
+}
+
+void XServerPixelBuffer::QueueShmPixmapCopy(const DesktopRect& rect) {
+  RTC_DCHECK(uses_shm_pixmap());
+  RTC_DCHECK(HasExclusiveShmMapping());
+  RTC_DCHECK_LE(rect.right(), window_rect_.width());
+  RTC_DCHECK_LE(rect.bottom(), window_rect_.height());
+  XCopyArea(display_, window_, shm_pixmap_, shm_gc_, rect.left(), rect.top(),
+            rect.width(), rect.height(), rect.left(), rect.top());
+}
+
+void XServerPixelBuffer::FlushShmPixmapCopies() {
+  RTC_DCHECK(uses_shm_pixmap());
+  XSync(display_, False);
+}
+
+std::unique_ptr<DesktopFrame> XServerPixelBuffer::WrapShmFrame(
+    const DesktopRect& monitor_rect) {
+  RTC_DCHECK(CanWrapShmFrame());
+  RTC_DCHECK_GE(monitor_rect.left(), 0);
+  RTC_DCHECK_GE(monitor_rect.top(), 0);
+  RTC_DCHECK_LE(monitor_rect.right(), window_rect_.width());
+  RTC_DCHECK_LE(monitor_rect.bottom(), window_rect_.height());
+  uint8_t* data = reinterpret_cast<uint8_t*>(x_shm_image_->data) +
+                  monitor_rect.top() * x_shm_image_->bytes_per_line +
+                  monitor_rect.left() * (x_shm_image_->bits_per_pixel / 8);
+  auto frame = std::make_unique<ShmWrappedDesktopFrame>(
+      monitor_rect.size(), x_shm_image_->bytes_per_line, data, FOURCC_ARGB,
+      shm_mapping_);
+  frame->set_top_left(monitor_rect.top_left());
+  if (!icc_profile_.empty()) {
+    frame->set_icc_profile(icc_profile_);
+  }
+  return frame;
 }
 
 }  // namespace webrtc

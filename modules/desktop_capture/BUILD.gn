@@ -438,6 +438,7 @@ if (rtc_include_tests) {
       ":desktop_capture_mock",
       ":primitives",
       ":screen_drawer",
+      ":test_utils",
       "../../rtc_base:logging",
       "../../test:test_support",
     ]

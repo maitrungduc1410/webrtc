@@ -78,12 +78,24 @@ class ScreenCapturerX11 : public DesktopCapturer,
   void InitXrandr();
   void UpdateMonitors();
 
+  bool ShouldUseZeroCopyShm() const;
+
   // Capture screen pixels to the current buffer in the queue. In the DAMAGE
   // case, the ScreenCapturerHelper already holds the list of invalid rectangles
   // from HandleXEvent(). In the non-DAMAGE case, this captures the
   // whole screen, then calculates some invalid rectangles that include any
   // differences between this and the previous capture.
-  std::unique_ptr<DesktopFrame> CaptureScreen();
+  std::unique_ptr<DesktopFrame> CaptureScreen(bool use_zero_copy_shm);
+
+  // Captures by wrapping the ref-counted XShm buffer directly without copying.
+  std::unique_ptr<DesktopFrame> CaptureScreenZeroCopyShm();
+
+  // Captures into the current SharedDesktopFrame in `queue_`.
+  std::unique_ptr<DesktopFrame> CaptureScreenToFrame();
+
+  // Copies `region` (in DesktopFrame coordinates) into the XShm pixel buffer
+  // and returns whether the buffer is still valid to wrap.
+  bool SyncShmRegion(const DesktopRegion& region);
 
   // Atomically fetches and clears the XDamage region, translates it into
   // DesktopFrame coordinates relative to `origin`, and returns the resulting
@@ -143,6 +155,10 @@ class ScreenCapturerX11 : public DesktopCapturer,
 
   // Access to the X Server's pixel buffer.
   XServerPixelBuffer x_server_pixel_buffer_;
+  bool shm_frame_initialized_ = false;
+  bool zero_copy_shm_disabled_ = false;
+  int held_frame_fallbacks_ = 0;
+  int consecutive_zero_copy_frames_ = 0;
 
   // A thread-safe list of invalid rectangles, and the size of the most
   // recently captured screen.

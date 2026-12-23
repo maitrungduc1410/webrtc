@@ -18,14 +18,17 @@
 #include <X11/extensions/XShm.h>
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
+#include "api/scoped_refptr.h"
 #include "modules/desktop_capture/desktop_geometry.h"
 
 namespace webrtc {
 
 class DesktopFrame;
 class XAtomCache;
+class XShmMapping;
 
 // A class to allow the X server's pixel buffer to be accessed as efficiently
 // as possible.
@@ -67,7 +70,32 @@ class XServerPixelBuffer {
   // that `rect` is not larger than window_size().
   bool CaptureRect(const DesktopRect& rect, DesktopFrame* frame);
 
+  bool uses_shm_pixmap() const { return shm_segment_info_ && shm_pixmap_ != 0; }
+
+  // Returns true if the XShm pixel buffer is initialized in 32-bit RGB format
+  // and no external DesktopFrame currently holds a reference to the shared
+  // memory mapping.
+  bool HasExclusiveRgbShm() const;
+
+  // Returns true if an external wrapped DesktopFrame currently holds a
+  // reference to the active XShm mapping.
+  bool HasExternalShmFrameRef() const;
+
+  // Returns true if WrapShmFrame() can safely wrap the current XShm contents.
+  bool CanWrapShmFrame() const;
+
+  // Queues an XCopyArea from `window_` into `shm_pixmap_` for `rect`. Caller
+  // must flush queued copies with FlushShmPixmapCopies() before reading pixels.
+  void QueueShmPixmapCopy(const DesktopRect& rect);
+  void FlushShmPixmapCopies();
+
+  // Returns a DesktopFrame backed directly by the ref-counted XShm mapping for
+  // `monitor_rect`. Remains safe to read even if Release() or destruction
+  // occurs before the returned frame is destroyed.
+  std::unique_ptr<DesktopFrame> WrapShmFrame(const DesktopRect& monitor_rect);
+
  private:
+  bool HasExclusiveShmMapping() const;
   void ReleaseSharedMemorySegment();
 
   void InitShm(const XWindowAttributes& attributes);
@@ -78,6 +106,7 @@ class XServerPixelBuffer {
   DesktopRect window_rect_;
   XImage* x_image_ = nullptr;
   XShmSegmentInfo* shm_segment_info_ = nullptr;
+  scoped_refptr<XShmMapping> shm_mapping_;
   XImage* x_shm_image_ = nullptr;
   Pixmap shm_pixmap_ = 0;
   GC shm_gc_ = nullptr;

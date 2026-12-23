@@ -25,8 +25,11 @@
 #if defined(WEBRTC_USE_X11)
 #include <poll.h>
 
+#include <cstdint>
+
 #include "modules/desktop_capture/rgba_color.h"
 #include "modules/desktop_capture/screen_drawer.h"
+#include "modules/desktop_capture/test_utils.h"
 #endif  // defined(WEBRTC_USE_X11)
 
 #if defined(WEBRTC_WIN)
@@ -340,6 +343,286 @@ TEST(ScreenCapturerX11DamageTest,
   ASSERT_TRUE(frame);
   EXPECT_EQ(RgbaColor(frame->GetFrameDataAtPos(center_a)), color_c);
   EXPECT_EQ(RgbaColor(frame->GetFrameDataAtPos(center_b)), color_b);
+}
+
+TEST(ScreenCapturerX11ZeroCopyTest, CapturesValidFrameAndOutlivesCapturer) {
+  if (DesktopCapturer::IsRunningUnderWayland()) {
+    GTEST_SKIP() << "X11 screen capturer is not used under Wayland.";
+  }
+  DesktopCaptureOptions options = DesktopCaptureOptions::CreateDefault();
+  if (!options.x_display()) {
+    GTEST_SKIP() << "X11 display is not available.";
+  }
+  options.set_x11_zero_copy_shm(true);
+
+  std::unique_ptr<DesktopCapturer> capturer =
+      DesktopCapturer::CreateScreenCapturer(options);
+  ASSERT_TRUE(capturer);
+
+  MockDesktopCapturerCallback callback;
+  std::unique_ptr<DesktopFrame> frame;
+  EXPECT_CALL(callback, OnCaptureResultPtr(DesktopCapturer::Result::SUCCESS, _))
+      .WillOnce(SaveUniquePtrArg(&frame));
+
+  capturer->Start(&callback);
+  capturer->CaptureFrame();
+
+  ASSERT_TRUE(frame);
+  EXPECT_GT(frame->size().width(), 0);
+  EXPECT_GT(frame->size().height(), 0);
+  EXPECT_GE(frame->stride(),
+            frame->size().width() * DesktopFrame::kBytesPerPixel);
+  EXPECT_FALSE(frame->updated_region().is_empty());
+
+  // Destroying the capturer while the wrapped SHM frame is still alive must
+  // keep the shared memory mapping readable and intact until the frame dies.
+  std::unique_ptr<DesktopFrame> copy_before(BasicDesktopFrame::CopyOf(*frame));
+  capturer.reset();
+  std::unique_ptr<DesktopFrame> copy_after(BasicDesktopFrame::CopyOf(*frame));
+  EXPECT_TRUE(DesktopFrameDataEquals(*copy_before, *copy_after));
+}
+
+TEST(ScreenCapturerX11ZeroCopyTest, UpdateNotificationsCapturesFrames) {
+  if (DesktopCapturer::IsRunningUnderWayland()) {
+    GTEST_SKIP() << "X11 screen capturer is not used under Wayland.";
+  }
+  DesktopCaptureOptions options = DesktopCaptureOptions::CreateDefault();
+  if (!options.x_display()) {
+    GTEST_SKIP() << "X11 display is not available.";
+  }
+  options.set_use_update_notifications(true);
+  options.set_x11_zero_copy_shm(true);
+
+  std::unique_ptr<DesktopCapturer> capturer =
+      DesktopCapturer::CreateScreenCapturer(options);
+  ASSERT_TRUE(capturer);
+
+  MockDesktopCapturerCallback callback;
+  std::unique_ptr<DesktopFrame> frame1;
+  std::unique_ptr<DesktopFrame> frame2;
+  EXPECT_CALL(callback, OnCaptureResultPtr(DesktopCapturer::Result::SUCCESS, _))
+      .WillOnce(SaveUniquePtrArg(&frame1))
+      .WillOnce(SaveUniquePtrArg(&frame2));
+
+  capturer->Start(&callback);
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame1);
+  EXPECT_FALSE(frame1->updated_region().is_empty());
+  const DesktopSize first_size = frame1->size();
+  frame1.reset();
+
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame2);
+  EXPECT_TRUE(first_size.equals(frame2->size()));
+}
+
+TEST(ScreenCapturerX11ZeroCopyTest, FallsBackToCopyWhenPreviousFrameHeld) {
+  if (DesktopCapturer::IsRunningUnderWayland()) {
+    GTEST_SKIP() << "X11 screen capturer is not used under Wayland.";
+  }
+  DesktopCaptureOptions options = DesktopCaptureOptions::CreateDefault();
+  if (!options.x_display()) {
+    GTEST_SKIP() << "X11 display is not available.";
+  }
+  options.set_x11_zero_copy_shm(true);
+
+  std::unique_ptr<DesktopCapturer> capturer =
+      DesktopCapturer::CreateScreenCapturer(options);
+  ASSERT_TRUE(capturer);
+
+  MockDesktopCapturerCallback callback;
+  std::unique_ptr<DesktopFrame> frame0;
+  std::unique_ptr<DesktopFrame> frame1;
+  std::unique_ptr<DesktopFrame> frame2;
+  std::unique_ptr<DesktopFrame> frame3;
+  EXPECT_CALL(callback, OnCaptureResultPtr(DesktopCapturer::Result::SUCCESS, _))
+      .WillOnce(SaveUniquePtrArg(&frame0))
+      .WillOnce(SaveUniquePtrArg(&frame1))
+      .WillOnce(SaveUniquePtrArg(&frame2))
+      .WillOnce(SaveUniquePtrArg(&frame3));
+
+  capturer->Start(&callback);
+  // Verify zero-copy actually engaged: releasing the first frame and capturing
+  // again must reuse the same XShm buffer (unlike the 2-slot fallback queue,
+  // which alternates buffers on consecutive captures).
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame0);
+  const uint8_t* const shm_data = frame0->data();
+  frame0.reset();
+
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame1);
+  EXPECT_EQ(frame1->data(), shm_data);
+
+  // Keeping frame1 alive must prevent overwriting its SHM backing buffer.
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame2);
+  EXPECT_NE(frame2->data(), shm_data);
+  EXPECT_TRUE(frame1->size().equals(frame2->size()));
+
+  // Once frame1 is released, zero-copy resumes with the same SHM buffer.
+  frame1.reset();
+  frame2.reset();
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame3);
+  EXPECT_EQ(frame3->data(), shm_data);
+}
+
+TEST(ScreenCapturerX11ZeroCopyTest, DisabledWhenDetectUpdatedRegionEnabled) {
+  if (DesktopCapturer::IsRunningUnderWayland()) {
+    GTEST_SKIP() << "X11 screen capturer is not used under Wayland.";
+  }
+  DesktopCaptureOptions options = DesktopCaptureOptions::CreateDefault();
+  if (!options.x_display()) {
+    GTEST_SKIP() << "X11 display is not available.";
+  }
+  options.set_x11_zero_copy_shm(true);
+  options.set_detect_updated_region(true);
+
+  // Create the raw capturer directly so DesktopCapturerDifferWrapper does not
+  // hold the previous frame, letting us check ScreenCapturerX11's own gate.
+  class RawScreenCapturerHelper : public DesktopCapturer {
+   public:
+    static std::unique_ptr<DesktopCapturer> Create(
+        const DesktopCaptureOptions& opts) {
+      return DesktopCapturer::CreateRawScreenCapturer(opts);
+    }
+  };
+  std::unique_ptr<DesktopCapturer> capturer =
+      RawScreenCapturerHelper::Create(options);
+  ASSERT_TRUE(capturer);
+
+  MockDesktopCapturerCallback callback;
+  std::unique_ptr<DesktopFrame> frame1;
+  std::unique_ptr<DesktopFrame> frame2;
+  EXPECT_CALL(callback, OnCaptureResultPtr(DesktopCapturer::Result::SUCCESS, _))
+      .WillOnce(SaveUniquePtrArg(&frame1))
+      .WillOnce(SaveUniquePtrArg(&frame2));
+
+  capturer->Start(&callback);
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame1);
+  const uint8_t* const first_data = frame1->data();
+  frame1.reset();
+
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame2);
+  EXPECT_NE(frame2->data(), first_data);
+}
+
+TEST(ScreenCapturerX11ZeroCopyTest,
+     LatchesOffZeroCopyAfterRepeatedHeldFrameFallbacks) {
+  if (DesktopCapturer::IsRunningUnderWayland()) {
+    GTEST_SKIP() << "X11 screen capturer is not used under Wayland.";
+  }
+  DesktopCaptureOptions options = DesktopCaptureOptions::CreateDefault();
+  if (!options.x_display()) {
+    GTEST_SKIP() << "X11 display is not available.";
+  }
+  options.set_x11_zero_copy_shm(true);
+
+  std::unique_ptr<DesktopCapturer> capturer =
+      DesktopCapturer::CreateScreenCapturer(options);
+  ASSERT_TRUE(capturer);
+
+  MockDesktopCapturerCallback callback;
+  std::unique_ptr<DesktopFrame> current_frame;
+  EXPECT_CALL(callback, OnCaptureResultPtr(DesktopCapturer::Result::SUCCESS, _))
+      .WillRepeatedly(SaveUniquePtrArg(&current_frame));
+
+  capturer->Start(&callback);
+
+  // Confirm zero-copy engages initially.
+  capturer->CaptureFrame();
+  ASSERT_TRUE(current_frame);
+  const uint8_t* const shm_data = current_frame->data();
+  current_frame.reset();
+
+  capturer->CaptureFrame();
+  ASSERT_TRUE(current_frame);
+  ASSERT_EQ(current_frame->data(), shm_data);
+
+  // Simulate a 1-frame-in-flight caller triggering 3 held-frame fallbacks.
+  for (int i = 0; i < 3; ++i) {
+    std::unique_ptr<DesktopFrame> held = std::move(current_frame);
+    ASSERT_EQ(held->data(), shm_data);
+    capturer->CaptureFrame();
+    ASSERT_TRUE(current_frame);
+    EXPECT_NE(current_frame->data(), shm_data);
+    held.reset();
+    current_frame.reset();
+    if (i < 2) {
+      capturer->CaptureFrame();
+      ASSERT_TRUE(current_frame);
+      EXPECT_EQ(current_frame->data(), shm_data);
+    }
+  }
+
+  // Zero-copy should now stay latched off even with no held frames, so
+  // consecutive captures alternate across the 2-slot fallback queue.
+  capturer->CaptureFrame();
+  ASSERT_TRUE(current_frame);
+  const uint8_t* const queue_data1 = current_frame->data();
+  current_frame.reset();
+
+  capturer->CaptureFrame();
+  ASSERT_TRUE(current_frame);
+  const uint8_t* const queue_data2 = current_frame->data();
+  current_frame.reset();
+
+  EXPECT_NE(queue_data1, shm_data);
+  EXPECT_NE(queue_data2, shm_data);
+  EXPECT_NE(queue_data1, queue_data2);
+}
+
+TEST(ScreenCapturerX11ZeroCopyTest,
+     ResetsQueueOnZeroCopyBeforeSubsequentFallback) {
+  if (DesktopCapturer::IsRunningUnderWayland()) {
+    GTEST_SKIP() << "X11 screen capturer is not used under Wayland.";
+  }
+  DesktopCaptureOptions options = DesktopCaptureOptions::CreateDefault();
+  if (!options.x_display()) {
+    GTEST_SKIP() << "X11 display is not available.";
+  }
+  options.set_x11_zero_copy_shm(true);
+  options.set_use_update_notifications(true);
+
+  std::unique_ptr<DesktopCapturer> capturer =
+      DesktopCapturer::CreateScreenCapturer(options);
+  ASSERT_TRUE(capturer);
+
+  MockDesktopCapturerCallback callback;
+  std::unique_ptr<DesktopFrame> frame1;
+  std::unique_ptr<DesktopFrame> frame2;
+  std::unique_ptr<DesktopFrame> frame3;
+  std::unique_ptr<DesktopFrame> frame4;
+  EXPECT_CALL(callback, OnCaptureResultPtr(DesktopCapturer::Result::SUCCESS, _))
+      .WillOnce(SaveUniquePtrArg(&frame1))
+      .WillOnce(SaveUniquePtrArg(&frame2))
+      .WillOnce(SaveUniquePtrArg(&frame3))
+      .WillOnce(SaveUniquePtrArg(&frame4));
+
+  capturer->Start(&callback);
+  // Zero-copy capture.
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame1);
+
+  // Fallback capture while frame1 is held populates the frame queue.
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame2);
+
+  // Releasing both frames lets zero-copy resume and must reset the frame queue.
+  frame1.reset();
+  frame2.reset();
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame3);
+
+  // Falling back again while frame3 is held must perform a full-screen refresh
+  // rather than incrementally updating a stale queued buffer.
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame4);
+  EXPECT_TRUE(frame4->updated_region().Equals(
+      DesktopRegion(DesktopRect::MakeSize(frame4->size()))));
 }
 
 #endif  // defined(WEBRTC_USE_X11)
