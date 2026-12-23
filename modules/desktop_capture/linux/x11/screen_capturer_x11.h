@@ -85,15 +85,21 @@ class ScreenCapturerX11 : public DesktopCapturer,
   // differences between this and the previous capture.
   std::unique_ptr<DesktopFrame> CaptureScreen();
 
+  // Atomically fetches and clears the XDamage region, translates it into
+  // DesktopFrame coordinates relative to `origin`, and returns the resulting
+  // invalid region clipped by `helper_`.
+  DesktopRegion TakeDamageRegion(const DesktopVector& origin);
+
   // Called when the screen configuration is changed.
   void ScreenConfigurationChanged();
 
-  // Synchronize the current buffer with `last_buffer_`, by copying pixels from
-  // the area of `last_invalid_rects`.
+  // Synchronizes the current buffer with the previous buffer by copying pixels
+  // from `last_invalid_region_` excluding `exclude_region`, which is about to
+  // be overwritten by this capture.
   // Note this only works on the assumption that kNumBuffers == 2, as
-  // `last_invalid_rects` holds the differences from the previous buffer and
-  // the one prior to that (which will then be the current buffer).
-  void SynchronizeFrame();
+  // `last_invalid_region_` holds the differences between the previous buffer
+  // and the one prior to that (which will then be the current buffer).
+  void SynchronizeFrame(const DesktopRegion& exclude_region);
 
   void DeinitXlib();
 

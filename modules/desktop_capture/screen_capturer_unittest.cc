@@ -22,6 +22,13 @@
 #include "test/gmock.h"
 #include "test/gtest.h"
 
+#if defined(WEBRTC_USE_X11)
+#include <poll.h>
+
+#include "modules/desktop_capture/rgba_color.h"
+#include "modules/desktop_capture/screen_drawer.h"
+#endif  // defined(WEBRTC_USE_X11)
+
 #if defined(WEBRTC_WIN)
 #include "modules/desktop_capture/win/screen_capturer_win_directx.h"
 #endif  // defined(WEBRTC_WIN)
@@ -223,5 +230,118 @@ TEST_F(ScreenCapturerTest, UseDirectxCapturerWithSharedBuffers) {
 }
 
 #endif  // defined(WEBRTC_WIN)
+
+#if defined(WEBRTC_USE_X11)
+
+TEST(ScreenCapturerX11DamageTest, SharedXDisplayExposesValidFdAndEvents) {
+  DesktopCaptureOptions options = DesktopCaptureOptions::CreateDefault();
+  if (!options.x_display()) {
+    GTEST_SKIP() << "X11 display is not available.";
+  }
+  EXPECT_GE(options.x_display()->fd(), 0);
+  options.x_display()->ProcessPendingXEvents();
+  EXPECT_FALSE(options.x_display()->HasPendingEvents());
+}
+
+TEST(ScreenCapturerX11DamageTest,
+     UpdateNotificationsReArmsDamageAndPreservesPixels) {
+  if (DesktopCapturer::IsRunningUnderWayland()) {
+    GTEST_SKIP() << "X11 screen capturer is not used under Wayland.";
+  }
+  DesktopCaptureOptions options = DesktopCaptureOptions::CreateDefault();
+  if (!options.x_display()) {
+    GTEST_SKIP() << "X11 display is not available.";
+  }
+  std::unique_ptr<ScreenDrawer> drawer = ScreenDrawer::Create();
+  if (!drawer || drawer->DrawableRegion().width() < 128 ||
+      drawer->DrawableRegion().height() < 128) {
+    GTEST_SKIP() << "ScreenDrawer is not available or too small.";
+  }
+
+  drawer->Clear();
+  drawer->WaitForPendingDraws();
+
+  options.set_use_update_notifications(true);
+  std::unique_ptr<DesktopCapturer> capturer =
+      DesktopCapturer::CreateScreenCapturer(options);
+  ASSERT_TRUE(capturer);
+
+  MockDesktopCapturerCallback callback;
+  std::unique_ptr<DesktopFrame> frame;
+  EXPECT_CALL(callback, OnCaptureResultPtr(DesktopCapturer::Result::SUCCESS, _))
+      .WillRepeatedly(SaveUniquePtrArg(&frame));
+
+  auto wait_for_damage_event = [&options]() {
+    if (options.x_display()->HasPendingEvents()) {
+      return true;
+    }
+    pollfd pfd = {
+        .fd = options.x_display()->fd(), .events = POLLIN, .revents = 0};
+    for (int attempt = 0; attempt < 10; ++attempt) {
+      if (poll(&pfd, 1, 100) > 0 && options.x_display()->HasPendingEvents()) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const DesktopVector origin = drawer->DrawableRegion().top_left();
+  const DesktopRect rect_a =
+      DesktopRect::MakeXYWH(origin.x() + 16, origin.y() + 16, 32, 32);
+  const DesktopRect rect_b =
+      DesktopRect::MakeXYWH(origin.x() + 80, origin.y() + 16, 32, 32);
+  const DesktopVector center_a(rect_a.left() + 16, rect_a.top() + 16);
+  const DesktopVector center_b(rect_b.left() + 16, rect_b.top() + 16);
+  const RgbaColor color_a(0x11, 0x22, 0xcc);
+  const RgbaColor color_b(0x33, 0xbb, 0x11);
+  const RgbaColor color_c(0xdd, 0xaa, 0x22);
+
+  capturer->Start(&callback);
+
+  // Initial full-screen capture must clear and flush XDamage so subsequent
+  // draws trigger XDamageNotify on the X11 socket.
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame);
+  EXPECT_FALSE(frame->updated_region().is_empty());
+  options.x_display()->ProcessPendingXEvents();
+  EXPECT_FALSE(options.x_display()->HasPendingEvents());
+
+  // First draw: verifies XDamage armed after frame 1 and HasPendingEvents()
+  // becomes true on damage.
+  drawer->DrawRectangle(rect_a, color_a);
+  drawer->WaitForPendingDraws();
+  EXPECT_TRUE(wait_for_damage_event());
+
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame);
+  DesktopRegion intersection_a(frame->updated_region());
+  intersection_a.IntersectWith(rect_a);
+  EXPECT_FALSE(intersection_a.is_empty());
+  EXPECT_EQ(RgbaColor(frame->GetFrameDataAtPos(center_a)), color_a);
+
+  // Second draw in a disjoint rect rotates back to the first queue slot:
+  // SynchronizeFrame() must copy untouched rect_a from the previous frame.
+  drawer->DrawRectangle(rect_b, color_b);
+  drawer->WaitForPendingDraws();
+  EXPECT_TRUE(wait_for_damage_event());
+
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame);
+  EXPECT_EQ(RgbaColor(frame->GetFrameDataAtPos(center_b)), color_b);
+  EXPECT_EQ(RgbaColor(frame->GetFrameDataAtPos(center_a)), color_a);
+
+  // Third draw overwrites rect_a while leaving rect_b untouched across the
+  // next queue rotation.
+  drawer->DrawRectangle(rect_a, color_c);
+  drawer->WaitForPendingDraws();
+  EXPECT_TRUE(wait_for_damage_event());
+
+  capturer->CaptureFrame();
+  ASSERT_TRUE(frame);
+  EXPECT_EQ(RgbaColor(frame->GetFrameDataAtPos(center_a)), color_c);
+  EXPECT_EQ(RgbaColor(frame->GetFrameDataAtPos(center_b)), color_b);
+}
+
+#endif  // defined(WEBRTC_USE_X11)
 
 }  // namespace webrtc

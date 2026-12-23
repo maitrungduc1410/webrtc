@@ -60,6 +60,14 @@ class RTC_EXPORT SharedXDisplay : public RefCountedNonVirtual<SharedXDisplay> {
   // Processes pending XEvents, calling corresponding event handlers.
   void ProcessPendingXEvents();
 
+  // Returns the X11 connection file descriptor so callers can watch for
+  // incoming XEvents without including Xlib headers.
+  int fd() const;
+
+  // Returns true if any XEvents are queued in Xlib or readable from the
+  // connection.
+  bool HasPendingEvents() const;
+
   void IgnoreXServerGrabs();
 
   ~SharedXDisplay();

@@ -97,6 +97,14 @@ void SharedXDisplay::ProcessPendingXEvents() {
   }
 }
 
+int SharedXDisplay::fd() const {
+  return ConnectionNumber(display_);
+}
+
+bool SharedXDisplay::HasPendingEvents() const {
+  return XPending(display_) > 0;
+}
+
 void SharedXDisplay::IgnoreXServerGrabs() {
   int test_event_base = 0;
   int test_error_base = 0;

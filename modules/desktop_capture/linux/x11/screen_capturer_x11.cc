@@ -303,6 +303,9 @@ void ScreenCapturerX11::CaptureFrame() {
 
   std::unique_ptr<DesktopFrame> result = CaptureScreen();
   if (!result) {
+    // Discard the partially updated frame so the next capture performs a
+    // full-screen refresh rather than synchronizing from stale pixels.
+    queue_.Reset();
     RTC_LOG(LS_WARNING) << "Temporarily failed to capture screen.";
     callback_->OnCaptureResult(Result::ERROR_TEMPORARY, nullptr);
     return;
@@ -392,6 +395,32 @@ bool ScreenCapturerX11::HandleXEvent(const XEvent& event) {
   return false;
 }
 
+DesktopRegion ScreenCapturerX11::TakeDamageRegion(const DesktopVector& origin) {
+  // Atomically fetch and clear the damage region.
+  XDamageSubtract(display(), damage_handle_, None, damage_region_);
+  int rects_num = 0;
+  XRectangle bounds;
+  XRectangle* rects = XFixesFetchRegionAndBounds(display(), damage_region_,
+                                                 &rects_num, &bounds);
+  DesktopRegion damage_region;
+  for (int i = 0; i < rects_num; ++i) {
+    auto damage_rect = DesktopRect::MakeXYWH(rects[i].x, rects[i].y,
+                                             rects[i].width, rects[i].height);
+    // Damage regions are relative to `x_server_pixel_buffer_`, so convert to
+    // DesktopFrame coordinates where the top-left is (0, 0). `helper_` also
+    // operates in DesktopFrame coordinates and crops regions outside the
+    // selected monitor.
+    damage_rect.Translate(-origin);
+    damage_region.AddRect(damage_rect);
+  }
+  XFree(rects);
+  helper_.InvalidateRegion(damage_region);
+
+  DesktopRegion invalid_region;
+  helper_.TakeInvalidRegion(&invalid_region);
+  return invalid_region;
+}
+
 std::unique_ptr<DesktopFrame> ScreenCapturerX11::CaptureScreen() {
   std::unique_ptr<SharedDesktopFrame> frame = queue_.current_frame()->Share();
   RTC_DCHECK(selected_monitor_rect_.size().equals(frame->size()));
@@ -403,59 +432,46 @@ std::unique_ptr<DesktopFrame> ScreenCapturerX11::CaptureScreen() {
   // a monitor with non-zero offset relative to `x_server_pixel_buffer_`.
   helper_.set_size_most_recent(frame->size());
 
-  // In the DAMAGE case, ensure the frame is up-to-date with the previous frame
-  // if any.  If there isn't a previous frame, that means a screen-resolution
-  // change occurred, and `invalid_rects` will be updated to include the whole
-  // screen.
-  if (use_damage_ && queue_.previous_frame())
-    SynchronizeFrame();
-
   DesktopRegion* updated_region = frame->mutable_updated_region();
 
-  x_server_pixel_buffer_.Synchronize();
   if (use_damage_ && queue_.previous_frame()) {
-    // Atomically fetch and clear the damage region.
-    XDamageSubtract(display(), damage_handle_, None, damage_region_);
-    int rects_num = 0;
-    XRectangle bounds;
-    XRectangle* rects = XFixesFetchRegionAndBounds(display(), damage_region_,
-                                                   &rects_num, &bounds);
-    for (int i = 0; i < rects_num; ++i) {
-      auto damage_rect = DesktopRect::MakeXYWH(rects[i].x, rects[i].y,
-                                               rects[i].width, rects[i].height);
-
-      // Damage-regions are relative to `x_server_pixel_buffer`, so convert the
-      // region to DesktopFrame coordinates where the top-left is always (0, 0),
-      // before adding to the frame's updated_region. `helper_` also operates in
-      // DesktopFrame coordinates, and it will take care of cropping away any
-      // damage-regions that lie outside the selected monitor.
-      damage_rect.Translate(-frame->top_left());
-      updated_region->AddRect(damage_rect);
+    *updated_region = TakeDamageRegion(frame->top_left());
+    if (!updated_region->is_empty()) {
+      // Synchronize after clearing damage so XShmGetImage() does not miss
+      // updates arriving between the capture and XDamageSubtract().
+      x_server_pixel_buffer_.Synchronize();
     }
-    XFree(rects);
-    helper_.InvalidateRegion(*updated_region);
 
-    // Capture the damaged portions of the desktop.
-    helper_.TakeInvalidRegion(updated_region);
+    // Ensure the current frame matches the previous frame outside the region
+    // about to be overwritten by CaptureRect().
+    SynchronizeFrame(*updated_region);
 
     for (DesktopRegion::Iterator it(*updated_region); !it.IsAtEnd();
          it.Advance()) {
       auto rect = it.rect();
       rect.Translate(frame->top_left());
-      if (!x_server_pixel_buffer_.CaptureRect(rect, frame.get()))
+      if (!x_server_pixel_buffer_.CaptureRect(rect, frame.get())) {
         return nullptr;
+      }
     }
-  } else {
-    // Doing full-screen polling, or this is the first capture after a
-    // screen-resolution change.  In either case, need a full-screen capture.
-    if (!x_server_pixel_buffer_.CaptureRect(selected_monitor_rect_,
-                                            frame.get())) {
-      return nullptr;
-    }
-    updated_region->SetRect(DesktopRect::MakeSize(frame->size()));
+    return frame;
   }
 
-  return std::move(frame);
+  // Doing full-screen polling, or this is the first capture after a
+  // screen-resolution change. In either case, need a full-screen capture.
+  if (use_damage_) {
+    // Clear accumulated damage before capturing so XDamageReportNonEmpty
+    // arms for updates after this frame and XDamageSubtract is flushed by
+    // Synchronize() / CaptureRect().
+    XDamageSubtract(display(), damage_handle_, None, None);
+  }
+  x_server_pixel_buffer_.Synchronize();
+  if (!x_server_pixel_buffer_.CaptureRect(selected_monitor_rect_,
+                                          frame.get())) {
+    return nullptr;
+  }
+  updated_region->SetRect(DesktopRect::MakeSize(frame->size()));
+  return frame;
 }
 
 void ScreenCapturerX11::ScreenConfigurationChanged() {
@@ -481,22 +497,19 @@ void ScreenCapturerX11::ScreenConfigurationChanged() {
   }
 }
 
-void ScreenCapturerX11::SynchronizeFrame() {
+void ScreenCapturerX11::SynchronizeFrame(const DesktopRegion& exclude_region) {
   // Synchronize the current buffer with the previous one since we do not
   // capture the entire desktop. Note that encoder may be reading from the
   // previous buffer at this time so thread access complaints are false
   // positives.
-
-  // TODO(hclam): We can reduce the amount of copying here by subtracting
-  // `capturer_helper_`s region from `last_invalid_region_`.
-  // http://crbug.com/92354
   RTC_DCHECK(queue_.previous_frame());
 
   DesktopFrame* current = queue_.current_frame();
   DesktopFrame* last = queue_.previous_frame();
   RTC_DCHECK(current != last);
-  for (DesktopRegion::Iterator it(last_invalid_region_); !it.IsAtEnd();
-       it.Advance()) {
+  DesktopRegion sync_region = last_invalid_region_;
+  sync_region.Subtract(exclude_region);
+  for (DesktopRegion::Iterator it(sync_region); !it.IsAtEnd(); it.Advance()) {
     const DesktopRect& r = it.rect();
     current->CopyPixelsFrom(*last, r.top_left(), r);
   }
