@@ -309,8 +309,6 @@ luci.bucket(
         ]),
         acl.entry(acl.BUILDBUCKET_TRIGGERER, groups = [
             "project-webrtc-ci-schedulers",
-            # Allow Pinpoint to trigger builds for bisection
-            "service-account-chromeperf",
         ]),
     ],
     constraints = luci.bucket_constraints(
