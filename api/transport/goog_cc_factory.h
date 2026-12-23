@@ -37,6 +37,10 @@ struct GoogCcFactoryConfig {
   // when available, while keeping it at least the target bitrate (and minimum
   // allocated bitrate with overhead allowance).
   bool limit_pacing_factor_by_upper_link_capacity_estimate = false;
+  // If true, ignores probe bitrate estimates that are lower than both the
+  // current delay-based estimate and
+  // NetworkStateEstimate::link_capacity_lower.
+  bool ignore_probes_lower_than_network_state_estimate = true;
 };
 
 class RTC_EXPORT GoogCcNetworkControllerFactory

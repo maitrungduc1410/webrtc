@@ -1378,5 +1378,119 @@ TEST(GoogCcNetworkControllerTest,
   }
 }
 
+TEST(GoogCcNetworkControllerTest,
+     IgnoresProbesLowerThanNetworkStateEstimateByDefault) {
+  NetworkControllerTestFixture fixture;
+  std::unique_ptr<NetworkControllerInterface> controller =
+      fixture.CreateController();
+  Timestamp current_time = Timestamp::Millis(1000);
+  NetworkControlUpdate update = controller->OnNetworkAvailability(
+      {.at_time = current_time, .network_available = true});
+  update = controller->OnProcessInterval({.at_time = current_time});
+
+  constexpr DataRate kInitialRate = DataRate::KilobitsPerSec(200);
+  TargetRateConstraints constraints;
+  constraints.at_time = current_time;
+  constraints.min_data_rate = DataRate::KilobitsPerSec(10);
+  constraints.starting_rate = kInitialRate;
+  constraints.max_data_rate = DataRate::KilobitsPerSec(300);
+  update = controller->OnTargetRateConstraints(constraints);
+  ASSERT_TRUE(update.target_rate.has_value());
+  ASSERT_EQ(update.target_rate->target_rate, kInitialRate);
+
+  NetworkStateEstimate network_estimate;
+  network_estimate.link_capacity_lower = kInitialRate;
+  network_estimate.link_capacity_upper = DataRate::KilobitsPerSec(250);
+  update = controller->OnNetworkStateEstimate(network_estimate);
+
+  // Process one non-probe feedback packet so DelayBasedBwe records
+  // `kInitialRate` as its last estimate.
+  TransportPacketsFeedback initial_feedback;
+  initial_feedback.feedback_time = current_time + TimeDelta::Millis(40);
+  initial_feedback.packet_feedbacks.push_back(
+      CreatePacketResult(current_time + TimeDelta::Millis(20), current_time,
+                         1000, PacedPacketInfo()));
+  update = controller->OnTransportPacketsFeedback(initial_feedback);
+  current_time = initial_feedback.feedback_time;
+
+  // Send a probe cluster measuring 100 kbps (4 * 1000 bytes / 320 ms), which is
+  // lower than both the current estimate and `link_capacity_lower` (200 kbps).
+  const PacedPacketInfo kProbeInfo(/*probe_cluster_id=*/0,
+                                   /*probe_cluster_min_probes=*/5,
+                                   /*probe_cluster_min_bytes=*/5000);
+  TransportPacketsFeedback probe_feedback;
+  probe_feedback.feedback_time = current_time + TimeDelta::Millis(360);
+  for (int i = 0; i < 5; ++i) {
+    Timestamp send_time = current_time + TimeDelta::Millis(i * 80);
+    Timestamp recv_time = send_time + TimeDelta::Millis(20);
+    probe_feedback.packet_feedbacks.push_back(
+        CreatePacketResult(recv_time, send_time, 1000, kProbeInfo));
+  }
+
+  // The low probe is ignored by default, so the target rate does not drop below
+  // `kInitialRate`.
+  update = controller->OnTransportPacketsFeedback(probe_feedback);
+  ASSERT_TRUE(update.target_rate.has_value());
+  EXPECT_GE(update.target_rate->target_rate, kInitialRate);
+}
+
+TEST(GoogCcNetworkControllerTest,
+     UsesProbesLowerThanNetworkStateEstimateWhenDisabledByConfig) {
+  NetworkControllerTestFixture fixture(GoogCcFactoryConfig{
+      .ignore_probes_lower_than_network_state_estimate = false});
+  std::unique_ptr<NetworkControllerInterface> controller =
+      fixture.CreateController();
+  Timestamp current_time = Timestamp::Millis(1000);
+  NetworkControlUpdate update = controller->OnNetworkAvailability(
+      {.at_time = current_time, .network_available = true});
+  update = controller->OnProcessInterval({.at_time = current_time});
+
+  constexpr DataRate kInitialRate = DataRate::KilobitsPerSec(200);
+  TargetRateConstraints constraints;
+  constraints.at_time = current_time;
+  constraints.min_data_rate = DataRate::KilobitsPerSec(10);
+  constraints.starting_rate = kInitialRate;
+  constraints.max_data_rate = DataRate::KilobitsPerSec(300);
+  update = controller->OnTargetRateConstraints(constraints);
+  ASSERT_TRUE(update.target_rate.has_value());
+  ASSERT_EQ(update.target_rate->target_rate, kInitialRate);
+
+  NetworkStateEstimate network_estimate;
+  network_estimate.link_capacity_lower = kInitialRate;
+  network_estimate.link_capacity_upper = DataRate::KilobitsPerSec(250);
+  update = controller->OnNetworkStateEstimate(network_estimate);
+
+  // Process one non-probe feedback packet so DelayBasedBwe records
+  // `kInitialRate` as its last estimate.
+  TransportPacketsFeedback initial_feedback;
+  initial_feedback.feedback_time = current_time + TimeDelta::Millis(40);
+  initial_feedback.packet_feedbacks.push_back(
+      CreatePacketResult(current_time + TimeDelta::Millis(20), current_time,
+                         1000, PacedPacketInfo()));
+  update = controller->OnTransportPacketsFeedback(initial_feedback);
+  current_time = initial_feedback.feedback_time;
+
+  // Send a probe cluster measuring 100 kbps (4 * 1000 bytes / 320 ms), which is
+  // lower than both the current estimate and `link_capacity_lower` (200 kbps).
+  const PacedPacketInfo kProbeInfo(/*probe_cluster_id=*/0,
+                                   /*probe_cluster_min_probes=*/5,
+                                   /*probe_cluster_min_bytes=*/5000);
+  TransportPacketsFeedback probe_feedback;
+  probe_feedback.feedback_time = current_time + TimeDelta::Millis(360);
+  for (int i = 0; i < 5; ++i) {
+    Timestamp send_time = current_time + TimeDelta::Millis(i * 80);
+    Timestamp recv_time = send_time + TimeDelta::Millis(20);
+    probe_feedback.packet_feedbacks.push_back(
+        CreatePacketResult(recv_time, send_time, 1000, kProbeInfo));
+  }
+
+  // The low probe is not ignored and lowers the target rate, clamped by
+  // AimdRateControl to 0.85 * link_capacity_lower.
+  update = controller->OnTransportPacketsFeedback(probe_feedback);
+  ASSERT_TRUE(update.target_rate.has_value());
+  EXPECT_EQ(update.target_rate->target_rate,
+            network_estimate.link_capacity_lower * 0.85);
+}
+
 }  // namespace test
 }  // namespace webrtc

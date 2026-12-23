@@ -88,6 +88,8 @@ GoogCcNetworkControllerFactory::Create(NetworkControllerConfig config) {
   goog_cc_config.feedback_type = feedback_type;
   goog_cc_config.limit_pacing_factor_by_upper_link_capacity_estimate =
       factory_config_.limit_pacing_factor_by_upper_link_capacity_estimate;
+  goog_cc_config.ignore_probes_lower_than_network_state_estimate =
+      factory_config_.ignore_probes_lower_than_network_state_estimate;
   return std::make_unique<GoogCcNetworkController>(config,
                                                    std::move(goog_cc_config));
 }

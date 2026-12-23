@@ -103,6 +103,7 @@ GoogCcNetworkController::GoogCcNetworkController(NetworkControllerConfig config,
       use_min_allocatable_as_lower_bound_(
           !env_.field_trials().IsDisabled("WebRTC-Bwe-MinAllocAsLowerBound")),
       ignore_probes_lower_than_network_estimate_(
+          goog_cc_config.ignore_probes_lower_than_network_state_estimate &&
           !env_.field_trials().IsDisabled(
               "WebRTC-Bwe-IgnoreProbesLowerThanNetworkStateEstimate")),
       limit_probes_lower_than_throughput_estimate_(
