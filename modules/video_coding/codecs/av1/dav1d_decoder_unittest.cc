@@ -183,6 +183,39 @@ TEST(Dav1dDecoderTest, OutputsOnlyTopSpatialLayerOfTemporalUnit) {
   EXPECT_EQ(decoder.num_decoded_frames(), 2);
 }
 
+TEST(Dav1dDecoderTest, OutputsBaseLayerImmediatelyWhenUpperLayerIsOmitted) {
+  // First 39 bytes contain Temporal Delimiter, 2-layer Sequence Header, and
+  // only the spatial_id=0 (16x9) frame OBU.
+  constexpr auto kBaseLayerOnly =
+      std::span(kAv1TemporalUnitWithTwoSpatialLayers).first(39);
+
+  TestAv1Decoder decoder(CreateTestEnvironment());
+
+  EncodedImage two_layers =
+      CreateEncodedImage(kAv1TemporalUnitWithTwoSpatialLayers);
+  two_layers.SetRtpTimestamp(1000);
+  ASSERT_EQ(decoder.Decode(two_layers), WEBRTC_VIDEO_CODEC_OK);
+  EXPECT_EQ(decoder.num_decoded_frames(), 1);
+  EXPECT_EQ(decoder.decoded_frame().width(), 32);
+  EXPECT_EQ(decoder.decoded_frame().height(), 18);
+  EXPECT_EQ(decoder.decoded_frame().rtp_timestamp(), 1000u);
+
+  EncodedImage base_only = CreateEncodedImage(kBaseLayerOnly);
+  base_only.SetRtpTimestamp(2000);
+  ASSERT_EQ(decoder.Decode(base_only), WEBRTC_VIDEO_CODEC_OK);
+  EXPECT_EQ(decoder.num_decoded_frames(), 2);
+  EXPECT_EQ(decoder.decoded_frame().width(), 16);
+  EXPECT_EQ(decoder.decoded_frame().height(), 10);
+  EXPECT_EQ(decoder.decoded_frame().rtp_timestamp(), 2000u);
+
+  two_layers.SetRtpTimestamp(3000);
+  ASSERT_EQ(decoder.Decode(two_layers), WEBRTC_VIDEO_CODEC_OK);
+  EXPECT_EQ(decoder.num_decoded_frames(), 3);
+  EXPECT_EQ(decoder.decoded_frame().width(), 32);
+  EXPECT_EQ(decoder.decoded_frame().height(), 18);
+  EXPECT_EQ(decoder.decoded_frame().rtp_timestamp(), 3000u);
+}
+
 TEST(Dav1dDecoderTest, DiscardsExtraShownFramesOfOneImage) {
   // Not a valid temporal unit, but such an image can arrive from the network.
   std::vector<uint8_t> two_frames(

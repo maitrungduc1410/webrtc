@@ -106,7 +106,9 @@ bool Dav1dDecoder::Configure(const Settings& settings) {
 
   s.n_threads = std::clamp(settings.number_of_cores(), 1, DAV1D_MAX_THREADS);
   s.max_frame_delay = 1;  // For low latency decoding.
-  s.all_layers = 0;       // Don't output a frame for every spatial layer.
+  // Output all spatial layers so lower layers aren't buffered until the next
+  // temporal unit; Decode() selects the highest spatial layer to output.
+  s.all_layers = 1;
   // Limit max frame size to avoid OOM'ing fuzzers. crbug.com/325284120.
   s.frame_size_limit = kMaxFrameSizePixels;
   s.operating_point = 31;  // Decode all operating points.
@@ -170,7 +172,8 @@ int32_t Dav1dDecoder::Decode(const EncodedImage& encoded_image,
 
   // dav1d may stop parsing before the unit is consumed, rejecting further input
   // with EAGAIN until dav1d_get_picture() has parsed the rest.
-  int decoded_pictures = 0;
+  scoped_refptr<ScopedDav1dPicture> output_picture;
+  int discarded_pictures = 0;
   int get_picture_res = DAV1D_ERR(EAGAIN);
   while (dav1d_data.sz > 0 || get_picture_res == 0) {
     if (dav1d_data.sz > 0) {
@@ -196,22 +199,25 @@ int32_t Dav1dDecoder::Decode(const EncodedImage& encoded_image,
           << get_picture_res;
       return WEBRTC_VIDEO_CODEC_ERROR;
     }
-    if (++decoded_pictures > 1) {
+    if (output_picture == nullptr ||
+        (scoped_dav1d_picture->Picture().frame_hdr != nullptr &&
+         output_picture->Picture().frame_hdr != nullptr &&
+         scoped_dav1d_picture->Picture().frame_hdr->spatial_id >
+             output_picture->Picture().frame_hdr->spatial_id)) {
+      output_picture = std::move(scoped_dav1d_picture);
+    } else {
       // All pictures would share the RTP timestamp of the image.
+      ++discarded_pictures;
       RTC_LOG(LS_WARNING) << "Dav1dDecoder::Decode discarding picture "
-                          << decoded_pictures << " with rtp timestamp "
+                          << discarded_pictures << " with rtp timestamp "
                           << encoded_image.RtpTimestamp();
-      continue;
-    }
-    if (int32_t res =
-            OutputPicture(std::move(scoped_dav1d_picture), encoded_image);
-        res != WEBRTC_VIDEO_CODEC_OK) {
-      return res;
     }
   }
 
-  return decoded_pictures > 0 ? WEBRTC_VIDEO_CODEC_OK
-                              : WEBRTC_VIDEO_CODEC_NO_OUTPUT;
+  if (output_picture == nullptr) {
+    return WEBRTC_VIDEO_CODEC_NO_OUTPUT;
+  }
+  return OutputPicture(std::move(output_picture), encoded_image);
 }
 
 int32_t Dav1dDecoder::OutputPicture(
