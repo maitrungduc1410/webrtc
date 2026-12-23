@@ -110,6 +110,7 @@ GoogCcNetworkController::GoogCcNetworkController(NetworkControllerConfig config,
               "WebRTC-Bwe-LimitProbesLowerThanThroughputEstimate")),
       rate_control_settings_(env_.field_trials()),
       limit_pacingfactor_by_upper_link_capacity_estimate_(
+          goog_cc_config.limit_pacing_factor_by_upper_link_capacity_estimate ||
           env_.field_trials().IsEnabled(
               "WebRTC-Bwe-LimitPacingFactorByUpperLinkCapacityEstimate")),
       probe_controller_(

@@ -43,6 +43,7 @@ struct GoogCcConfig {
   std::unique_ptr<NetworkStateEstimator> network_state_estimator = nullptr;
   std::unique_ptr<NetworkStatePredictor> network_state_predictor = nullptr;
   std::optional<RtcpFeedbackType> feedback_type;
+  bool limit_pacing_factor_by_upper_link_capacity_estimate = false;
 };
 
 class GoogCcNetworkController : public NetworkControllerInterface {

@@ -86,6 +86,8 @@ GoogCcNetworkControllerFactory::Create(NetworkControllerConfig config) {
     return std::make_unique<ScreamNetworkController>(config);
   }
   goog_cc_config.feedback_type = feedback_type;
+  goog_cc_config.limit_pacing_factor_by_upper_link_capacity_estimate =
+      factory_config_.limit_pacing_factor_by_upper_link_capacity_estimate;
   return std::make_unique<GoogCcNetworkController>(config,
                                                    std::move(goog_cc_config));
 }

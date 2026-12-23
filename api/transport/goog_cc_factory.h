@@ -33,6 +33,10 @@ struct GoogCcFactoryConfig {
   std::unique_ptr<NetworkStateEstimatorFactory> network_state_estimator_factory;
   NetworkStatePredictorFactoryInterface* network_state_predictor_factory =
       nullptr;
+  // If true, caps the pacing rate by NetworkStateEstimate::link_capacity_upper
+  // when available, while keeping it at least the target bitrate (and minimum
+  // allocated bitrate with overhead allowance).
+  bool limit_pacing_factor_by_upper_link_capacity_estimate = false;
 };
 
 class RTC_EXPORT GoogCcNetworkControllerFactory
