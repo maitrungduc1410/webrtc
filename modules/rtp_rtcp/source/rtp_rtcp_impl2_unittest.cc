@@ -569,6 +569,15 @@ TEST_F(RtpRtcpImpl2Test, AddStreamDataCounters) {
   EXPECT_EQ(sum.first_packet_time, kStartTime);  // Holds oldest time.
 }
 
+TEST_F(RtpRtcpImpl2Test, RtpPacketCounterBytesExceed32Bits) {
+  RtpPacketCounter counter;
+  counter.payload_bytes = 3'000'000'000;
+  RtpPacketCounter sum = counter;
+  sum.Add(counter);
+  EXPECT_EQ(sum.payload_bytes, 6'000'000'000u);
+  EXPECT_EQ(sum.TotalBytes(), 6'000'000'000u);
+}
+
 TEST_F(RtpRtcpImpl2Test, SendsInitialNackList) {
   // Send module sends a NACK.
   const uint16_t kNackLength = 1;

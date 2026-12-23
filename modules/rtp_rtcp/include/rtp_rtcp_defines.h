@@ -270,14 +270,14 @@ struct RtpPacketCounter {
   void AddPacket(const RtpPacketToSend& packet_to_send);
   void AddPacket(const RtpPacketReceived& packet_received);
 
-  size_t TotalBytes() const {
+  uint64_t TotalBytes() const {
     return header_bytes + payload_bytes + padding_bytes;
   }
 
-  size_t header_bytes;   // Number of bytes used by RTP headers.
-  size_t payload_bytes;  // Payload bytes, excluding RTP headers and padding.
-  size_t padding_bytes;  // Number of padding bytes.
-  size_t packets;        // Number of packets.
+  uint64_t header_bytes;   // Number of bytes used by RTP headers.
+  uint64_t payload_bytes;  // Payload bytes, excluding RTP headers and padding.
+  uint64_t padding_bytes;  // Number of padding bytes.
+  size_t packets;          // Number of packets.
   size_t packets_with_ect1;  // Number of packets with ECT1 flag set to true.
   size_t packets_with_ce;    // Number of packets with CE flag set to true.
   // The total delay of all `packets`. For RtpPacketToSend packets, this is
@@ -316,7 +316,7 @@ struct StreamDataCounters {
   // Returns the number of bytes corresponding to the actual media payload (i.e.
   // RTP headers, padding, retransmissions and fec packets are excluded).
   // Note this function does not have meaning for an RTX stream.
-  size_t MediaPayloadBytes() const {
+  uint64_t MediaPayloadBytes() const {
     return transmitted.payload_bytes - retransmitted.payload_bytes -
            fec.payload_bytes;
   }
