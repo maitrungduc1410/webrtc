@@ -15,7 +15,7 @@ vars = {
   # chromium waterfalls. More info at: crbug.com/570091.
   'checkout_configuration': 'default',
   'checkout_instrumented_libraries': 'checkout_linux and checkout_configuration == "default"',
-  'chromium_revision': '5a8092209c562915e79417d55269beab35458830',
+  'chromium_revision': 'ebb10807ff096ee7a10251f26ee6d815de5109c5',
 
   # Fetch the prebuilt binaries for llvm-cov and llvm-profdata. Needed to
   # process the raw profiles produced by instrumented targets (built with
@@ -84,13 +84,13 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/ios': {
-    'url': 'https://chromium.googlesource.com/chromium/src/ios@3c4a44a05cbf948ce717387fad39e1044777eed4',
+    'url': 'https://chromium.googlesource.com/chromium/src/ios@9b111b001edc4b92f272adfe216bbe302b53511d',
     'condition': 'checkout_ios',
   },
   'src/testing':
     'https://chromium.googlesource.com/chromium/src/testing@bd0efbebd0fd3f175721b3e3aca202ee77ac6de6',
   'src/third_party':
-    'https://chromium.googlesource.com/chromium/src/third_party@279e5a2ab64131a6310f1b08ac60b1702df16c17',
+    'https://chromium.googlesource.com/chromium/src/third_party@8f60ef02ed7f479fea368555fe53ec2ec7c7b182',
 
   'src/buildtools/third_party/mold/cipd': {
       'packages': [
@@ -688,7 +688,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/tools':
-    'https://chromium.googlesource.com/chromium/src/tools@f02ee4a069afe065b1c1e3e6896b26b402eac5f7',
+    'https://chromium.googlesource.com/chromium/src/tools@9a444e4a4794e9db5f77ec2100979b2fa6f92bf0',
 
   'src/third_party/hamcrest/cipd': {
       'packages': [
@@ -894,7 +894,7 @@ deps = {
     Var('chromium_git') + '/external/github.com/pytorch/cpuinfo.git' + '@' + '0d9e8c783663a96e299a6d9ee5ae5bb5ed96e07a',
 
   'src/third_party/eigen3/src':
-    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + '045ce81516f9b76ddc69dbc6712dcf7d6cbc6ebf',
+    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + '563128072f0858bad4d21b809f5996b5f9ac1cd0',
 
   'src/third_party/fp16/src':
     Var('chromium_git') + '/external/github.com/Maratyszcza/FP16.git' + '@' + '782eea126dc5c755827be751a099eb01826175cf',
