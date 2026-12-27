@@ -15,7 +15,7 @@ vars = {
   # chromium waterfalls. More info at: crbug.com/570091.
   'checkout_configuration': 'default',
   'checkout_instrumented_libraries': 'checkout_linux and checkout_configuration == "default"',
-  'chromium_revision': 'ebb10807ff096ee7a10251f26ee6d815de5109c5',
+  'chromium_revision': 'ac486fd3a29f8c9088b0778486c28ca70b79d67a',
 
   # Fetch the prebuilt binaries for llvm-cov and llvm-profdata. Needed to
   # process the raw profiles produced by instrumented targets (built with
@@ -84,13 +84,13 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/ios': {
-    'url': 'https://chromium.googlesource.com/chromium/src/ios@9b111b001edc4b92f272adfe216bbe302b53511d',
+    'url': 'https://chromium.googlesource.com/chromium/src/ios@49da410ea2d89a95dfe99415c0bf0444c431e797',
     'condition': 'checkout_ios',
   },
   'src/testing':
     'https://chromium.googlesource.com/chromium/src/testing@bd0efbebd0fd3f175721b3e3aca202ee77ac6de6',
   'src/third_party':
-    'https://chromium.googlesource.com/chromium/src/third_party@8f60ef02ed7f479fea368555fe53ec2ec7c7b182',
+    'https://chromium.googlesource.com/chromium/src/third_party@2a4df279f5c6a4573e0d5a4ac0e1e0468a8aab50',
 
   'src/buildtools/third_party/mold/cipd': {
       'packages': [
@@ -348,13 +348,13 @@ deps = {
   'src/third_party/clang-format/script':
     'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/clang/tools/clang-format.git@d1b4bad9388fe37f0cddca3eb7f69c0ec7529640',
   'src/third_party/compiler-rt/src':
-    'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt.git@79ffb075210bc342cc7956af97855b6d08f76749',
+    'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt.git@6d6372d18b8b16d066ef17ca52f8554c875bcc42',
   'src/third_party/libc++/src':
     'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git@4903bf0d27999642e343a83cf4681afdda554f0d',
   'src/third_party/libc++abi/src':
     'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxxabi.git@2c724179b05bf30cbde94b8220485d0b0912f977',
   'src/third_party/llvm-libc/src':
-    'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libc.git@b374df919a30061d467c769853a4ff1fbdf80146',
+    'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libc.git@7ee32d622ce51405d490a7fb6d6c5de7f2571cb3',
   'src/third_party/libunwind/src':
     'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libunwind.git@9e44ea2ff4f53a60c2a3d2b6f511d7bab9ab12f0',
 
@@ -629,7 +629,7 @@ deps = {
   'src/third_party/libgav1/src':
     Var('chromium_git') + '/codecs/libgav1.git' + '@' + 'a0774c7f2b727de2bf028f61e9e9318ea7b9212c',
   'src/third_party/perfetto':
-    Var('chromium_git') + '/external/github.com/google/perfetto.git' + '@' + 'da20a771b1383c926a598cb1f16f10a1f7543654',
+    Var('chromium_git') + '/external/github.com/google/perfetto.git' + '@' + '7e86efa66417f88aac4d9d92ad495165ffbe1b42',
   'src/third_party/protobuf-javascript/src':
     Var('chromium_git') + '/external/github.com/protocolbuffers/protobuf-javascript' + '@' + 'eb59fef711c3d090d54b988b99b7c067d6b7e3a8',
   'src/third_party/libvpx/source/libvpx':
@@ -688,7 +688,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/tools':
-    'https://chromium.googlesource.com/chromium/src/tools@9a444e4a4794e9db5f77ec2100979b2fa6f92bf0',
+    'https://chromium.googlesource.com/chromium/src/tools@5d654e39e7cb80530c68db260cd75015429c1c42',
 
   'src/third_party/hamcrest/cipd': {
       'packages': [
@@ -894,7 +894,7 @@ deps = {
     Var('chromium_git') + '/external/github.com/pytorch/cpuinfo.git' + '@' + '0d9e8c783663a96e299a6d9ee5ae5bb5ed96e07a',
 
   'src/third_party/eigen3/src':
-    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + '563128072f0858bad4d21b809f5996b5f9ac1cd0',
+    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + '3af8d7d72df4ef709896b04fbab7db20dbc6a527',
 
   'src/third_party/fp16/src':
     Var('chromium_git') + '/external/github.com/Maratyszcza/FP16.git' + '@' + '782eea126dc5c755827be751a099eb01826175cf',
