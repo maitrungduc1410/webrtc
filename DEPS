@@ -15,7 +15,7 @@ vars = {
   # chromium waterfalls. More info at: crbug.com/570091.
   'checkout_configuration': 'default',
   'checkout_instrumented_libraries': 'checkout_linux and checkout_configuration == "default"',
-  'chromium_revision': 'b9649c0c418599c312adb90c537a379fbd66ef94',
+  'chromium_revision': '47a65c488699015e1155d30a6dc0960a5b5ad0af',
 
   # Fetch the prebuilt binaries for llvm-cov and llvm-profdata. Needed to
   # process the raw profiles produced by instrumented targets (built with
@@ -75,7 +75,7 @@ vars = {
 
 deps = {
   'src/build':
-    'https://chromium.googlesource.com/chromium/src/build@f11487917419c42d12d4277bd2ee5f62641eb0a1',
+    'https://chromium.googlesource.com/chromium/src/build@a49d36ae22629dc44664522f5884cb2d39223424',
   'src/buildtools':
     'https://chromium.googlesource.com/chromium/src/buildtools@cf30836b5e246b30e41df3f5fc263812ef9d338c',
   # Gradle 6.6.1. Used for testing Android Studio project generation for WebRTC.
@@ -84,13 +84,13 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/ios': {
-    'url': 'https://chromium.googlesource.com/chromium/src/ios@b144eaa5e6f8ada6d16fbe1d5698c57c6b0a07b9',
+    'url': 'https://chromium.googlesource.com/chromium/src/ios@9422a64d78e8a762349e111a8e105a630fd9bec5',
     'condition': 'checkout_ios',
   },
   'src/testing':
     'https://chromium.googlesource.com/chromium/src/testing@bd0efbebd0fd3f175721b3e3aca202ee77ac6de6',
   'src/third_party':
-    'https://chromium.googlesource.com/chromium/src/third_party@d641d1e1d1d8afbb92e1e232c7400c1c11c6f359',
+    'https://chromium.googlesource.com/chromium/src/third_party@70e1b52b90fa52e2c0cf3de9acea898bf2d78276',
 
   'src/buildtools/third_party/mold/cipd': {
       'packages': [
@@ -348,7 +348,7 @@ deps = {
   'src/third_party/clang-format/script':
     'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/clang/tools/clang-format.git@d1b4bad9388fe37f0cddca3eb7f69c0ec7529640',
   'src/third_party/compiler-rt/src':
-    'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt.git@6d6372d18b8b16d066ef17ca52f8554c875bcc42',
+    'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt.git@fdcd398074d398a377effcaeb94afb83290ea1a6',
   'src/third_party/libc++/src':
     'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git@4903bf0d27999642e343a83cf4681afdda554f0d',
   'src/third_party/libc++abi/src':
@@ -538,7 +538,7 @@ deps = {
   'src/third_party/gtest-parallel':
     'https://chromium.googlesource.com/external/github.com/google/gtest-parallel@cd488bdedc1d2cffb98201a17afc1b298b0b90f1',
   'src/third_party/google-truth/src': {
-      'url': 'https://chromium.googlesource.com/external/github.com/google/truth.git@ca4b147f35dc568860d07b7efb46d2a1e19a4719',
+      'url': 'https://chromium.googlesource.com/external/github.com/google/truth.git@a5f2b2a2fd6472a7cbbd5f041ef93698d93904b2',
       'condition': 'checkout_android',
   },
   'src/third_party/googletest/src':
@@ -688,7 +688,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/tools':
-    'https://chromium.googlesource.com/chromium/src/tools@663bc8c343f9e7c4d2c722a750c6088f0a127f42',
+    'https://chromium.googlesource.com/chromium/src/tools@48f7a463ed5187f6137239df4b9a27031c22a41c',
 
   'src/third_party/hamcrest/cipd': {
       'packages': [
@@ -716,7 +716,7 @@ deps = {
     'packages': [
       {
           'package': 'chromium/third_party/androidx',
-          'version': 'gAV7Oy8HhDHhC89mLOeV_apo6RiFnGDLe4B-ExbLbykC',
+          'version': 'g-crp7JYBcJpKZkl0fmk-XjdO-Mx_AMvl0IFTFI4OX8C',
       },
     ],
     'condition': 'checkout_android and non_git_source',
@@ -894,7 +894,7 @@ deps = {
     Var('chromium_git') + '/external/github.com/pytorch/cpuinfo.git' + '@' + '0d9e8c783663a96e299a6d9ee5ae5bb5ed96e07a',
 
   'src/third_party/eigen3/src':
-    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + '047b60d889faeda4f80d2165e3e150474c9e3348',
+    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + 'be6e8dc8fa4568941906a1e0c081a8b8a7160e73',
 
   'src/third_party/fp16/src':
     Var('chromium_git') + '/external/github.com/Maratyszcza/FP16.git' + '@' + '782eea126dc5c755827be751a099eb01826175cf',
