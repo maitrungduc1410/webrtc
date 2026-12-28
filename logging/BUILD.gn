@@ -333,7 +333,6 @@ rtc_library("rtc_event_log_impl_encoder") {
 
   deps = [
     ":rtc_event_number_encodings",
-    "../api:field_trials_view",
     "../api:rtp_headers",
     "../api:rtp_parameters",
     "../api/transport:network_control",
@@ -423,7 +422,6 @@ if (rtc_enable_protobuf) {
       ":ice_log",
       ":rtc_event_log_api",
       ":rtc_event_log_impl_encoder",
-      "../api:field_trials_view",
       "../api:libjingle_logging_api",
       "../api:sequence_checker",
       "../api/environment",
@@ -663,7 +661,6 @@ if (rtc_enable_protobuf) {
           ":rtc_event_rtp_rtcp",
           ":rtc_event_video",
           ":rtc_stream_config",
-          "../api:field_trials_view",
           "../api/rtc_event_log",
           "../api/units:time_delta",
           "../api/units:timestamp",
@@ -676,7 +673,6 @@ if (rtc_enable_protobuf) {
           "../rtc_base:safe_conversions",
           "../rtc_base:timeutils",
           "../system_wrappers",
-          "../test:create_test_field_trials",
           "../test:test_support",
         ]
       }

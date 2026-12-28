@@ -24,7 +24,6 @@
 #include <utility>
 #include <vector>
 
-#include "api/field_trials_view.h"
 #include "api/rtc_event_log/rtc_event.h"
 #include "api/rtc_event_log/rtc_event_log.h"
 #include "api/units/time_delta.h"
@@ -73,7 +72,6 @@
 #include "rtc_base/random.h"
 #include "rtc_base/time_utils.h"
 #include "system_wrappers/include/clock.h"
-#include "test/create_test_field_trials.h"
 #include "test/gtest.h"
 
 namespace webrtc {
@@ -93,15 +91,14 @@ class RtcEventLogEncoderTest
         verifier_(encoding_type_) {}
   ~RtcEventLogEncoderTest() override = default;
 
-  std::unique_ptr<RtcEventLogEncoder> CreateEncoder(
-      const FieldTrialsView& field_trials = CreateTestFieldTrials()) {
+  std::unique_ptr<RtcEventLogEncoder> CreateEncoder() {
     std::unique_ptr<RtcEventLogEncoder> encoder;
     switch (encoding_type_) {
       case RtcEventLog::EncodingType::Legacy:
         RTC_CHECK_NOTREACHED();
         break;
       case RtcEventLog::EncodingType::NewFormat:
-        encoder = std::make_unique<RtcEventLogEncoderNewFormat>(field_trials);
+        encoder = std::make_unique<RtcEventLogEncoderNewFormat>();
         break;
       case RtcEventLog::EncodingType::ProtoFree:
         encoder = std::make_unique<RtcEventLogEncoderV3>();
@@ -1449,8 +1446,7 @@ class RtcEventLogEncoderSimpleTest
         RTC_CHECK_NOTREACHED();
         return nullptr;
       case RtcEventLog::EncodingType::NewFormat:
-        return std::make_unique<RtcEventLogEncoderNewFormat>(
-            CreateTestFieldTrials());
+        return std::make_unique<RtcEventLogEncoderNewFormat>();
       case RtcEventLog::EncodingType::ProtoFree:
         return std::make_unique<RtcEventLogEncoderV3>();
     }

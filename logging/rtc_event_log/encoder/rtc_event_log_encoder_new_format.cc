@@ -24,7 +24,6 @@
 
 #include "api/candidate.h"
 #include "api/dtls_transport_interface.h"
-#include "api/field_trials_view.h"
 #include "api/rtc_event_log/rtc_event.h"
 #include "api/rtp_headers.h"
 #include "api/rtp_parameters.h"
@@ -696,11 +695,6 @@ void RtcEventLogEncoderNewFormat::EncodeRtpPacket(const Batch& batch,
   }
 }
 
-RtcEventLogEncoderNewFormat::RtcEventLogEncoderNewFormat(
-    const FieldTrialsView& field_trials)
-    : encode_neteq_set_minimum_delay_kill_switch_(field_trials.IsEnabled(
-          "WebRTC-RtcEventLogEncodeNetEqSetMinimumDelayKillSwitch")) {}
-
 std::string RtcEventLogEncoderNewFormat::EncodeLogStart(int64_t timestamp_us,
                                                         int64_t utc_time_us) {
   rtclog2::EventStream event_stream;
@@ -1171,9 +1165,6 @@ void RtcEventLogEncoderNewFormat::EncodeAudioPlayout(
 void RtcEventLogEncoderNewFormat::EncodeNetEqSetMinimumDelay(
     std::span<const RtcEventNetEqSetMinimumDelay*> batch,
     rtclog2::EventStream* event_stream) {
-  if (encode_neteq_set_minimum_delay_kill_switch_) {
-    return;
-  }
   if (batch.empty()) {
     return;
   }

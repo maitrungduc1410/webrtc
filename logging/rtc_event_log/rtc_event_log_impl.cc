@@ -39,15 +39,15 @@
 namespace webrtc {
 namespace {
 
-std::unique_ptr<RtcEventLogEncoder> CreateEncoder(const Environment& env) {
+std::unique_ptr<RtcEventLogEncoder> CreateEncoder() {
   RTC_DLOG(LS_INFO) << "Creating new format encoder for RTC event log.";
-  return std::make_unique<RtcEventLogEncoderNewFormat>(env.field_trials());
+  return std::make_unique<RtcEventLogEncoderNewFormat>();
 }
 
 }  // namespace
 
 RtcEventLogImpl::RtcEventLogImpl(const Environment& env)
-    : RtcEventLogImpl(env, CreateEncoder(env)) {}
+    : RtcEventLogImpl(env, CreateEncoder()) {}
 
 RtcEventLogImpl::RtcEventLogImpl(const Environment& env,
                                  std::unique_ptr<RtcEventLogEncoder> encoder,
