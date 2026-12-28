@@ -1,6 +1,6 @@
 <!-- go/cmark -->
 
-<!--* freshness: {owner: 'danilchap' reviewed: '2026-06-17'} *-->
+<!--* freshness: {owner: 'danilchap' reviewed: '2026-12-29'} *-->
 
 # Field trials
 
@@ -10,14 +10,15 @@ features and is related to
 [Chromium field trials](https://chromium.googlesource.com/chromium/src/+/main/testing/variations/README.md)
 to facilitate interoperability.
 
-A field trial consists of a key-value pair of strings. By convention, the field
-trial key is prefixed with `WebRTC-` and each word is capitalized without
+A field trial consists of a key-value pair of strings. The field trial key must
+be prefixed with `WebRTC-`, and by convention each word is capitalized without
 spaces. Sometimes the key is further subdivided into a category, for example,
 `WebRTC-MyCategory-MyExperiment`. The field trial value is an opaque string and
 it is up to the author to define what it represents. There are
 [helper functions](https://webrtc.googlesource.com/src/+/refs/heads/main/api/field_trials_view.h)
-to use a field trial as a boolean, with the string `Enabled` representing true
-and `Disabled` representing false. You can also use
+to use a field trial as a boolean, where a value starting with `Enabled`
+represents true and one starting with `Disabled` represents false. You can also
+use
 [field trial parameters](https://webrtc.googlesource.com/src/+/refs/heads/main/rtc_base/experiments/field_trial_parser.h)
 if you wish to encode more elaborate data types.
 
