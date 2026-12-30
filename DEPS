@@ -15,7 +15,7 @@ vars = {
   # chromium waterfalls. More info at: crbug.com/570091.
   'checkout_configuration': 'default',
   'checkout_instrumented_libraries': 'checkout_linux and checkout_configuration == "default"',
-  'chromium_revision': 'd8e87f6f9b3b52b195a42c9cf9903d093583db48',
+  'chromium_revision': 'd1c756505dde58ae94cb0c8a10755c54551325c9',
 
   # Fetch the prebuilt binaries for llvm-cov and llvm-profdata. Needed to
   # process the raw profiles produced by instrumented targets (built with
@@ -75,7 +75,7 @@ vars = {
 
 deps = {
   'src/build':
-    'https://chromium.googlesource.com/chromium/src/build@568ac4e03fe976f9112dd316b16740f6046f4650',
+    'https://chromium.googlesource.com/chromium/src/build@7a9ff1138506a4b4998acd22b72d60aa24f64388',
   'src/buildtools':
     'https://chromium.googlesource.com/chromium/src/buildtools@fe84d42339609d7e834e20f81f58353d88a42d84',
   # Gradle 6.6.1. Used for testing Android Studio project generation for WebRTC.
@@ -90,7 +90,7 @@ deps = {
   'src/testing':
     'https://chromium.googlesource.com/chromium/src/testing@c3e71c8ec5ae58210257982f1004db150101c0fd',
   'src/third_party':
-    'https://chromium.googlesource.com/chromium/src/third_party@55b582145ad0a6f5083a175dc23bb92874ccd8c7',
+    'https://chromium.googlesource.com/chromium/src/third_party@937c986d8c0756cb9bcec97caa514754082e28f0',
 
   'src/buildtools/third_party/mold/cipd': {
       'packages': [
@@ -570,7 +570,7 @@ deps = {
   },
 
   'src/third_party/icu': {
-    'url': 'https://chromium.googlesource.com/chromium/deps/icu.git@d3c612f4414600bd06a68db89944df130b5bc248',
+    'url': 'https://chromium.googlesource.com/chromium/deps/icu.git@a5e4892463cf0a74ad82131b0285ad3eb8b218f1',
   },
   'src/third_party/jdk/current': {
       'packages': [
@@ -635,7 +635,7 @@ deps = {
   'src/third_party/libvpx/source/libvpx':
     'https://chromium.googlesource.com/webm/libvpx.git@c178e2fa2dce5e72d48414952b0b7595f6f4492e',
   'src/third_party/libyuv':
-    'https://chromium.googlesource.com/libyuv/libyuv.git@8fde69a1903629131d371cc072e6409cbe646014',
+    'https://chromium.googlesource.com/libyuv/libyuv.git@03c710c9ad77b00a15032f3df1a66240721d5906',
   'src/third_party/lss': {
     'url': 'https://chromium.googlesource.com/linux-syscall-support.git@01f58c4b1e77c60273e42d13237fae00734b24f6',
     'condition': 'checkout_android or checkout_linux',
@@ -688,7 +688,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/tools':
-    'https://chromium.googlesource.com/chromium/src/tools@5ea6191b514deb4d7d1351cf7ff72753b5e46a6f',
+    'https://chromium.googlesource.com/chromium/src/tools@62698ced8dbc9e24abbea9484aee3e4f631f9132',
 
   'src/third_party/hamcrest/cipd': {
       'packages': [
@@ -894,7 +894,7 @@ deps = {
     Var('chromium_git') + '/external/github.com/pytorch/cpuinfo.git' + '@' + '0d9e8c783663a96e299a6d9ee5ae5bb5ed96e07a',
 
   'src/third_party/eigen3/src':
-    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + 'b4d97d98e093fc3e2d86a32ff111f5a8e7ba336c',
+    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + '358ff05765bb669d96999853653f548cf02428c6',
 
   'src/third_party/fp16/src':
     Var('chromium_git') + '/external/github.com/Maratyszcza/FP16.git' + '@' + '782eea126dc5c755827be751a099eb01826175cf',
