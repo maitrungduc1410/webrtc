@@ -1291,12 +1291,9 @@ void RtpVideoStreamReceiver2::SetProtectionPayloadTypes(
                                    ulpfec_payload_type, this, &env_.clock());
 }
 
-std::optional<int64_t> RtpVideoStreamReceiver2::LastReceivedPacketMs() const {
+std::optional<Timestamp> RtpVideoStreamReceiver2::LastReceivedPacket() const {
   RTC_DCHECK_RUN_ON(network_queue_);
-  if (last_received_rtp_system_time_) {
-    return std::optional<int64_t>(last_received_rtp_system_time_->ms());
-  }
-  return std::nullopt;
+  return last_received_rtp_system_time_;
 }
 
 std::optional<uint32_t> RtpVideoStreamReceiver2::LastReceivedFrameRtpTimestamp()
@@ -1305,14 +1302,10 @@ std::optional<uint32_t> RtpVideoStreamReceiver2::LastReceivedFrameRtpTimestamp()
   return last_received_rtp_timestamp_;
 }
 
-std::optional<int64_t> RtpVideoStreamReceiver2::LastReceivedKeyframePacketMs()
+std::optional<Timestamp> RtpVideoStreamReceiver2::LastReceivedKeyframePacket()
     const {
   RTC_DCHECK_RUN_ON(network_queue_);
-  if (last_received_keyframe_rtp_system_time_) {
-    return std::optional<int64_t>(
-        last_received_keyframe_rtp_system_time_->ms());
-  }
-  return std::nullopt;
+  return last_received_keyframe_rtp_system_time_;
 }
 
 std::optional<RtpRtcpInterface::SenderReportStats>

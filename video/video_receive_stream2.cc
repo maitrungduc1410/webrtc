@@ -1025,15 +1025,14 @@ void VideoReceiveStream2::OnDecodableFrameTimeout(TimeDelta wait) {
   RTC_DCHECK_RUN_ON(&network_sequence_checker_);
   Timestamp now = env_.clock().CurrentTime();
 
-  std::optional<int64_t> last_packet_ms =
-      rtp_video_stream_receiver_.LastReceivedPacketMs();
+  std::optional<Timestamp> last_packet =
+      rtp_video_stream_receiver_.LastReceivedPacket();
 
   // To avoid spamming keyframe requests for a stream that is not active we
   // check if we have received a packet within the last 5 seconds.
   constexpr TimeDelta kInactiveDuration = TimeDelta::Seconds(5);
   const bool stream_is_active =
-      last_packet_ms &&
-      now - Timestamp::Millis(*last_packet_ms) < kInactiveDuration;
+      last_packet.has_value() && now - *last_packet < kInactiveDuration;
   if (!stream_is_active)
     stats_proxy_.OnStreamInactive();
 
@@ -1215,15 +1214,13 @@ void VideoReceiveStream2::HandleKeyFrameGeneration(
 
 bool VideoReceiveStream2::IsReceivingKeyFrame(Timestamp now) const {
   RTC_DCHECK_RUN_ON(&network_sequence_checker_);
-  std::optional<int64_t> last_keyframe_packet_ms =
-      rtp_video_stream_receiver_.LastReceivedKeyframePacketMs();
+  std::optional<Timestamp> last_keyframe_packet =
+      rtp_video_stream_receiver_.LastReceivedKeyframePacket();
 
   // If we recently have been receiving packets belonging to a keyframe then
   // we assume a keyframe is currently being received.
-  bool receiving_keyframe = last_keyframe_packet_ms &&
-                            now - Timestamp::Millis(*last_keyframe_packet_ms) <
-                                max_wait_for_keyframe_;
-  return receiving_keyframe;
+  return last_keyframe_packet.has_value() &&
+         now - *last_keyframe_packet < max_wait_for_keyframe_;
 }
 
 void VideoReceiveStream2::UpdatePlayoutDelays() const {

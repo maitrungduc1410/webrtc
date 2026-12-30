@@ -1208,9 +1208,9 @@ TEST_F(RtpVideoStreamReceiver2Test,
       {.start = true, .encryption_level = SframeEncryptionLevel::kPacket},
       kPayload));
 
-  const int64_t now_ms = env_.clock().TimeInMilliseconds();
-  EXPECT_EQ(rtp_video_stream_receiver_->LastReceivedPacketMs(), now_ms);
-  EXPECT_EQ(rtp_video_stream_receiver_->LastReceivedKeyframePacketMs(), now_ms);
+  const Timestamp now = env_.clock().CurrentTime();
+  EXPECT_EQ(rtp_video_stream_receiver_->LastReceivedPacket(), now);
+  EXPECT_EQ(rtp_video_stream_receiver_->LastReceivedKeyframePacket(), now);
 }
 
 TEST_F(RtpVideoStreamReceiver2Test,
@@ -1226,7 +1226,7 @@ TEST_F(RtpVideoStreamReceiver2Test,
       /*sequence_number=*/1,
       {.start = true, .encryption_level = SframeEncryptionLevel::kPacket},
       kFirstPayload));
-  const int64_t arrival_ms = env_.clock().TimeInMilliseconds();
+  const Timestamp arrival = env_.clock().CurrentTime();
 
   // A recovered packet completes the frame later, and releasing the frame
   // doesn't update the receive timestamps again.
@@ -1242,9 +1242,8 @@ TEST_F(RtpVideoStreamReceiver2Test,
   recovered_packet.set_recovered(true);
   rtp_video_stream_receiver_->OnRtpPacket(recovered_packet);
 
-  EXPECT_EQ(rtp_video_stream_receiver_->LastReceivedPacketMs(), arrival_ms);
-  EXPECT_EQ(rtp_video_stream_receiver_->LastReceivedKeyframePacketMs(),
-            arrival_ms);
+  EXPECT_EQ(rtp_video_stream_receiver_->LastReceivedPacket(), arrival);
+  EXPECT_EQ(rtp_video_stream_receiver_->LastReceivedKeyframePacket(), arrival);
 }
 
 TEST_F(RtpVideoStreamReceiver2Test,
@@ -1260,7 +1259,7 @@ TEST_F(RtpVideoStreamReceiver2Test,
       /*sequence_number=*/1,
       {.start = true, .encryption_level = SframeEncryptionLevel::kPacket},
       kKeyFramePayload));
-  const int64_t key_frame_ms = env_.clock().TimeInMilliseconds();
+  const Timestamp key_frame = env_.clock().CurrentTime();
 
   // The first packet of a delta frame has another RTP timestamp than the key
   // frame.
@@ -1273,10 +1272,10 @@ TEST_F(RtpVideoStreamReceiver2Test,
   delta_frame_packet.SetTimestamp(3000);
   rtp_video_stream_receiver_->OnRtpPacket(delta_frame_packet);
 
-  EXPECT_EQ(rtp_video_stream_receiver_->LastReceivedPacketMs(),
-            env_.clock().TimeInMilliseconds());
-  EXPECT_EQ(rtp_video_stream_receiver_->LastReceivedKeyframePacketMs(),
-            key_frame_ms);
+  EXPECT_EQ(rtp_video_stream_receiver_->LastReceivedPacket(),
+            env_.clock().CurrentTime());
+  EXPECT_EQ(rtp_video_stream_receiver_->LastReceivedKeyframePacket(),
+            key_frame);
 }
 
 TEST_F(RtpVideoStreamReceiver2Test, ReportsSframePacketsToNackOnArrival) {

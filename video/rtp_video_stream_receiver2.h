@@ -240,9 +240,9 @@ class RtpVideoStreamReceiver2 : public RecoveredPacketReceiver,
   void SetProtectionPayloadTypes(PayloadType red_payload_type,
                                  PayloadType ulpfec_payload_type);
 
-  std::optional<int64_t> LastReceivedPacketMs() const;
+  std::optional<Timestamp> LastReceivedPacket() const;
   std::optional<uint32_t> LastReceivedFrameRtpTimestamp() const;
-  std::optional<int64_t> LastReceivedKeyframePacketMs() const;
+  std::optional<Timestamp> LastReceivedKeyframePacket() const;
 
   std::optional<RtpRtcpInterface::SenderReportStats> GetSenderReportStats()
       const;
