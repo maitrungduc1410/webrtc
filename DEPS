@@ -15,7 +15,7 @@ vars = {
   # chromium waterfalls. More info at: crbug.com/570091.
   'checkout_configuration': 'default',
   'checkout_instrumented_libraries': 'checkout_linux and checkout_configuration == "default"',
-  'chromium_revision': '42e192bcec3944103b39308dbe19dc41c7b34711',
+  'chromium_revision': '454762c2e747627543b713af754bd98ff32c9707',
 
   # Fetch the prebuilt binaries for llvm-cov and llvm-profdata. Needed to
   # process the raw profiles produced by instrumented targets (built with
@@ -84,13 +84,13 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/ios': {
-    'url': 'https://chromium.googlesource.com/chromium/src/ios@661155aeb1c08b387840702ca16c43c423b6687d',
+    'url': 'https://chromium.googlesource.com/chromium/src/ios@9ddb962ab8e085a69dec789bc2f0b2d81689ae19',
     'condition': 'checkout_ios',
   },
   'src/testing':
-    'https://chromium.googlesource.com/chromium/src/testing@12dc956c35c791838d480049f216309fbf5bc305',
+    'https://chromium.googlesource.com/chromium/src/testing@f42c86f11a940867c04c5788635a731ca14ae5e9',
   'src/third_party':
-    'https://chromium.googlesource.com/chromium/src/third_party@a104f3ac4815ed1d43738803c1cccb8331b39466',
+    'https://chromium.googlesource.com/chromium/src/third_party@b1de0c4bb64792b3d7e83ba77e7faf223d0eec4b',
 
   'src/buildtools/third_party/mold/cipd': {
       'packages': [
@@ -688,7 +688,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/tools':
-    'https://chromium.googlesource.com/chromium/src/tools@9229350b320633a5ee615e492d9fd55afd9e294a',
+    'https://chromium.googlesource.com/chromium/src/tools@00456a54c3dc185ee0ad4d5cb11b1c979e999218',
 
   'src/third_party/hamcrest/cipd': {
       'packages': [
@@ -716,7 +716,7 @@ deps = {
     'packages': [
       {
           'package': 'chromium/third_party/androidx',
-          'version': 'VrXx-QpnA-HtrNbaWV9zVN7nHneEVbMlYgrzrn8wqXAC',
+          'version': 'cqdvyIjfbjabPKzXeIdrXbmZDECTCW_YIa1hNiItuhoC',
       },
     ],
     'condition': 'checkout_android and non_git_source',
@@ -894,7 +894,7 @@ deps = {
     Var('chromium_git') + '/external/github.com/pytorch/cpuinfo.git' + '@' + '0d9e8c783663a96e299a6d9ee5ae5bb5ed96e07a',
 
   'src/third_party/eigen3/src':
-    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + '74dbf9dd99cb25bf8cea10f1f1a2bda0c694cf17',
+    Var('chromium_git') + '/external/gitlab.com/libeigen/eigen.git' + '@' + '06021c8aeb5cb29f62391b05fcaa720dedc87c53',
 
   'src/third_party/fp16/src':
     Var('chromium_git') + '/external/github.com/Maratyszcza/FP16.git' + '@' + '782eea126dc5c755827be751a099eb01826175cf',
