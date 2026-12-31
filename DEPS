@@ -15,7 +15,7 @@ vars = {
   # chromium waterfalls. More info at: crbug.com/570091.
   'checkout_configuration': 'default',
   'checkout_instrumented_libraries': 'checkout_linux and checkout_configuration == "default"',
-  'chromium_revision': '454762c2e747627543b713af754bd98ff32c9707',
+  'chromium_revision': 'efe4d5cf7fb8afe4bd1f87139d180d37558e0034',
 
   # Fetch the prebuilt binaries for llvm-cov and llvm-profdata. Needed to
   # process the raw profiles produced by instrumented targets (built with
@@ -77,20 +77,20 @@ deps = {
   'src/build':
     'https://chromium.googlesource.com/chromium/src/build@af7fd0b0f848ab00f07c0f2be2b5c448c7e18c85',
   'src/buildtools':
-    'https://chromium.googlesource.com/chromium/src/buildtools@9d10f44a9053f37cd6dbbfda2bbd1827c8c9d9e7',
+    'https://chromium.googlesource.com/chromium/src/buildtools@2a1bdcd1e5defa1a0f085c073c0c246a80e5f6ec',
   # Gradle 6.6.1. Used for testing Android Studio project generation for WebRTC.
   'src/examples/androidtests/third_party/gradle': {
     'url': 'https://chromium.googlesource.com/external/github.com/gradle/gradle.git@f2d1fb54a951d8b11d25748e4711bec8d128d7e3',
     'condition': 'checkout_android',
   },
   'src/ios': {
-    'url': 'https://chromium.googlesource.com/chromium/src/ios@9ddb962ab8e085a69dec789bc2f0b2d81689ae19',
+    'url': 'https://chromium.googlesource.com/chromium/src/ios@811068ca269925f0a476fac61ebd09918827852e',
     'condition': 'checkout_ios',
   },
   'src/testing':
-    'https://chromium.googlesource.com/chromium/src/testing@f42c86f11a940867c04c5788635a731ca14ae5e9',
+    'https://chromium.googlesource.com/chromium/src/testing@86af9306b5d248fc2221f0b445572cab48fd7e16',
   'src/third_party':
-    'https://chromium.googlesource.com/chromium/src/third_party@b1de0c4bb64792b3d7e83ba77e7faf223d0eec4b',
+    'https://chromium.googlesource.com/chromium/src/third_party@c348e1c2a5103734ef054bff4ac8de6995499b71',
 
   'src/buildtools/third_party/mold/cipd': {
       'packages': [
@@ -348,9 +348,9 @@ deps = {
   'src/third_party/clang-format/script':
     'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/clang/tools/clang-format.git@d1df3893e1ac1ae710892f406c34e8d893be7af0',
   'src/third_party/compiler-rt/src':
-    'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt.git@e8e2ca226d015ae2bcf20d3c1f092fcbbc822376',
+    'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/compiler-rt.git@f5bbf946ea5fc0cfe1ab959769fe8590302ed6a2',
   'src/third_party/libc++/src':
-    'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git@16366c111d4337a71db908cc0c52637dc0531b33',
+    'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git@8900f8764652de849bdf2468fc81077402883693',
   'src/third_party/libc++abi/src':
     'https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxxabi.git@2c724179b05bf30cbde94b8220485d0b0912f977',
   'src/third_party/llvm-libc/src':
@@ -501,7 +501,7 @@ deps = {
   'src/third_party/boringssl/src':
     'https://boringssl.googlesource.com/boringssl.git@698c3e8957d90731def1633e5ffe3445385e04d4',
   'src/third_party/breakpad/breakpad':
-    'https://chromium.googlesource.com/breakpad/breakpad.git@676e50e8a63a224e94df938c5c6823798ff41a49',
+    'https://chromium.googlesource.com/breakpad/breakpad.git@fbf5eed00051f55f3ffa784b59bf5a570dbe79df',
   'src/third_party/catapult':
     'https://chromium.googlesource.com/catapult.git@0a101ee637c85de871d2691d9b5b73f96f9060d7',
   'src/third_party/colorama/src':
@@ -688,7 +688,7 @@ deps = {
     'condition': 'checkout_android',
   },
   'src/tools':
-    'https://chromium.googlesource.com/chromium/src/tools@00456a54c3dc185ee0ad4d5cb11b1c979e999218',
+    'https://chromium.googlesource.com/chromium/src/tools@956bbe4acb7a99fdb396ec0a3980260c3bde6fd6',
 
   'src/third_party/hamcrest/cipd': {
       'packages': [
@@ -716,7 +716,7 @@ deps = {
     'packages': [
       {
           'package': 'chromium/third_party/androidx',
-          'version': 'cqdvyIjfbjabPKzXeIdrXbmZDECTCW_YIa1hNiItuhoC',
+          'version': 'bY1zNC6k_NnGW575vqf5LokODs2wYLu3tMZsOmffPdwC',
       },
     ],
     'condition': 'checkout_android and non_git_source',
